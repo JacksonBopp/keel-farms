@@ -40,3 +40,21 @@ npm run dev
 ```
 
 Dashboard runs at http://localhost:5173.
+
+### Database
+
+A local Postgres instance matching the default `DATABASE_URL` above is
+provided via Docker:
+
+```
+docker compose up -d
+```
+
+## Team workflow
+
+Branch protection requires a paid GitHub plan on private repos, so it isn't
+enabled here. Please follow this convention manually instead: don't push
+directly to `main` — create a branch, open a PR, and get at least one
+teammate's review before merging.
+
+Scope items are tracked as [GitHub Issues](https://github.com/JacksonBopp/keel-farms/issues).
