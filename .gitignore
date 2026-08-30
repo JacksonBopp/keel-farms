@@ -6,14 +6,19 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Dependencies
-node_modules/
-venv/
+# Python
+.venv/
 __pycache__/
+*.pyc
+
+# Node
+node_modules/
+dist/
 
 # Env
 .env
 .env.local
+!.env.example
 
 # Docs (kept local, not committed)
 *.pdf
