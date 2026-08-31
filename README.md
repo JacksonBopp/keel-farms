@@ -8,7 +8,8 @@ by combining internal business data (QuickBooks, Mobisoft CRM) with public
 data sources.
 
 See [docs/requirements.md](docs/requirements.md) for the sponsor's project
-scope and [docs/architecture.md](docs/architecture.md) for the technical plan.
+scope, [docs/architecture.md](docs/architecture.md) for the technical plan,
+and [SECURITY.md](SECURITY.md) for secrets/data-handling practices.
 
 ## Stack
 
