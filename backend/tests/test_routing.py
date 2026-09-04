@@ -114,3 +114,8 @@ def test_orders_stops_nearest_neighbor_from_home_base(db_session):
     assert [s["account_name"] for s in stops] == ["Near Account", "Far Account"]
     assert stops[0]["stop_order"] == 1
     assert stops[1]["stop_order"] == 2
+
+
+def test_rejects_non_positive_planning_days(db_session):
+    with pytest.raises(ValueError):
+        generate_routes(db_session, planning_days=0)

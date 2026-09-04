@@ -81,6 +81,9 @@ def generate_routes(
     routes for the next 1-2 weeks" workflow -- not just accounts that are
     already overdue as of today.
     """
+    if planning_days <= 0:
+        raise ValueError("planning_days must be positive")
+
     as_of = as_of or datetime.now(tz=timezone.utc).date()
     planning_end = as_of + timedelta(days=planning_days)
 

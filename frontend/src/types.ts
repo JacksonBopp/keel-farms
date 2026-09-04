@@ -11,3 +11,18 @@ export type AccountRecommendation = {
   recommendation: RecommendationAction
   reason: string
 }
+
+export type RouteStop = {
+  account_id: number
+  account_name: string
+  city: string
+  latitude: number
+  longitude: number
+  days_since_last_visit: number | null
+  recommendation: string
+  reason: string
+  distance_from_previous_miles: number
+  stop_order: number
+}
+
+export type RoutesByRep = Record<string, RouteStop[]>
