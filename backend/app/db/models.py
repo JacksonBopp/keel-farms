@@ -46,6 +46,21 @@ class Account(Base):
     visits: Mapped[list["Visit"]] = relationship(back_populates="account")
 
 
+class Prospect(Base):
+    """A not-yet-customer account -- a candidate worth pursuing, not an
+    active delivery account. Unlike Account, has no rep or visit history.
+    """
+
+    __tablename__ = "prospects"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    account_type: Mapped[AccountType] = mapped_column(SAEnum(AccountType), nullable=False)
+    city: Mapped[str] = mapped_column(String, nullable=False)
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+
+
 class Visit(Base):
     __tablename__ = "visits"
 

@@ -16,7 +16,7 @@ from datetime import date, timedelta
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON, HOME_BASE_RADIUS_MILES
 from app.db.base import Base, SessionLocal, engine
-from app.db.models import Account, AccountType, Rep, RepRole, Visit
+from app.db.models import Account, AccountType, Prospect, Rep, RepRole, Visit
 
 random.seed(42)
 
@@ -56,6 +56,7 @@ REPS = [
 ]
 
 TOTAL_ACCOUNTS = 170
+TOTAL_PROSPECTS = 150
 WEEKS_OF_HISTORY = 16
 # Fixed rather than datetime.now() so re-seeding produces the same dataset
 # every time (reproducible for the whole team, not date-dependent).
@@ -111,6 +112,28 @@ def make_accounts() -> list[Account]:
             )
         )
     return accounts
+
+
+def make_prospects() -> list[Prospect]:
+    """Not-yet-customer accounts, scattered the same way as real accounts.
+
+    This is a placeholder for Florida's real ~25,000-account universe
+    (scaled way down and synthetic) so the prospect-scoring mechanism in
+    app.services.prospecting can be built and demoed before the sponsor
+    confirms a real data source (e.g. the state ABT license database).
+    """
+    prospects = []
+    account_types = list(AccountType)
+    for i in range(TOTAL_PROSPECTS):
+        city = random.choices(CITY_NAMES, weights=CITY_WEIGHTS, k=1)[0]
+        lat, lon = random_point_within_radius(CENTER_LAT, CENTER_LON, RADIUS_MILES)
+        account_type = random.choices(account_types, weights=[0.35, 0.3, 0.2, 0.15], k=1)[0]
+        template = random.choice(NAME_TEMPLATES[account_type])
+        name = template.format(city=city) + f" (Prospect #{i + 1})"
+        prospects.append(
+            Prospect(name=name, account_type=account_type, city=city, latitude=lat, longitude=lon)
+        )
+    return prospects
 
 
 def assign_reps(accounts: list[Account], reps: list[Rep]) -> None:
@@ -198,8 +221,14 @@ def seed() -> None:
         visits = make_visits(accounts)
         db.add_all(visits)
 
+        prospects = make_prospects()
+        db.add_all(prospects)
+
         db.commit()
-        print(f"Seeded {len(reps)} reps, {len(accounts)} accounts, {len(visits)} visits.")
+        print(
+            f"Seeded {len(reps)} reps, {len(accounts)} accounts, {len(visits)} visits, "
+            f"{len(prospects)} prospects."
+        )
     finally:
         db.close()
 
