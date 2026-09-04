@@ -14,16 +14,15 @@ import math
 import random
 from datetime import date, timedelta
 
+from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON, HOME_BASE_RADIUS_MILES
 from app.db.base import Base, SessionLocal, engine
 from app.db.models import Account, AccountType, Rep, RepRole, Visit
 
 random.seed(42)
 
-# Plant City, FL -- home of the Florida Strawberry Festival, used here only
-# as a plausible center point for generating synthetic locations.
-CENTER_LAT = 28.0186
-CENTER_LON = -82.1201
-RADIUS_MILES = 50
+CENTER_LAT = HOME_BASE_LAT
+CENTER_LON = HOME_BASE_LON
+RADIUS_MILES = HOME_BASE_RADIUS_MILES
 
 CITIES_BY_DISTANCE = [
     ("Plant City", 0),
