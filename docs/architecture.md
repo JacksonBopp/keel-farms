@@ -48,15 +48,45 @@ trailing 90-day average $/stop against the sponsor's $120 target and flags
 accounts trending toward chronic zero-sale stops, each with a plain-language
 reason. Exposed via `GET /api/recommendations/accounts`.
 
+## Route generation (v1, implemented)
+
+`backend/app/services/routing.py` -- matches the sponsor's stated
+workflow ("someone spends 30 minutes to generate routes for the next
+1-2 weeks"). Determines which accounts are due for a visit within the
+upcoming planning window (default 7 days, based on the visit frequency
+implied by the account's recommendation category), then orders each
+rep's stops with a nearest-neighbor heuristic from a shared home-base
+constant (not a true road-network solver -- that needs real drive-time
+data). Exposed via `GET /api/routes`. Dashboard: `RoutesView.tsx`.
+
+## Prospect targeting (v1, implemented)
+
+`backend/app/services/prospecting.py` -- addresses the sponsor's core
+stated problem ("25k accounts in Florida, who do we sell to and why?"),
+scoped to the ~50mi radius. Scores not-yet-customer accounts by how many
+existing high-performing accounts of the same type are nearby (signal
+that type of business does well in the area), plus distance to the
+nearest existing stop. Deliberately rules-based/explainable rather than
+predictive, since there's no labeled outcome data for accounts never
+sold to (cold-start problem). **Runs on synthetic placeholder prospect
+data, not Florida's real ~25k-account universe** -- see requirements.md
+discovery findings for the open question on a real data source (e.g.
+the state's ABT license database). Exposed via `GET /api/prospects`.
+Dashboard: `ProspectsView.tsx`.
+
 ## Dashboard (v1, implemented)
 
-`frontend/src/components/Dashboard.tsx` -- summary cards (account count,
-avg $/stop, count needing review, count flagged to increase frequency),
-filters (search, rep, recommendation type), and a sortable table showing
-each account's recommendation and the reasoning behind it. Matches the
-sponsor's stated dashboard requirements (profitability alerts, ranking,
-filters) except driver dwell-time views, visit-frequency tuning, and
-role-based (admin vs. executive) access, which are not yet built.
+`frontend/src/components/Dashboard.tsx`, `RoutesView.tsx`,
+`ProspectsView.tsx` -- three tabs. Accounts: summary cards, filters
+(search, rep, recommendation type, time window), a sortable table with
+each account's recommendation, dwell time, and reasoning. Routes:
+per-rep ordered stop lists with distance and reasoning. Prospects:
+tiered candidate list with reasoning. Matches the sponsor's stated
+dashboard requirements except role-based (admin vs. executive) access,
+which is deliberately deferred -- the spec is too vague to implement
+without guessing at a permission boundary, and there's no auth system
+yet, so anything built now would be a cosmetic UI toggle, not real
+access control.
 
 ## Open questions (resolved / still open after 2026-09-03 kickoff)
 

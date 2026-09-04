@@ -27,3 +27,16 @@ export type RouteStop = {
 }
 
 export type RoutesByRep = Record<string, RouteStop[]>
+
+export type ProspectTier = 'high_potential' | 'some_potential' | 'low_signal'
+
+export type Prospect = {
+  prospect_id: number
+  name: string
+  account_type: string
+  city: string
+  nearby_high_performer_count: number
+  nearest_existing_stop_miles: number | null
+  tier: ProspectTier
+  reason: string
+}

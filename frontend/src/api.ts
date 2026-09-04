@@ -1,4 +1,4 @@
-import type { AccountRecommendation, RoutesByRep } from './types'
+import type { AccountRecommendation, Prospect, RoutesByRep } from './types'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
 
@@ -33,6 +33,14 @@ export async function fetchRoutes(planningDays?: number): Promise<RoutesByRep> {
   const res = await fetch(url)
   if (!res.ok) {
     throw new Error(`Failed to load routes (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function fetchProspects(): Promise<Prospect[]> {
+  const res = await fetch(`${API_BASE_URL}/api/prospects`)
+  if (!res.ok) {
+    throw new Error(`Failed to load prospects (${res.status})`)
   }
   return res.json()
 }

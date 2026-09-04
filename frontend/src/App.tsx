@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react'
 import { fetchHealth } from './api'
 import { Dashboard } from './components/Dashboard'
+import { ProspectsView } from './components/ProspectsView'
 import { RoutesView } from './components/RoutesView'
 
-type Tab = 'accounts' | 'routes'
+type Tab = 'accounts' | 'routes' | 'prospects'
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'accounts', label: 'Accounts' },
+  { key: 'routes', label: 'Routes' },
+  { key: 'prospects', label: 'Prospects' },
+]
 
 function App() {
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking')
@@ -27,20 +34,19 @@ function App() {
       ) : (
         <>
           <nav className="tabs">
-            <button
-              className={tab === 'accounts' ? 'tab-active' : ''}
-              onClick={() => setTab('accounts')}
-            >
-              Accounts
-            </button>
-            <button
-              className={tab === 'routes' ? 'tab-active' : ''}
-              onClick={() => setTab('routes')}
-            >
-              Routes
-            </button>
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                className={tab === t.key ? 'tab-active' : ''}
+                onClick={() => setTab(t.key)}
+              >
+                {t.label}
+              </button>
+            ))}
           </nav>
-          {tab === 'accounts' ? <Dashboard /> : <RoutesView />}
+          {tab === 'accounts' && <Dashboard />}
+          {tab === 'routes' && <RoutesView />}
+          {tab === 'prospects' && <ProspectsView />}
         </>
       )}
     </main>

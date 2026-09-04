@@ -332,6 +332,28 @@ th.sortable:hover {
   margin-top: 2px;
 }
 
+.prospects-caveat {
+  margin-bottom: 16px;
+}
+
+.badge-prospect-high_potential {
+  background: rgba(34, 197, 94, 0.12);
+  color: #16a34a;
+  border-color: rgba(34, 197, 94, 0.3);
+}
+
+.badge-prospect-some_potential {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.badge-prospect-low_signal {
+  background: rgba(148, 163, 184, 0.15);
+  color: #64748b;
+  border-color: rgba(148, 163, 184, 0.3);
+}
+
 body {
   margin: 0;
 }
