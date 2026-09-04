@@ -1,0 +1,195 @@
+import { useEffect, useMemo, useState } from 'react'
+import { fetchAccountRecommendations } from '../api'
+import type { AccountRecommendation, RecommendationAction } from '../types'
+
+const ACTION_LABELS: Record<RecommendationAction, string> = {
+  review: 'Needs Review',
+  increase_frequency: 'Increase Frequency',
+  maintain: 'On Target',
+  below_target: 'Below Target',
+}
+
+const ACTION_ORDER: RecommendationAction[] = [
+  'review',
+  'below_target',
+  'maintain',
+  'increase_frequency',
+]
+
+type SortKey = 'avg_sale_per_stop' | 'zero_sale_rate' | 'account_name'
+
+function Badge({ action }: { action: RecommendationAction }) {
+  return <span className={`badge badge-${action}`}>{ACTION_LABELS[action]}</span>
+}
+
+export function Dashboard() {
+  const [data, setData] = useState<AccountRecommendation[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
+  const [repFilter, setRepFilter] = useState<string>('all')
+  const [actionFilter, setActionFilter] = useState<string>('all')
+  const [sortKey, setSortKey] = useState<SortKey>('avg_sale_per_stop')
+  const [sortAsc, setSortAsc] = useState(false)
+
+  useEffect(() => {
+    fetchAccountRecommendations()
+      .then(setData)
+      .catch((err: Error) => setError(err.message))
+  }, [])
+
+  const reps = useMemo(() => {
+    if (!data) return []
+    return Array.from(new Set(data.map((r) => r.rep_name))).sort()
+  }, [data])
+
+  const summary = useMemo(() => {
+    if (!data || data.length === 0) return null
+    const totalAccounts = data.length
+    const avgSale = data.reduce((sum, r) => sum + r.avg_sale_per_stop, 0) / totalAccounts
+    const counts = ACTION_ORDER.reduce(
+      (acc, action) => {
+        acc[action] = data.filter((r) => r.recommendation === action).length
+        return acc
+      },
+      {} as Record<RecommendationAction, number>,
+    )
+    return { totalAccounts, avgSale, counts }
+  }, [data])
+
+  const filtered = useMemo(() => {
+    if (!data) return []
+    let rows = data
+    if (repFilter !== 'all') rows = rows.filter((r) => r.rep_name === repFilter)
+    if (actionFilter !== 'all') rows = rows.filter((r) => r.recommendation === actionFilter)
+    if (search.trim()) {
+      const q = search.trim().toLowerCase()
+      rows = rows.filter(
+        (r) => r.account_name.toLowerCase().includes(q) || r.city.toLowerCase().includes(q),
+      )
+    }
+    const sorted = [...rows].sort((a, b) => {
+      const av = a[sortKey]
+      const bv = b[sortKey]
+      if (typeof av === 'string' && typeof bv === 'string') {
+        return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av)
+      }
+      return sortAsc ? (av as number) - (bv as number) : (bv as number) - (av as number)
+    })
+    return sorted
+  }, [data, repFilter, actionFilter, search, sortKey, sortAsc])
+
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) {
+      setSortAsc((prev) => !prev)
+    } else {
+      setSortKey(key)
+      setSortAsc(false)
+    }
+  }
+
+  if (error) {
+    return (
+      <div className="dashboard-empty">
+        <p>Could not load recommendations: {error}</p>
+        <p className="dashboard-hint">
+          Is the backend running and seeded? See README for <code>docker compose up</code> and{' '}
+          <code>python -m app.db.seed</code>.
+        </p>
+      </div>
+    )
+  }
+
+  if (!data) {
+    return <div className="dashboard-empty">Loading recommendations...</div>
+  }
+
+  return (
+    <div className="dashboard">
+      {summary && (
+        <div className="summary-cards">
+          <div className="card">
+            <span className="card-value">{summary.totalAccounts}</span>
+            <span className="card-label">Active Accounts</span>
+          </div>
+          <div className="card">
+            <span className="card-value">${summary.avgSale.toFixed(0)}</span>
+            <span className="card-label">Avg $ / Stop (target $120)</span>
+          </div>
+          <div className="card card-alert">
+            <span className="card-value">{summary.counts.review}</span>
+            <span className="card-label">Need Review</span>
+          </div>
+          <div className="card card-good">
+            <span className="card-value">{summary.counts.increase_frequency}</span>
+            <span className="card-label">Increase Frequency</span>
+          </div>
+        </div>
+      )}
+
+      <div className="filters">
+        <input
+          type="text"
+          placeholder="Search account or city..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select value={repFilter} onChange={(e) => setRepFilter(e.target.value)}>
+          <option value="all">All Reps</option>
+          {reps.map((rep) => (
+            <option key={rep} value={rep}>
+              {rep}
+            </option>
+          ))}
+        </select>
+        <select value={actionFilter} onChange={(e) => setActionFilter(e.target.value)}>
+          <option value="all">All Recommendations</option>
+          {ACTION_ORDER.map((action) => (
+            <option key={action} value={action}>
+              {ACTION_LABELS[action]}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th className="sortable" onClick={() => toggleSort('account_name')}>
+                Account
+              </th>
+              <th>City</th>
+              <th>Rep</th>
+              <th className="sortable" onClick={() => toggleSort('avg_sale_per_stop')}>
+                Avg $ / Stop
+              </th>
+              <th className="sortable" onClick={() => toggleSort('zero_sale_rate')}>
+                Zero-Sale Rate
+              </th>
+              <th>Visits (90d)</th>
+              <th>Status</th>
+              <th>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((row) => (
+              <tr key={row.account_id}>
+                <td>{row.account_name}</td>
+                <td>{row.city}</td>
+                <td>{row.rep_name}</td>
+                <td>${row.avg_sale_per_stop.toFixed(0)}</td>
+                <td>{(row.zero_sale_rate * 100).toFixed(0)}%</td>
+                <td>{row.visits_in_window}</td>
+                <td>
+                  <Badge action={row.recommendation} />
+                </td>
+                <td className="reason-cell">{row.reason}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {filtered.length === 0 && <p className="dashboard-hint">No accounts match these filters.</p>}
+      </div>
+    </div>
+  )
+}

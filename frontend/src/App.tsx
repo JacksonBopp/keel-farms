@@ -1,20 +1,28 @@
 import { useEffect, useState } from 'react'
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
+import { fetchHealth } from './api'
+import { Dashboard } from './components/Dashboard'
 
 function App() {
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking')
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/health`)
-      .then((res) => (res.ok ? setApiStatus('online') : setApiStatus('offline')))
-      .catch(() => setApiStatus('offline'))
+    fetchHealth().then((ok) => setApiStatus(ok ? 'online' : 'offline'))
   }, [])
 
   return (
     <main>
-      <h1>Keel Farms — Sales & Delivery Routing Assistant</h1>
-      <p>Backend API status: {apiStatus}</p>
+      <header className="app-header">
+        <h1>Keel Farms — Sales &amp; Delivery Routing Assistant</h1>
+        <span className={`status-pill status-${apiStatus}`}>Backend: {apiStatus}</span>
+      </header>
+      {apiStatus === 'offline' ? (
+        <div className="dashboard-empty">
+          <p>Backend API is offline.</p>
+          <p className="dashboard-hint">Start it with `uvicorn app.main:app --reload` in `backend/`.</p>
+        </div>
+      ) : (
+        <Dashboard />
+      )}
     </main>
   )
 }

@@ -1,8 +1,15 @@
 # Discovery Questions — Keel Farms
 
-For the first meeting(s) with Clay Keel / Wendy Camacho. Goal: understand
-current workflow, systems, and constraints well enough to define the data
-model and recommendation logic in [architecture.md](architecture.md).
+For meetings with Clay Keel / Wendy Camacho. Goal: understand current
+workflow, systems, and constraints well enough to define the data model and
+recommendation logic in [architecture.md](architecture.md).
+
+**Status after the 2026-09-03 kickoff:** most of the questions below were
+answered at a high level -- see
+[requirements.md](requirements.md#discovery-findings-kickoff-meeting-2026-09-03)
+for what we learned. Kept here for reference and because several answers
+raised new, more specific follow-ups, listed at the bottom under
+"Follow-ups for 9/17."
 
 ## Business & workflow
 
@@ -92,3 +99,26 @@ model and recommendation logic in [architecture.md](architecture.md).
 - How often can we meet/check in during the semester?
 - Any systems or scheduling constraints on when we can get API
   access/credentials set up?
+
+## Follow-ups for 9/17 (raised by the 9/3 kickoff notes)
+
+- What exactly is a "sell spot" (of the ~5,000 mentioned)? Is it a shelf
+  placement, a product listing, something else?
+- Is Toast relevant to this project at all, or is it a separate part of
+  the business (e.g. tasting room/restaurant) with no bearing on wine
+  distribution/routing?
+- Mobisoft only has 2026 data, but the 170 delivery accounts are said to
+  have "lots of historical data" -- where does that history actually
+  live? QuickBooks? Manual spreadsheets?
+- Can we see the actual spreadsheets being used manually today?
+- Is there an existing source for the ~25,000 Florida alcohol accounts
+  (e.g. the state's ABT license database), or would we need to build that
+  list from public records ourselves?
+- What makes a prospective retailer worth pursuing, in Clay's own words --
+  size, location, existing brand mix, foot traffic?
+- Is the Walmart endcap goal a live, specific negotiation, or an example
+  of the type of account the sales rep chases?
+- Can we get sandbox/developer credentials for QuickBooks and Mobisoft
+  instead of production access, given the "errors we might make" concern?
+- Can we use anonymized or synthetic data for development throughout, and
+  only use real data for a final demo?

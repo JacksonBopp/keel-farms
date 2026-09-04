@@ -26,10 +26,18 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 copy .env.example .env
+docker compose up -d          # starts local Postgres (run from repo root)
+python -m app.db.seed         # generates synthetic sample data
 uvicorn app.main:app --reload
 ```
 
 API runs at http://localhost:8000, docs at http://localhost:8000/docs.
+
+`app.db.seed` generates realistic **synthetic** sample data shaped like the
+real business (170 accounts within ~50mi of Plant City FL, 3 reps, seasonal
+patterns) -- it is not real Keel Farms data. See
+[docs/requirements.md](docs/requirements.md#discovery-findings-kickoff-meeting-2026-09-03)
+for why we're developing against synthetic data.
 
 ### Frontend
 

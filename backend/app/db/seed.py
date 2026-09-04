@@ -1,0 +1,209 @@
+"""Generate synthetic sample data shaped like Keel Farms' real business.
+
+This is NOT real Keel Farms data -- it's randomly generated to match the
+scale and patterns described by the sponsor (170 delivery accounts within
+~50 miles of Plant City FL, 3 field reps with different roles, seasonality
+tied to snowbird season and the Strawberry Festival) so the team can build
+and test the recommendation engine and dashboard without touching real
+customer/financial data.
+
+Run with: python -m app.db.seed
+"""
+
+import math
+import random
+from datetime import date, timedelta
+
+from app.db.base import Base, SessionLocal, engine
+from app.db.models import Account, AccountType, Rep, RepRole, Visit
+
+random.seed(42)
+
+# Plant City, FL -- home of the Florida Strawberry Festival, used here only
+# as a plausible center point for generating synthetic locations.
+CENTER_LAT = 28.0186
+CENTER_LON = -82.1201
+RADIUS_MILES = 50
+
+CITIES_BY_DISTANCE = [
+    ("Plant City", 0),
+    ("Dover", 6),
+    ("Seffner", 10),
+    ("Valrico", 12),
+    ("Brandon", 15),
+    ("Lakeland", 20),
+    ("Riverview", 18),
+    ("Winter Haven", 28),
+    ("Auburndale", 24),
+    ("Mulberry", 22),
+    ("Zephyrhills", 25),
+    ("Sun City Center", 30),
+    ("Wesley Chapel", 32),
+    ("Tampa", 24),
+    ("Bartow", 33),
+]
+
+NAME_TEMPLATES = {
+    AccountType.LIQUOR_STORE: ["{city} Wine & Spirits", "{city} Beverage Co.", "{city} Package Store", "The Bottle Shop of {city}"],
+    AccountType.RESTAURANT: ["{city} Family Restaurant", "{city} Grill", "The {city} Table", "{city} Bistro"],
+    AccountType.GROCERY: ["{city} Market", "{city} Corner Grocery", "{city} Fresh Market"],
+    AccountType.BAR: ["{city} Tap House", "{city} Pub", "The {city} Tavern"],
+}
+
+REPS = [
+    {"name": "Sales Rep 1 (Upsell)", "role": RepRole.SALES_UPSELL},
+    {"name": "Route Rep 1 (Pedal)", "role": RepRole.ROUTE_PEDAL},
+    {"name": "Route Rep 2 (Pedal)", "role": RepRole.ROUTE_PEDAL},
+]
+
+TOTAL_ACCOUNTS = 170
+WEEKS_OF_HISTORY = 16
+# Fixed rather than datetime.now() so re-seeding produces the same dataset
+# every time (reproducible for the whole team, not date-dependent).
+TODAY = date(2026, 9, 3)
+
+
+def random_point_within_radius(center_lat: float, center_lon: float, max_miles: float) -> tuple[float, float]:
+    distance = math.sqrt(random.random()) * max_miles
+    angle = random.uniform(0, 2 * math.pi)
+    miles_per_degree_lat = 69.0
+    miles_per_degree_lon = 69.0 * math.cos(math.radians(center_lat))
+    lat = center_lat + (distance * math.sin(angle)) / miles_per_degree_lat
+    lon = center_lon + (distance * math.cos(angle)) / miles_per_degree_lon
+    return lat, lon
+
+
+def seasonality_multiplier(visit_date: date, near_plant_city: bool) -> float:
+    month = visit_date.month
+    multiplier = 1.0
+    if month in (11, 12, 1, 2, 3, 4):
+        multiplier *= 1.3  # snowbird season
+    if month == 7:
+        multiplier *= 0.85  # summer slowdown
+    if near_plant_city and month in (2, 3) and visit_date.day <= 15:
+        multiplier *= 1.4  # Strawberry Festival bump
+    return multiplier
+
+
+CITY_NAMES = [c for c, _ in CITIES_BY_DISTANCE]
+# Nearby cities are more likely, mirroring a real book of business clustered
+# around the home base rather than spread evenly across the whole radius.
+CITY_WEIGHTS = [1.0 / (distance + 5) for _, distance in CITIES_BY_DISTANCE]
+
+
+def make_accounts() -> list[Account]:
+    accounts = []
+    account_types = list(AccountType)
+    for i in range(TOTAL_ACCOUNTS):
+        city = random.choices(CITY_NAMES, weights=CITY_WEIGHTS, k=1)[0]
+        lat, lon = random_point_within_radius(CENTER_LAT, CENTER_LON, RADIUS_MILES)
+        account_type = random.choices(
+            account_types, weights=[0.35, 0.3, 0.2, 0.15], k=1
+        )[0]
+        template = random.choice(NAME_TEMPLATES[account_type])
+        name = template.format(city=city) + f" #{i + 1}"
+        accounts.append(
+            Account(
+                name=name,
+                account_type=account_type,
+                city=city,
+                latitude=lat,
+                longitude=lon,
+            )
+        )
+    return accounts
+
+
+def assign_reps(accounts: list[Account], reps: list[Rep]) -> None:
+    sales_rep = next(r for r in reps if r.role == RepRole.SALES_UPSELL)
+    route_reps = [r for r in reps if r.role == RepRole.ROUTE_PEDAL]
+
+    # Sales/upsell rep gets a smaller set of higher-value account types.
+    priority_types = {AccountType.LIQUOR_STORE, AccountType.RESTAURANT}
+    candidates = [a for a in accounts if a.account_type in priority_types]
+    sales_accounts = random.sample(candidates, k=min(30, len(candidates)))
+    for a in sales_accounts:
+        a.rep = sales_rep
+
+    remaining = [a for a in accounts if a.rep is None]
+    random.shuffle(remaining)
+    for i, a in enumerate(remaining):
+        a.rep = route_reps[i % len(route_reps)]
+
+
+def performance_tier(account: Account) -> dict:
+    # Chronic-zero and mid/high performers mixed in so the recommendation
+    # engine has real signal to detect, matching the sponsor's stated
+    # problem ("too many stops where they sell zero").
+    roll = random.random()
+    if roll < 0.15:
+        return {"mean": 35, "zero_rate": 0.5}
+    if roll < 0.55:
+        return {"mean": 110, "zero_rate": 0.2}
+    return {"mean": 190, "zero_rate": 0.05}
+
+
+def make_visits(accounts: list[Account]) -> list[Visit]:
+    visits = []
+    start = TODAY - timedelta(weeks=WEEKS_OF_HISTORY)
+
+    for account in accounts:
+        tier = performance_tier(account)
+        near_plant_city = account.city == "Plant City"
+        is_sales_rep = account.rep.role == RepRole.SALES_UPSELL
+        # Route/pedal accounts get visited more often (deliver more, sell
+        # less per stop); sales/upsell accounts less often but bigger.
+        visit_interval_weeks = 1 if not is_sales_rep else 2
+
+        visit_date = start
+        while visit_date <= TODAY:
+            zero_sale = random.random() < tier["zero_rate"]
+            multiplier = seasonality_multiplier(visit_date, near_plant_city)
+            if zero_sale:
+                sale_amount = 0.0
+                dwell = random.randint(5, 15)
+            else:
+                noise = random.gauss(1.0, 0.25)
+                sale_amount = max(0.0, tier["mean"] * multiplier * noise)
+                dwell = random.randint(15, 45) + (15 if is_sales_rep else 0)
+
+            visits.append(
+                Visit(
+                    account=account,
+                    rep=account.rep,
+                    visit_date=visit_date,
+                    sale_amount=round(sale_amount, 2),
+                    dwell_minutes=dwell,
+                )
+            )
+            visit_date += timedelta(weeks=visit_interval_weeks)
+
+    return visits
+
+
+def seed() -> None:
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    db = SessionLocal()
+    try:
+        reps = [Rep(name=r["name"], role=r["role"]) for r in REPS]
+        db.add_all(reps)
+        db.flush()
+
+        accounts = make_accounts()
+        db.add_all(accounts)
+        assign_reps(accounts, reps)
+        db.flush()
+
+        visits = make_visits(accounts)
+        db.add_all(visits)
+
+        db.commit()
+        print(f"Seeded {len(reps)} reps, {len(accounts)} accounts, {len(visits)} visits.")
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    seed()

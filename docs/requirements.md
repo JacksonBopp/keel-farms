@@ -32,3 +32,77 @@ Sponsor contacts: Clay Keel, Wendy Camacho.
 - User workflow examples
 - Presentation of findings and business value
 - Assessment of what's needed to move to full production use
+
+## Discovery findings (kickoff meeting, 2026-09-03)
+
+Primary contact for automation/service programs: Wendy Camacho.
+
+### Business structure
+
+- Three-tier alcohol distribution: Producer (Florida Berry Wines) →
+  Wholesaler (6 Star Beverage, built in-house by Keel Farms) → Retailer
+  (varies).
+- 1,200 customers, ~5,000 "sell spots" (exact definition still TBD --
+  follow up next meeting).
+- 35 full-time / 135 part-time staff in full season.
+- Also uses Toast for registers/restaurant service -- scope relevance
+  (wine distribution vs. a separate part of the business) still TBD.
+
+### The core problem
+
+Not just routing -- also prospect targeting. ~25,000 alcohol retail
+accounts exist in Florida; Keel Farms needs to identify which are worth
+pursuing (a high sale-to-stop ratio matters for a small business) within
+roughly a **50-mile radius of their home base**. They want to both work
+their existing ranked accounts and explore new accounts that "profile"
+well.
+
+### Field team
+
+- 3 reps on the road:
+  - 1 sales/upsell rep -- targets larger placements (e.g., a Walmart
+    endcap). Fewer stops, higher value per stop.
+  - 2 route/pedal reps -- deliver more, sell less per stop.
+- 170 current delivery accounts, with historical data (see "Data
+  availability" below for a caveat on how much history actually exists).
+
+### Target metrics
+
+- Average **$120 revenue per stop** (aggregate goal).
+- Minimize stops where nothing sells ("zero-sale stops").
+- End-to-end workflow goal: a manager spends about **30 minutes at the
+  end of a period to generate routes for the next 1-2 weeks** -- this is
+  a periodic batch planning tool, not real-time dispatch.
+
+### Dashboard requirements (manager-facing)
+
+- Alert when a location/account hasn't been profitable.
+- Track average sales per stop, and rank accounts.
+- Track how long a driver stays at an account (dwell time).
+- Account for Florida seasonality (snowbird season, local events like the
+  Strawberry Festival).
+- Recommend/decide how often an account should be visited, based on data.
+- Filters on time period.
+- Individual driver performance visibility.
+- Role-based access: admin vs. executive tiers; very few total users.
+
+### Data availability (open question -- follow up 9/17)
+
+- Mobisoft CRM: data only goes back to **2026** (this year).
+- QuickBooks: data goes back to **pre-2025**.
+- The 170 accounts are described as having "lots of historical data" --
+  need to confirm where that history actually lives, since it doesn't
+  fully line up with the CRM-only-has-2026-data note above.
+
+### Integration priority
+
+- **Mobisoft CRM access: no issue.** Prioritize this integration first.
+- **QuickBooks access: sponsor flagged it as risky** ("errors we might
+  make"). Treat as lower-priority/stretch; consider read-only exports
+  instead of a live write-capable integration.
+
+### Cadence
+
+- Biweekly meetings going forward. Team writes status reports for the
+  sponsor between meetings.
+- Next meeting: **September 17, 2026, 11:30 AM**.
