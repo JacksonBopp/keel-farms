@@ -16,7 +16,7 @@ const ACTION_ORDER: RecommendationAction[] = [
   'increase_frequency',
 ]
 
-type SortKey = 'avg_sale_per_stop' | 'zero_sale_rate' | 'account_name'
+type SortKey = 'avg_sale_per_stop' | 'zero_sale_rate' | 'avg_dwell_minutes' | 'account_name'
 
 const TIME_WINDOW_OPTIONS = [
   { label: 'Last 30 days', value: 30 },
@@ -64,6 +64,7 @@ export function Dashboard() {
     if (!data || data.length === 0) return null
     const totalAccounts = data.length
     const avgSale = data.reduce((sum, r) => sum + r.avg_sale_per_stop, 0) / totalAccounts
+    const avgDwell = data.reduce((sum, r) => sum + r.avg_dwell_minutes, 0) / totalAccounts
     const counts = ACTION_ORDER.reduce(
       (acc, action) => {
         acc[action] = data.filter((r) => r.recommendation === action).length
@@ -71,7 +72,7 @@ export function Dashboard() {
       },
       {} as Record<RecommendationAction, number>,
     )
-    return { totalAccounts, avgSale, counts }
+    return { totalAccounts, avgSale, avgDwell, counts }
   }, [data])
 
   const filtered = useMemo(() => {
@@ -133,6 +134,10 @@ export function Dashboard() {
             <span className="card-value">${summary.avgSale.toFixed(0)}</span>
             <span className="card-label">Avg $ / Stop (target $120)</span>
           </div>
+          <div className="card">
+            <span className="card-value">{summary.avgDwell.toFixed(0)}m</span>
+            <span className="card-label">Avg Dwell Time</span>
+          </div>
           <div className="card card-alert">
             <span className="card-value">{summary.counts.review}</span>
             <span className="card-label">Need Review</span>
@@ -191,6 +196,9 @@ export function Dashboard() {
               <th className="sortable" onClick={() => toggleSort('zero_sale_rate')}>
                 Zero-Sale Rate
               </th>
+              <th className="sortable" onClick={() => toggleSort('avg_dwell_minutes')}>
+                Avg Dwell (min)
+              </th>
               <th>Visits ({lookbackDays}d)</th>
               <th>Status</th>
               <th>Why</th>
@@ -204,6 +212,7 @@ export function Dashboard() {
                 <td>{row.rep_name}</td>
                 <td>${row.avg_sale_per_stop.toFixed(0)}</td>
                 <td>{(row.zero_sale_rate * 100).toFixed(0)}%</td>
+                <td>{row.avg_dwell_minutes.toFixed(0)}</td>
                 <td>{row.visits_in_window}</td>
                 <td>
                   <Badge action={row.recommendation} />

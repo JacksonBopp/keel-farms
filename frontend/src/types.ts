@@ -7,6 +7,7 @@ export type AccountRecommendation = {
   rep_name: string
   avg_sale_per_stop: number
   zero_sale_rate: number
+  avg_dwell_minutes: number
   visits_in_window: number
   recommendation: RecommendationAction
   reason: string

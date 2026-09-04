@@ -43,6 +43,7 @@ def recommend_daily_assignments(
         avg_sale = sum(sale_amounts) / len(sale_amounts)
         zero_count = sum(1 for s in sale_amounts if s == 0)
         zero_rate = zero_count / len(sale_amounts)
+        avg_dwell_minutes = sum(v.dwell_minutes for v in recent_visits) / len(recent_visits)
 
         recent_sorted = sorted(recent_visits, key=lambda v: v.visit_date)
         last_two = recent_sorted[-2:]
@@ -84,6 +85,7 @@ def recommend_daily_assignments(
                 "rep_name": account.rep.name,
                 "avg_sale_per_stop": round(avg_sale, 2),
                 "zero_sale_rate": round(zero_rate, 2),
+                "avg_dwell_minutes": round(avg_dwell_minutes, 1),
                 "visits_in_window": len(recent_visits),
                 "recommendation": recommendation,
                 "reason": reason,
