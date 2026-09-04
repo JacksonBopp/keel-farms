@@ -18,6 +18,13 @@ const ACTION_ORDER: RecommendationAction[] = [
 
 type SortKey = 'avg_sale_per_stop' | 'zero_sale_rate' | 'account_name'
 
+const TIME_WINDOW_OPTIONS = [
+  { label: 'Last 30 days', value: 30 },
+  { label: 'Last 60 days', value: 60 },
+  { label: 'Last 90 days', value: 90 },
+  { label: 'Last 180 days', value: 180 },
+]
+
 function Badge({ action }: { action: RecommendationAction }) {
   return <span className={`badge badge-${action}`}>{ACTION_LABELS[action]}</span>
 }
@@ -28,14 +35,25 @@ export function Dashboard() {
   const [search, setSearch] = useState('')
   const [repFilter, setRepFilter] = useState<string>('all')
   const [actionFilter, setActionFilter] = useState<string>('all')
+  const [lookbackDays, setLookbackDays] = useState(90)
   const [sortKey, setSortKey] = useState<SortKey>('avg_sale_per_stop')
   const [sortAsc, setSortAsc] = useState(false)
 
   useEffect(() => {
-    fetchAccountRecommendations()
-      .then(setData)
-      .catch((err: Error) => setError(err.message))
-  }, [])
+    let cancelled = false
+    fetchAccountRecommendations(lookbackDays)
+      .then((result) => {
+        if (cancelled) return
+        setData(result)
+        setError(null)
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setError(err.message)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [lookbackDays])
 
   const reps = useMemo(() => {
     if (!data) return []
@@ -149,6 +167,13 @@ export function Dashboard() {
             </option>
           ))}
         </select>
+        <select value={lookbackDays} onChange={(e) => setLookbackDays(Number(e.target.value))}>
+          {TIME_WINDOW_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="table-wrap">
@@ -166,7 +191,7 @@ export function Dashboard() {
               <th className="sortable" onClick={() => toggleSort('zero_sale_rate')}>
                 Zero-Sale Rate
               </th>
-              <th>Visits (90d)</th>
+              <th>Visits ({lookbackDays}d)</th>
               <th>Status</th>
               <th>Why</th>
             </tr>

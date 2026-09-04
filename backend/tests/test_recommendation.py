@@ -110,3 +110,41 @@ def test_accounts_with_no_recent_visits_are_excluded(db_session):
     results = recommend_daily_assignments(db_session, as_of=TODAY)
 
     assert results == []
+
+
+def test_lookback_days_narrows_the_window(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    account = Account(
+        name="Mixed History Account",
+        account_type=AccountType.BAR,
+        city="Brandon",
+        latitude=27.9,
+        longitude=-82.3,
+        rep=rep,
+    )
+    db_session.add_all([rep, account])
+    db_session.flush()
+
+    # One recent $200 visit (5 days ago) and one old $0 visit (60 days
+    # ago). A 90-day window sees both (lower average); a 30-day window
+    # should only see the recent one.
+    db_session.add(
+        Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=5), sale_amount=200.0, dwell_minutes=30)
+    )
+    db_session.add(
+        Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=60), sale_amount=0.0, dwell_minutes=10)
+    )
+    db_session.commit()
+
+    wide_window = recommend_daily_assignments(db_session, as_of=TODAY, lookback_days=90)
+    narrow_window = recommend_daily_assignments(db_session, as_of=TODAY, lookback_days=30)
+
+    assert wide_window[0]["visits_in_window"] == 2
+    assert wide_window[0]["avg_sale_per_stop"] == 100.0
+    assert narrow_window[0]["visits_in_window"] == 1
+    assert narrow_window[0]["avg_sale_per_stop"] == 200.0
+
+
+def test_rejects_non_positive_lookback_days(db_session):
+    with pytest.raises(ValueError):
+        recommend_daily_assignments(db_session, lookback_days=0)

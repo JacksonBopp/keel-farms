@@ -11,8 +11,14 @@ export async function fetchHealth(): Promise<boolean> {
   }
 }
 
-export async function fetchAccountRecommendations(): Promise<AccountRecommendation[]> {
-  const res = await fetch(`${API_BASE_URL}/api/recommendations/accounts`)
+export async function fetchAccountRecommendations(
+  lookbackDays?: number,
+): Promise<AccountRecommendation[]> {
+  const url = new URL(`${API_BASE_URL}/api/recommendations/accounts`)
+  if (lookbackDays) {
+    url.searchParams.set('lookback_days', String(lookbackDays))
+  }
+  const res = await fetch(url)
   if (!res.ok) {
     throw new Error(`Failed to load recommendations (${res.status})`)
   }

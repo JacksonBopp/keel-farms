@@ -22,9 +22,14 @@ LOOKBACK_DAYS = 90
 CHRONIC_ZERO_RATE = 0.4
 
 
-def recommend_daily_assignments(db: Session, as_of: date | None = None) -> list[dict]:
+def recommend_daily_assignments(
+    db: Session, as_of: date | None = None, lookback_days: int = LOOKBACK_DAYS
+) -> list[dict]:
+    if lookback_days <= 0:
+        raise ValueError("lookback_days must be positive")
+
     as_of = as_of or datetime.now(tz=timezone.utc).date()
-    cutoff = as_of - timedelta(days=LOOKBACK_DAYS)
+    cutoff = as_of - timedelta(days=lookback_days)
 
     accounts = db.execute(select(Account)).scalars().all()
     results = []
