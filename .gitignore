@@ -11,6 +11,9 @@ Thumbs.db
 __pycache__/
 *.pyc
 
+# Local SQLite dev database (used when Postgres/Docker isn't available)
+*.db
+
 # Node
 node_modules/
 dist/
