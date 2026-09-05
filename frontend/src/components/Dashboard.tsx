@@ -39,6 +39,23 @@ function defaultDirectionFor(key: SortKey): boolean {
   return key === 'recommendation'
 }
 
+function compareByKey(
+  a: AccountRecommendation,
+  b: AccountRecommendation,
+  key: SortKey,
+  asc: boolean,
+): number {
+  let diff: number
+  if (key === 'recommendation') {
+    diff = ACTION_ORDER.indexOf(a.recommendation) - ACTION_ORDER.indexOf(b.recommendation)
+  } else {
+    const av = a[key]
+    const bv = b[key]
+    diff = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : (av as number) - (bv as number)
+  }
+  return asc ? diff : -diff
+}
+
 function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
   if (!active) return null
   return <span className="sort-arrow">{asc ? ' ▲' : ' ▼'}</span>
@@ -67,10 +84,20 @@ export function Dashboard() {
   // healthy accounts first.
   const [sortKey, setSortKey] = useState<SortKey>('recommendation')
   const [sortAsc, setSortAsc] = useState(true)
+  // Secondary "then by" tiebreaker -- e.g. within each status group, order
+  // by $/stop. 'none' means ties keep the API's original order.
+  const [secondaryKey, setSecondaryKey] = useState<SortKey | 'none'>('avg_sale_per_stop')
+  const [secondaryAsc, setSecondaryAsc] = useState(defaultDirectionFor('avg_sale_per_stop'))
 
-  function selectSort(key: SortKey) {
+  function selectPrimarySort(key: SortKey) {
     setSortKey(key)
     setSortAsc(defaultDirectionFor(key))
+    if (key === secondaryKey) setSecondaryKey('none')
+  }
+
+  function selectSecondarySort(key: SortKey | 'none') {
+    setSecondaryKey(key)
+    if (key !== 'none') setSecondaryAsc(defaultDirectionFor(key))
   }
 
   useEffect(() => {
@@ -121,25 +148,18 @@ export function Dashboard() {
       )
     }
     const sorted = [...rows].sort((a, b) => {
-      if (sortKey === 'recommendation') {
-        const diff = ACTION_ORDER.indexOf(a.recommendation) - ACTION_ORDER.indexOf(b.recommendation)
-        return sortAsc ? diff : -diff
-      }
-      const av = a[sortKey]
-      const bv = b[sortKey]
-      if (typeof av === 'string' && typeof bv === 'string') {
-        return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av)
-      }
-      return sortAsc ? (av as number) - (bv as number) : (bv as number) - (av as number)
+      const primaryDiff = compareByKey(a, b, sortKey, sortAsc)
+      if (primaryDiff !== 0 || secondaryKey === 'none') return primaryDiff
+      return compareByKey(a, b, secondaryKey, secondaryAsc)
     })
     return sorted
-  }, [data, repFilter, actionFilter, search, sortKey, sortAsc])
+  }, [data, repFilter, actionFilter, search, sortKey, sortAsc, secondaryKey, secondaryAsc])
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
       setSortAsc((prev) => !prev)
     } else {
-      selectSort(key)
+      selectPrimarySort(key)
     }
   }
 
@@ -229,21 +249,46 @@ export function Dashboard() {
       </div>
 
       <div className="sort-controls">
-        <label htmlFor="sort-by">Sort by</label>
-        <select
-          id="sort-by"
-          value={sortKey}
-          onChange={(e) => selectSort(e.target.value as SortKey)}
-        >
-          {SORT_OPTIONS.map((opt) => (
-            <option key={opt.key} value={opt.key}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
-          {sortAsc ? '▲ Ascending' : '▼ Descending'}
-        </button>
+        <div className="sort-row">
+          <label htmlFor="sort-by">Sort by</label>
+          <select
+            id="sort-by"
+            value={sortKey}
+            onChange={(e) => selectPrimarySort(e.target.value as SortKey)}
+          >
+            {SORT_OPTIONS.map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
+            {sortAsc ? '▲ Ascending' : '▼ Descending'}
+          </button>
+        </div>
+        <div className="sort-row">
+          <label htmlFor="sort-then-by">Then by</label>
+          <select
+            id="sort-then-by"
+            value={secondaryKey}
+            onChange={(e) => selectSecondarySort(e.target.value as SortKey | 'none')}
+          >
+            <option value="none">None</option>
+            {SORT_OPTIONS.filter((opt) => opt.key !== sortKey).map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          {secondaryKey !== 'none' && (
+            <button
+              className="sort-direction-toggle"
+              onClick={() => setSecondaryAsc((prev) => !prev)}
+            >
+              {secondaryAsc ? '▲ Ascending' : '▼ Descending'}
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="table-wrap">
