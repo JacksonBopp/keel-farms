@@ -1,6 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchAccountRecommendations } from '../api'
+import { downloadCsv } from '../csv'
 import type { AccountRecommendation, RecommendationAction } from '../types'
+
+const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
+  { key: 'account_name', header: 'Account' },
+  { key: 'city', header: 'City' },
+  { key: 'rep_name', header: 'Rep' },
+  { key: 'avg_sale_per_stop', header: 'Avg $/Stop' },
+  { key: 'zero_sale_rate', header: 'Zero-Sale Rate' },
+  { key: 'avg_dwell_minutes', header: 'Avg Dwell (min)' },
+  { key: 'visits_in_window', header: 'Visits' },
+  { key: 'recommendation', header: 'Status' },
+  { key: 'reason', header: 'Why' },
+]
 
 const ACTION_LABELS: Record<RecommendationAction, string> = {
   review: 'Needs Review',
@@ -250,6 +263,13 @@ export function Dashboard() {
             </option>
           ))}
         </select>
+        <button
+          className="export-button"
+          onClick={() => downloadCsv('keel-farms-accounts.csv', filtered, CSV_COLUMNS)}
+          disabled={filtered.length === 0}
+        >
+          Export CSV
+        </button>
       </div>
 
       <div className="sort-controls">

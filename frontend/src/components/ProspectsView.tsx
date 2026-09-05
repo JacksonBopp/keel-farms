@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchProspects } from '../api'
+import { downloadCsv } from '../csv'
 import type { Prospect, ProspectTier } from '../types'
+
+const CSV_COLUMNS: { key: keyof Prospect; header: string }[] = [
+  { key: 'name', header: 'Name' },
+  { key: 'account_type', header: 'Type' },
+  { key: 'city', header: 'City' },
+  { key: 'nearby_high_performer_count', header: 'Nearby High Performers' },
+  { key: 'nearest_existing_stop_miles', header: 'Nearest Stop (mi)' },
+  { key: 'tier', header: 'Tier' },
+  { key: 'reason', header: 'Why' },
+]
 
 const TIER_LABELS: Record<ProspectTier, string> = {
   high_potential: 'High Potential',
@@ -168,6 +179,13 @@ export function ProspectsView() {
             </option>
           ))}
         </select>
+        <button
+          className="export-button"
+          onClick={() => downloadCsv('keel-farms-prospects.csv', filtered, CSV_COLUMNS)}
+          disabled={filtered.length === 0}
+        >
+          Export CSV
+        </button>
       </div>
 
       <div className="sort-controls">

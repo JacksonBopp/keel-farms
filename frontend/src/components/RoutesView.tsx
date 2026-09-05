@@ -1,11 +1,43 @@
 import { useEffect, useState } from 'react'
 import { fetchReps, fetchRoutes } from '../api'
+import { downloadCsv } from '../csv'
 import type { RepInfo, RoutesByRep } from '../types'
 
 const PLANNING_WINDOW_OPTIONS = [
   { label: 'Next 7 days', value: 7 },
   { label: 'Next 14 days', value: 14 },
 ]
+
+type CsvRow = {
+  rep: string
+  stop_order: number
+  account_name: string
+  city: string
+  distance_from_previous_miles: number
+  reason: string
+}
+
+const CSV_COLUMNS: { key: keyof CsvRow; header: string }[] = [
+  { key: 'rep', header: 'Rep' },
+  { key: 'stop_order', header: 'Stop #' },
+  { key: 'account_name', header: 'Account' },
+  { key: 'city', header: 'City' },
+  { key: 'distance_from_previous_miles', header: 'Distance from Previous (mi)' },
+  { key: 'reason', header: 'Why' },
+]
+
+function flattenRoutesForExport(routes: RoutesByRep): CsvRow[] {
+  return Object.entries(routes).flatMap(([rep, stops]) =>
+    stops.map((stop) => ({
+      rep,
+      stop_order: stop.stop_order,
+      account_name: stop.account_name,
+      city: stop.city,
+      distance_from_previous_miles: stop.distance_from_previous_miles,
+      reason: stop.reason,
+    })),
+  )
+}
 
 export function RoutesView() {
   const [routes, setRoutes] = useState<RoutesByRep | null>(null)
@@ -60,6 +92,13 @@ export function RoutesView() {
             </option>
           ))}
         </select>
+        <button
+          className="export-button"
+          onClick={() => downloadCsv('keel-farms-routes.csv', flattenRoutesForExport(routes), CSV_COLUMNS)}
+          disabled={Object.keys(routes).length === 0}
+        >
+          Export CSV
+        </button>
       </div>
 
       {repNames.length === 0 && (
