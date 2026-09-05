@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchProspects } from '../api'
 import { downloadCsv } from '../csv'
+import { compareProspectsByKey, TIER_ORDER, type ProspectSortKey } from '../prospectSortUtils'
 import type { Prospect, ProspectTier } from '../types'
 
 const CSV_COLUMNS: { key: keyof Prospect; header: string }[] = [
@@ -19,9 +20,7 @@ const TIER_LABELS: Record<ProspectTier, string> = {
   low_signal: 'Low Signal',
 }
 
-const TIER_ORDER: ProspectTier[] = ['high_potential', 'some_potential', 'low_signal']
-
-type SortKey = 'tier' | 'name' | 'city' | 'account_type' | 'nearby_high_performer_count' | 'nearest_existing_stop_miles'
+type SortKey = ProspectSortKey
 
 const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: string }[] = [
   { key: 'tier', label: 'Tier', ascLabel: 'High Potential First', descLabel: 'Low Signal First' },
@@ -50,26 +49,6 @@ function sortOptionFor(key: SortKey) {
 // distance defaults to closest first; text fields default A-Z.
 function defaultDirectionFor(key: SortKey): boolean {
   return key !== 'nearby_high_performer_count'
-}
-
-function compareByKey(a: Prospect, b: Prospect, key: SortKey, asc: boolean): number {
-  if (key === 'tier') {
-    const diff = TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier)
-    return asc ? diff : -diff
-  }
-  if (key === 'nearest_existing_stop_miles') {
-    // Unknown distance always sorts last, regardless of direction.
-    if (a.nearest_existing_stop_miles === null && b.nearest_existing_stop_miles === null) return 0
-    if (a.nearest_existing_stop_miles === null) return 1
-    if (b.nearest_existing_stop_miles === null) return -1
-    const diff = a.nearest_existing_stop_miles - b.nearest_existing_stop_miles
-    return asc ? diff : -diff
-  }
-  const av = a[key]
-  const bv = b[key]
-  const diff =
-    typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : (av as number) - (bv as number)
-  return asc ? diff : -diff
 }
 
 function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
@@ -137,9 +116,9 @@ export function ProspectsView() {
     if (tierFilter !== 'all') rows = rows.filter((p) => p.tier === tierFilter)
     if (typeFilter !== 'all') rows = rows.filter((p) => p.account_type === typeFilter)
     return [...rows].sort((a, b) => {
-      const primaryDiff = compareByKey(a, b, sortKey, sortAsc)
+      const primaryDiff = compareProspectsByKey(a, b, sortKey, sortAsc)
       if (primaryDiff !== 0 || secondaryKey === 'none') return primaryDiff
-      return compareByKey(a, b, secondaryKey, secondaryAsc)
+      return compareProspectsByKey(a, b, secondaryKey, secondaryAsc)
     })
   }, [data, tierFilter, typeFilter, sortKey, sortAsc, secondaryKey, secondaryAsc])
 

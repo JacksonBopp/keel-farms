@@ -168,6 +168,25 @@ guessing at a permission boundary, and there's no auth system yet, so
 anything built now would be a cosmetic UI toggle, not real access
 control.
 
+## Testing
+
+Backend: `backend/tests/` -- pytest, with `httpx` mocked wherever a service
+talks to Ollama or OSRM, so the suite needs no live services and runs the
+same in CI as locally. Frontend: `frontend/src/**/*.test.ts(x)` --
+[Vitest](https://vitest.dev) + React Testing Library, same mocking
+philosophy applied to the two external dependencies the frontend has
+(`../api` and `leaflet`): API calls are mocked per test so components are
+tested against known fixtures rather than a live backend, and Leaflet is
+replaced with a lightweight recording mock (`src/test/leafletMock.ts`)
+since real Leaflet needs layout/image-loading behavior jsdom doesn't fully
+implement -- tests assert on what a component *tells* Leaflet to draw
+(marker colors, popup text, polyline points), not on rendered pixels. Pure
+sort/compare logic used by the Accounts and Prospects tabs lives in its
+own modules (`sortUtils.ts`, `prospectSortUtils.ts`) specifically so it's
+unit-testable without rendering a component. CI (`.github/workflows/ci.yml`)
+runs both suites, plus lint (`ruff` / `oxlint`) and dependency audits
+(`pip-audit` / `npm audit`), on every push and PR.
+
 ## Open questions (resolved / still open after 2026-09-03 kickoff)
 
 - ~~QuickBooks and Mobisoft API access~~ -- Mobisoft: sponsor says access

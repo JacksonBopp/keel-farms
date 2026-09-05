@@ -1,0 +1,117 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fetchAccountRecommendations } from '../api'
+import type { AccountRecommendation } from '../types'
+import { Dashboard } from './Dashboard'
+
+vi.mock('../api')
+
+const mockedFetch = vi.mocked(fetchAccountRecommendations)
+
+function row(overrides: Partial<AccountRecommendation>): AccountRecommendation {
+  return {
+    account_id: 1,
+    account_name: 'Alpha Vineyard',
+    city: 'Plant City',
+    latitude: 28.0,
+    longitude: -82.1,
+    rep_name: 'Rep A',
+    avg_sale_per_stop: 100,
+    zero_sale_rate: 0,
+    avg_dwell_minutes: 10,
+    visits_in_window: 5,
+    recommendation: 'maintain',
+    reason: 'On target.',
+    ...overrides,
+  }
+}
+
+afterEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('Dashboard', () => {
+  it('shows a loading state, then renders fetched accounts', async () => {
+    mockedFetch.mockResolvedValue([row({})])
+    render(<Dashboard />)
+    expect(screen.getByText(/loading recommendations/i)).toBeInTheDocument()
+    expect(await screen.findByText('Alpha Vineyard')).toBeInTheDocument()
+  })
+
+  it('shows an error message when the fetch fails', async () => {
+    mockedFetch.mockRejectedValue(new Error('Failed to load recommendations (500)'))
+    render(<Dashboard />)
+    expect(await screen.findByText(/failed to load recommendations/i)).toBeInTheDocument()
+  })
+
+  it('filters rows by the search box (account name or city)', async () => {
+    mockedFetch.mockResolvedValue([
+      row({ account_id: 1, account_name: 'Alpha Vineyard', city: 'Plant City' }),
+      row({ account_id: 2, account_name: 'Beta Farm', city: 'Dover' }),
+    ])
+    render(<Dashboard />)
+    await screen.findByText('Alpha Vineyard')
+
+    const search = screen.getByPlaceholderText(/search account or city/i)
+    await userEvent.type(search, 'Dover')
+
+    expect(screen.getByText('Beta Farm')).toBeInTheDocument()
+    expect(screen.queryByText('Alpha Vineyard')).not.toBeInTheDocument()
+  })
+
+  it('defaults to worst-status-first (Needs Review before On Target)', async () => {
+    mockedFetch.mockResolvedValue([
+      row({ account_id: 1, account_name: 'On Target Co', recommendation: 'maintain' }),
+      row({ account_id: 2, account_name: 'Review Me Co', recommendation: 'review' }),
+    ])
+    render(<Dashboard />)
+    await screen.findByText('On Target Co')
+
+    const names = screen.getAllByRole('row').slice(1).map((r) => r.textContent)
+    const reviewIndex = names.findIndex((t) => t?.includes('Review Me Co'))
+    const maintainIndex = names.findIndex((t) => t?.includes('On Target Co'))
+    expect(reviewIndex).toBeLessThan(maintainIndex)
+  })
+
+  it('cycles the Status column through all four pinned categories on repeated clicks', async () => {
+    mockedFetch.mockResolvedValue([
+      row({ account_id: 1, account_name: 'Review Co', recommendation: 'review' }),
+      row({ account_id: 2, account_name: 'Below Co', recommendation: 'below_target' }),
+      row({ account_id: 3, account_name: 'Maintain Co', recommendation: 'maintain' }),
+      row({ account_id: 4, account_name: 'Increase Co', recommendation: 'increase_frequency' }),
+    ])
+    render(<Dashboard />)
+    await screen.findByText('Review Co')
+
+    const statusHeader = screen.getByRole('columnheader', { name: /status/i })
+    // Already pinned to 'review' by default; click three more times to
+    // cycle through below_target -> maintain -> increase_frequency.
+    await userEvent.click(statusHeader)
+    await waitFor(() => {
+      const first = screen.getAllByRole('row')[1]
+      expect(first.textContent).toContain('Below Co')
+    })
+    await userEvent.click(statusHeader)
+    await waitFor(() => {
+      const first = screen.getAllByRole('row')[1]
+      expect(first.textContent).toContain('Maintain Co')
+    })
+    await userEvent.click(statusHeader)
+    await waitFor(() => {
+      const first = screen.getAllByRole('row')[1]
+      expect(first.textContent).toContain('Increase Co')
+    })
+  })
+
+  it('disables CSV export when no rows match the filters', async () => {
+    mockedFetch.mockResolvedValue([row({ account_name: 'Alpha Vineyard' })])
+    render(<Dashboard />)
+    await screen.findByText('Alpha Vineyard')
+
+    const search = screen.getByPlaceholderText(/search account or city/i)
+    await userEvent.type(search, 'no such account')
+
+    expect(screen.getByText(/export csv/i)).toBeDisabled()
+  })
+})

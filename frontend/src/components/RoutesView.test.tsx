@@ -1,0 +1,84 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fetchReps, fetchRoutes } from '../api'
+import { leafletMock } from '../test/leafletMock'
+import type { RepInfo, RouteStop } from '../types'
+import { RoutesView } from './RoutesView'
+
+vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
+vi.mock('../api')
+
+const mockedFetchReps = vi.mocked(fetchReps)
+const mockedFetchRoutes = vi.mocked(fetchRoutes)
+
+function stop(overrides: Partial<RouteStop>): RouteStop {
+  return {
+    account_id: 1,
+    account_name: 'Alpha Vineyard',
+    city: 'Plant City',
+    latitude: 28.1,
+    longitude: -82.2,
+    days_since_last_visit: 10,
+    recommendation: 'maintain',
+    reason: 'On target.',
+    distance_from_previous_miles: 5,
+    stop_order: 1,
+    ...overrides,
+  }
+}
+
+const REPS: RepInfo[] = [
+  { name: 'Rep A', role: 'route_pedal', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m' },
+  { name: 'Rep B', role: 'route_pedal', hire_date: '2023-01-01', tenure_days: 900, tenure_label: '2y 5m' },
+]
+
+afterEach(() => {
+  vi.clearAllMocks()
+  leafletMock.reset()
+})
+
+describe('RoutesView', () => {
+  it('renders each rep as a route card with its stop count and tenure', async () => {
+    mockedFetchReps.mockResolvedValue(REPS)
+    mockedFetchRoutes.mockResolvedValue({
+      'Rep A': [stop({ account_name: 'Alpha Vineyard' })],
+      'Rep B': [],
+    })
+    render(<RoutesView />)
+
+    expect(await screen.findByText('Alpha Vineyard')).toBeInTheDocument()
+    expect(screen.getByText(/with company: 1y 7m/i)).toBeInTheDocument()
+  })
+
+  it('shows an error message when the fetch fails', async () => {
+    mockedFetchReps.mockResolvedValue([])
+    mockedFetchRoutes.mockRejectedValue(new Error('Failed to load routes (500)'))
+    render(<RoutesView />)
+    expect(await screen.findByText(/failed to load routes/i)).toBeInTheDocument()
+  })
+
+  it('filters route cards by the rep pill', async () => {
+    mockedFetchReps.mockResolvedValue(REPS)
+    mockedFetchRoutes.mockResolvedValue({
+      'Rep A': [stop({ account_name: 'Alpha Vineyard' })],
+      'Rep B': [stop({ account_name: 'Beta Farm' })],
+    })
+    render(<RoutesView />)
+    await screen.findByText('Alpha Vineyard')
+    expect(screen.getByText('Beta Farm')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Rep A' }))
+
+    expect(screen.getByText('Alpha Vineyard')).toBeInTheDocument()
+    expect(screen.queryByText('Beta Farm')).not.toBeInTheDocument()
+  })
+
+  it('shows a hint and disables CSV export when no stops are due', async () => {
+    mockedFetchReps.mockResolvedValue([])
+    mockedFetchRoutes.mockResolvedValue({})
+    render(<RoutesView />)
+    expect(await screen.findByText(/no stops are due/i)).toBeInTheDocument()
+    expect(screen.getByText(/export csv/i)).toBeDisabled()
+  })
+})
