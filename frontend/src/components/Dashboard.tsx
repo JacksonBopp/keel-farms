@@ -22,6 +22,7 @@ type SortKey =
   | 'avg_dwell_minutes'
   | 'account_name'
   | 'rep_name'
+  | 'recommendation'
 
 const TIME_WINDOW_OPTIONS = [
   { label: 'Last 30 days', value: 30 },
@@ -41,8 +42,11 @@ export function Dashboard() {
   const [repFilter, setRepFilter] = useState<string>('all')
   const [actionFilter, setActionFilter] = useState<string>('all')
   const [lookbackDays, setLookbackDays] = useState(90)
-  const [sortKey, setSortKey] = useState<SortKey>('avg_sale_per_stop')
-  const [sortAsc, setSortAsc] = useState(false)
+  // Default: worst-off accounts first (Needs Review, then Below Target...)
+  // so a manager sees what needs attention without scrolling past 100+
+  // healthy accounts first.
+  const [sortKey, setSortKey] = useState<SortKey>('recommendation')
+  const [sortAsc, setSortAsc] = useState(true)
 
   useEffect(() => {
     let cancelled = false
@@ -92,6 +96,10 @@ export function Dashboard() {
       )
     }
     const sorted = [...rows].sort((a, b) => {
+      if (sortKey === 'recommendation') {
+        const diff = ACTION_ORDER.indexOf(a.recommendation) - ACTION_ORDER.indexOf(b.recommendation)
+        return sortAsc ? diff : -diff
+      }
       const av = a[sortKey]
       const bv = b[sortKey]
       if (typeof av === 'string' && typeof bv === 'string') {
@@ -107,7 +115,9 @@ export function Dashboard() {
       setSortAsc((prev) => !prev)
     } else {
       setSortKey(key)
-      setSortAsc(false)
+      // Status defaults to "worst first" (matches the initial view);
+      // numeric columns default to highest first.
+      setSortAsc(key === 'recommendation')
     }
   }
 
@@ -154,6 +164,24 @@ export function Dashboard() {
         </div>
       )}
 
+      <div className="rep-pills">
+        <button
+          className={repFilter === 'all' ? 'pill-active' : ''}
+          onClick={() => setRepFilter('all')}
+        >
+          All Reps
+        </button>
+        {reps.map((rep) => (
+          <button
+            key={rep}
+            className={repFilter === rep ? 'pill-active' : ''}
+            onClick={() => setRepFilter(rep)}
+          >
+            {rep}
+          </button>
+        ))}
+      </div>
+
       <div className="filters">
         <input
           type="text"
@@ -161,14 +189,6 @@ export function Dashboard() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select value={repFilter} onChange={(e) => setRepFilter(e.target.value)}>
-          <option value="all">All Reps</option>
-          {reps.map((rep) => (
-            <option key={rep} value={rep}>
-              {rep}
-            </option>
-          ))}
-        </select>
         <select value={actionFilter} onChange={(e) => setActionFilter(e.target.value)}>
           <option value="all">All Recommendations</option>
           {ACTION_ORDER.map((action) => (
@@ -193,21 +213,23 @@ export function Dashboard() {
               <th className="sortable" onClick={() => toggleSort('account_name')}>
                 Account
               </th>
-              <th>City</th>
-              <th className="sortable" onClick={() => toggleSort('rep_name')}>
+              <th className="nowrap">City</th>
+              <th className="sortable nowrap" onClick={() => toggleSort('rep_name')}>
                 Rep
               </th>
-              <th className="sortable" onClick={() => toggleSort('avg_sale_per_stop')}>
-                Avg $ / Stop
+              <th className="sortable nowrap" onClick={() => toggleSort('avg_sale_per_stop')}>
+                Avg $/Stop
               </th>
-              <th className="sortable" onClick={() => toggleSort('zero_sale_rate')}>
-                Zero-Sale Rate
+              <th className="sortable nowrap" onClick={() => toggleSort('zero_sale_rate')}>
+                Zero-Sale
               </th>
-              <th className="sortable" onClick={() => toggleSort('avg_dwell_minutes')}>
-                Avg Dwell (min)
+              <th className="sortable nowrap" onClick={() => toggleSort('avg_dwell_minutes')}>
+                Dwell (min)
               </th>
-              <th>Visits ({lookbackDays}d)</th>
-              <th>Status</th>
+              <th className="nowrap">Visits ({lookbackDays}d)</th>
+              <th className="sortable nowrap" onClick={() => toggleSort('recommendation')}>
+                Status
+              </th>
               <th>Why</th>
             </tr>
           </thead>
@@ -215,13 +237,13 @@ export function Dashboard() {
             {filtered.map((row) => (
               <tr key={row.account_id}>
                 <td>{row.account_name}</td>
-                <td>{row.city}</td>
-                <td>{row.rep_name}</td>
-                <td>${row.avg_sale_per_stop.toFixed(0)}</td>
-                <td>{(row.zero_sale_rate * 100).toFixed(0)}%</td>
-                <td>{row.avg_dwell_minutes.toFixed(0)}</td>
-                <td>{row.visits_in_window}</td>
-                <td>
+                <td className="nowrap">{row.city}</td>
+                <td className="nowrap">{row.rep_name}</td>
+                <td className="nowrap">${row.avg_sale_per_stop.toFixed(0)}</td>
+                <td className="nowrap">{(row.zero_sale_rate * 100).toFixed(0)}%</td>
+                <td className="nowrap">{row.avg_dwell_minutes.toFixed(0)}</td>
+                <td className="nowrap">{row.visits_in_window}</td>
+                <td className="nowrap">
                   <Badge action={row.recommendation} />
                 </td>
                 <td className="reason-cell">{row.reason}</td>

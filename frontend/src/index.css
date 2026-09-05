@@ -148,6 +148,31 @@ main {
   color: #16a34a;
 }
 
+.rep-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.rep-pills button {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.rep-pills button.pill-active {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .filters {
   display: flex;
   gap: 8px;
@@ -186,12 +211,20 @@ td {
   text-align: left;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
+  white-space: normal;
+}
+
+/* Only short/numeric columns are forced to one line -- long text columns
+   (Account, Why) wrap instead of forcing the whole table wider than the
+   window, which was causing an unintuitive horizontal scroll. */
+th.nowrap,
+td.nowrap {
   white-space: nowrap;
 }
 
 td.reason-cell {
-  white-space: normal;
-  min-width: 260px;
+  min-width: 200px;
+  max-width: 360px;
   color: var(--text);
 }
 
