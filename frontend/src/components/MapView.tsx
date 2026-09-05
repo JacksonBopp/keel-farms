@@ -138,6 +138,25 @@ export function MapView() {
     }
   }, [accounts, prospects, showAccounts, showProspects])
 
+  // Fit to the actual data once it's loaded, rather than a fixed zoom --
+  // separate from the marker effect above so toggling a layer on/off
+  // doesn't jarringly re-fit the view every time.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !accounts || !prospects) return
+    const points: [number, number][] = [
+      [HOME_BASE_LAT, HOME_BASE_LON],
+      ...accounts.map((a): [number, number] => [a.latitude, a.longitude]),
+      ...prospects.map((p): [number, number] => [p.latitude, p.longitude]),
+    ]
+    if (points.length > 1) {
+      map.fitBounds(L.latLngBounds(points), { padding: [30, 30] })
+    }
+    // Intentionally only re-runs when the data itself changes, not on
+    // every showAccounts/showProspects toggle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accounts, prospects])
+
   if (error) {
     return (
       <div className="dashboard-empty">
