@@ -16,7 +16,10 @@ isn't meant to be kept running long-term:
 - Free tiers spin down when idle. The first request after a quiet period
   can take 30-60 seconds to wake the backend back up -- expected, not a
   bug. Fine for "here's a link, take a look before our call," not for an
-  always-on production tool.
+  always-on production tool. When `VITE_DEMO_MODE=true`, the frontend
+  already handles this: it retries the health check for about a minute
+  and shows "Waking up the demo server..." instead of a dead page or a
+  raw connection error in every tab (see `frontend/src/App.tsx`).
 
 When there's real budget/production intent, revisit
 `docs/architecture.md`'s self-hosted OSRM/Ollama sections instead of

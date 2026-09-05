@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchAccountRecommendations, fetchHealth } from './api'
 
@@ -15,6 +15,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks()
   vi.unstubAllEnvs()
+  vi.useRealTimers()
 })
 
 describe('App demo mode', () => {
@@ -43,5 +44,56 @@ describe('App demo mode', () => {
     for (const label of ['Accounts', 'Routes', 'Prospects', 'Map', 'Performance', 'Activations']) {
       expect(await screen.findByRole('button', { name: label })).toBeInTheDocument()
     }
+  })
+})
+
+describe('App backend health check', () => {
+  it('does not retry in normal (non-demo) mode -- reports offline immediately with dev instructions', async () => {
+    vi.resetModules()
+    vi.stubEnv('VITE_DEMO_MODE', '')
+    mockedFetchHealth.mockResolvedValue(false)
+    const { default: App } = await import('./App')
+    render(<App />)
+
+    expect(await screen.findByText(/backend api is offline/i)).toBeInTheDocument()
+    expect(screen.getByText(/uvicorn app\.main:app --reload/)).toBeInTheDocument()
+    expect(mockedFetchHealth).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries repeatedly in demo mode (cold-start tolerance) before giving up', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    vi.stubEnv('VITE_DEMO_MODE', 'true')
+    mockedFetchHealth.mockResolvedValue(false)
+    const { default: App } = await import('./App')
+    render(<App />)
+
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(screen.getByText(/waking up the demo server/i)).toBeInTheDocument()
+    expect(mockedFetchHealth).toHaveBeenCalledTimes(1)
+
+    // Exhaust the remaining 14 retry intervals.
+    await act(() => vi.advanceTimersByTimeAsync(4000 * 14))
+
+    expect(mockedFetchHealth).toHaveBeenCalledTimes(15)
+    expect(screen.getByText(/did not respond in time/i)).toBeInTheDocument()
+  })
+
+  it('recovers once a retry succeeds, without waiting for every attempt', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    vi.stubEnv('VITE_DEMO_MODE', 'true')
+    mockedFetchHealth.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true)
+    const { default: App } = await import('./App')
+    render(<App />)
+
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(screen.getByText(/waking up the demo server/i)).toBeInTheDocument()
+
+    await act(() => vi.advanceTimersByTimeAsync(4000)) // 2nd attempt, still false
+    await act(() => vi.advanceTimersByTimeAsync(4000)) // 3rd attempt, true
+
+    expect(screen.getByRole('button', { name: 'Accounts' })).toBeInTheDocument()
+    expect(mockedFetchHealth).toHaveBeenCalledTimes(3)
   })
 })

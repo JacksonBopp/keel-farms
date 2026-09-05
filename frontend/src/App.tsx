@@ -29,12 +29,42 @@ const ALL_TABS: { key: Tab; label: string }[] = [
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
 const TABS = DEMO_MODE ? ALL_TABS.filter((t) => t.key !== 'assistant') : ALL_TABS
 
+// Free-tier hosts (Render) spin the backend down after idling and take
+// up to ~50s to wake it back up on the next request -- retrying here
+// means a client opening a cold demo link sees "waking up," not a dead
+// page or a raw fetch failure inside every tab. In normal local dev the
+// backend is either already running or genuinely not started, so a
+// single fast check (no retry delay) gives an immediate, accurate answer
+// instead of making a real "it's just off" case wait ~60s to report it.
+const HEALTH_CHECK_MAX_ATTEMPTS = DEMO_MODE ? 15 : 1
+const HEALTH_CHECK_INTERVAL_MS = 4000
+
 function App() {
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking')
   const [tab, setTab] = useState<Tab>('accounts')
 
   useEffect(() => {
-    fetchHealth().then((ok) => setApiStatus(ok ? 'online' : 'offline'))
+    let cancelled = false
+
+    async function checkHealth() {
+      for (let attempt = 1; attempt <= HEALTH_CHECK_MAX_ATTEMPTS; attempt++) {
+        const ok = await fetchHealth()
+        if (cancelled) return
+        if (ok) {
+          setApiStatus('online')
+          return
+        }
+        if (attempt < HEALTH_CHECK_MAX_ATTEMPTS) {
+          await new Promise((resolve) => setTimeout(resolve, HEALTH_CHECK_INTERVAL_MS))
+        }
+      }
+      if (!cancelled) setApiStatus('offline')
+    }
+
+    checkHealth()
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   return (
@@ -48,12 +78,7 @@ function App() {
         </div>
         <span className={`status-pill status-${apiStatus}`}>Backend: {apiStatus}</span>
       </header>
-      {apiStatus === 'offline' ? (
-        <div className="dashboard-empty">
-          <p>Backend API is offline.</p>
-          <p className="dashboard-hint">Start it with `uvicorn app.main:app --reload` in `backend/`.</p>
-        </div>
-      ) : (
+      {apiStatus === 'online' ? (
         <>
           <nav className="tabs">
             {TABS.map((t) => (
@@ -74,6 +99,24 @@ function App() {
           {tab === 'activations' && <ActivationsView />}
           {tab === 'assistant' && <ChatSummary />}
         </>
+      ) : apiStatus === 'checking' ? (
+        <div className="dashboard-empty">
+          <p>{DEMO_MODE ? 'Waking up the demo server...' : 'Connecting to backend...'}</p>
+          {DEMO_MODE && (
+            <p className="dashboard-hint">
+              This can take up to a minute after the demo has been idle -- thanks for your patience.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="dashboard-empty">
+          <p>Backend API is offline.</p>
+          <p className="dashboard-hint">
+            {DEMO_MODE
+              ? 'The demo server did not respond in time. Try refreshing the page in a minute.'
+              : 'Start it with `uvicorn app.main:app --reload` in `backend/`.'}
+          </p>
+        </div>
       )}
     </main>
   )
