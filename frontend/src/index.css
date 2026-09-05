@@ -79,8 +79,31 @@ main {
   flex-wrap: wrap;
 }
 
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .app-header h1 {
   margin: 12px 0;
+}
+
+.brand-logo-wrap {
+  /* This logo variant is designed for a dark background (its wordmark
+     is invisible on light UI) -- give it a fixed dark chip so it
+     renders correctly in both light and dark mode. */
+  display: inline-flex;
+  align-items: center;
+  background: #1e1912;
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+
+.brand-logo {
+  height: 36px;
+  width: auto;
+  display: block;
 }
 
 .status-pill {

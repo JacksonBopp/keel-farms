@@ -25,7 +25,12 @@ function App() {
   return (
     <main>
       <header className="app-header">
-        <h1>Keel Farms: Sales &amp; Delivery Routing Assistant</h1>
+        <div className="brand">
+          <span className="brand-logo-wrap">
+            <img src="/keel-farms-logo.webp" alt="Keel Farms" className="brand-logo" />
+          </span>
+          <h1>Keel Farms: Sales &amp; Delivery Routing Assistant</h1>
+        </div>
         <span className={`status-pill status-${apiStatus}`}>Backend: {apiStatus}</span>
       </header>
       {apiStatus === 'offline' ? (
