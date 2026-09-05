@@ -12,14 +12,28 @@ const TIER_ORDER: ProspectTier[] = ['high_potential', 'some_potential', 'low_sig
 
 type SortKey = 'tier' | 'name' | 'city' | 'account_type' | 'nearby_high_performer_count' | 'nearest_existing_stop_miles'
 
-const SORT_OPTIONS: { key: SortKey; label: string }[] = [
-  { key: 'tier', label: 'Tier (best potential first)' },
-  { key: 'name', label: 'Name' },
-  { key: 'city', label: 'City' },
-  { key: 'account_type', label: 'Type' },
-  { key: 'nearby_high_performer_count', label: 'Nearby High Performers' },
-  { key: 'nearest_existing_stop_miles', label: 'Distance to Nearest Stop' },
+const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: string }[] = [
+  { key: 'tier', label: 'Tier', ascLabel: 'High Potential First', descLabel: 'Low Signal First' },
+  { key: 'name', label: 'Name', ascLabel: 'A to Z', descLabel: 'Z to A' },
+  { key: 'city', label: 'City', ascLabel: 'A to Z', descLabel: 'Z to A' },
+  { key: 'account_type', label: 'Type', ascLabel: 'A to Z', descLabel: 'Z to A' },
+  {
+    key: 'nearby_high_performer_count',
+    label: 'Nearby High Performers',
+    ascLabel: 'Low to High',
+    descLabel: 'High to Low',
+  },
+  {
+    key: 'nearest_existing_stop_miles',
+    label: 'Distance to Nearest Stop',
+    ascLabel: 'Closest First',
+    descLabel: 'Farthest First',
+  },
 ]
+
+function sortOptionFor(key: SortKey) {
+  return SORT_OPTIONS.find((opt) => opt.key === key)!
+}
 
 // Tier defaults to best-potential-first; count defaults to highest first;
 // distance defaults to closest first; text fields default A-Z.
@@ -171,7 +185,7 @@ export function ProspectsView() {
             ))}
           </select>
           <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
-            {sortAsc ? '▲ Ascending' : '▼ Descending'}
+            {sortAsc ? sortOptionFor(sortKey).ascLabel : sortOptionFor(sortKey).descLabel}
           </button>
         </div>
         <div className="sort-row">
@@ -193,7 +207,7 @@ export function ProspectsView() {
               className="sort-direction-toggle"
               onClick={() => setSecondaryAsc((prev) => !prev)}
             >
-              {secondaryAsc ? '▲ Ascending' : '▼ Descending'}
+              {secondaryAsc ? sortOptionFor(secondaryKey).ascLabel : sortOptionFor(secondaryKey).descLabel}
             </button>
           )}
         </div>

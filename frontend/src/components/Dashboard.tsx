@@ -24,14 +24,18 @@ type SortKey =
   | 'rep_name'
   | 'recommendation'
 
-const SORT_OPTIONS: { key: SortKey; label: string }[] = [
-  { key: 'recommendation', label: 'Status (needs attention first)' },
-  { key: 'account_name', label: 'Account Name' },
-  { key: 'rep_name', label: 'Rep' },
-  { key: 'avg_sale_per_stop', label: 'Avg $ / Stop' },
-  { key: 'zero_sale_rate', label: 'Zero-Sale Rate' },
-  { key: 'avg_dwell_minutes', label: 'Avg Dwell Time' },
+const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: string }[] = [
+  { key: 'recommendation', label: 'Status', ascLabel: 'Needs Review First', descLabel: 'On Target First' },
+  { key: 'account_name', label: 'Account Name', ascLabel: 'A to Z', descLabel: 'Z to A' },
+  { key: 'rep_name', label: 'Rep', ascLabel: 'A to Z', descLabel: 'Z to A' },
+  { key: 'avg_sale_per_stop', label: 'Avg $ / Stop', ascLabel: 'Low to High', descLabel: 'High to Low' },
+  { key: 'zero_sale_rate', label: 'Zero-Sale Rate', ascLabel: 'Low to High', descLabel: 'High to Low' },
+  { key: 'avg_dwell_minutes', label: 'Avg Dwell Time', ascLabel: 'Low to High', descLabel: 'High to Low' },
 ]
+
+function sortOptionFor(key: SortKey) {
+  return SORT_OPTIONS.find((opt) => opt.key === key)!
+}
 
 // Status defaults to worst-first (matches the initial dashboard view);
 // everything else defaults to highest/most-relevant first.
@@ -263,7 +267,7 @@ export function Dashboard() {
             ))}
           </select>
           <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
-            {sortAsc ? '▲ Ascending' : '▼ Descending'}
+            {sortAsc ? sortOptionFor(sortKey).ascLabel : sortOptionFor(sortKey).descLabel}
           </button>
         </div>
         <div className="sort-row">
@@ -285,7 +289,7 @@ export function Dashboard() {
               className="sort-direction-toggle"
               onClick={() => setSecondaryAsc((prev) => !prev)}
             >
-              {secondaryAsc ? '▲ Ascending' : '▼ Descending'}
+              {secondaryAsc ? sortOptionFor(secondaryKey).ascLabel : sortOptionFor(secondaryKey).descLabel}
             </button>
           )}
         </div>
