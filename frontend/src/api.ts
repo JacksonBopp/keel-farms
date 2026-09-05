@@ -53,11 +53,19 @@ export async function fetchReps(): Promise<RepInfo[]> {
   return res.json()
 }
 
-export async function fetchChatSummary(question?: string): Promise<ChatSummaryResponse> {
+export type ChatSummaryVariables = {
+  question?: string
+  rep?: string
+  planningDays?: number
+  lookbackDays?: number
+}
+
+export async function fetchChatSummary(vars: ChatSummaryVariables = {}): Promise<ChatSummaryResponse> {
   const url = new URL(`${API_BASE_URL}/api/chat/summary`)
-  if (question) {
-    url.searchParams.set('question', question)
-  }
+  if (vars.question) url.searchParams.set('question', vars.question)
+  if (vars.rep) url.searchParams.set('rep', vars.rep)
+  if (vars.planningDays) url.searchParams.set('planning_days', String(vars.planningDays))
+  if (vars.lookbackDays) url.searchParams.set('lookback_days', String(vars.lookbackDays))
   const res = await fetch(url)
   if (!res.ok) {
     const body = await res.json().catch(() => null)

@@ -9,9 +9,21 @@ router = APIRouter()
 
 
 @router.get("/chat/summary")
-def get_chat_summary(question: str | None = Query(None), db: Session = Depends(get_db)) -> dict:
+def get_chat_summary(
+    question: str | None = Query(None),
+    rep: str | None = Query(None),
+    planning_days: int = Query(7, ge=1, le=90),
+    lookback_days: int = Query(90, ge=1, le=365),
+    db: Session = Depends(get_db),
+) -> dict:
     try:
-        answer = generate_summary(db, question=question)
+        answer = generate_summary(
+            db,
+            question=question,
+            rep_filter=rep,
+            planning_days=planning_days,
+            lookback_days=lookback_days,
+        )
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=503,

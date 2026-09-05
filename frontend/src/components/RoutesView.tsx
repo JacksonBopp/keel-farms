@@ -44,6 +44,7 @@ export function RoutesView() {
   const [reps, setReps] = useState<RepInfo[]>([])
   const [error, setError] = useState<string | null>(null)
   const [planningDays, setPlanningDays] = useState(7)
+  const [repFilter, setRepFilter] = useState<string>('all')
 
   useEffect(() => {
     fetchReps()
@@ -80,10 +81,30 @@ export function RoutesView() {
   }
 
   const repsByName = new Map(reps.map((r) => [r.name, r]))
-  const repNames = Object.keys(routes).sort()
+  const allRepNames = Object.keys(routes).sort()
+  const repNames = repFilter === 'all' ? allRepNames : allRepNames.filter((r) => r === repFilter)
+  const visibleRoutes = Object.fromEntries(repNames.map((r) => [r, routes[r]]))
 
   return (
     <div className="dashboard">
+      <div className="rep-pills">
+        <button
+          className={repFilter === 'all' ? 'pill-active' : ''}
+          onClick={() => setRepFilter('all')}
+        >
+          All Reps
+        </button>
+        {allRepNames.map((rep) => (
+          <button
+            key={rep}
+            className={repFilter === rep ? 'pill-active' : ''}
+            onClick={() => setRepFilter(rep)}
+          >
+            {rep}
+          </button>
+        ))}
+      </div>
+
       <div className="filters">
         <select value={planningDays} onChange={(e) => setPlanningDays(Number(e.target.value))}>
           {PLANNING_WINDOW_OPTIONS.map((opt) => (
@@ -94,8 +115,8 @@ export function RoutesView() {
         </select>
         <button
           className="export-button"
-          onClick={() => downloadCsv('keel-farms-routes.csv', flattenRoutesForExport(routes), CSV_COLUMNS)}
-          disabled={Object.keys(routes).length === 0}
+          onClick={() => downloadCsv('keel-farms-routes.csv', flattenRoutesForExport(visibleRoutes), CSV_COLUMNS)}
+          disabled={repNames.length === 0}
         >
           Export CSV
         </button>
