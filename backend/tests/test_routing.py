@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import create_engine
@@ -11,6 +12,16 @@ from app.services.distance import haversine_miles
 from app.services.routing import generate_routes
 
 TODAY = date(2026, 9, 3)
+
+
+@pytest.fixture(autouse=True)
+def _force_haversine_fallback():
+    # These tests are about due-date/ordering logic, not the OSRM
+    # integration itself (that's covered in test_distance.py) -- forcing
+    # the fallback path keeps them deterministic regardless of whether
+    # real OSRM happens to be running on whatever machine runs the suite.
+    with patch("app.services.routing.is_osrm_available", return_value=False):
+        yield
 
 
 @pytest.fixture()
@@ -120,3 +131,62 @@ def test_orders_stops_nearest_neighbor_from_home_base(db_session):
 def test_rejects_non_positive_planning_days(db_session):
     with pytest.raises(ValueError):
         generate_routes(db_session, planning_days=0)
+
+
+def test_uses_batched_osrm_distances_when_available(db_session):
+    # Regression test: an earlier version called a per-pair OSRM /route
+    # request inside this O(n^2) sort, which meant a real multi-stop
+    # route took minutes once OSRM was actually reachable instead of
+    # falling back. Verifies the batched /table call is used instead --
+    # one call per remaining-stops iteration, not one per pair -- and
+    # that the mocked distances are actually respected for ordering.
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    _make_account(db_session, rep, "Far Account", HOME_BASE_LAT + 0.15, HOME_BASE_LON)
+    _make_account(db_session, rep, "Near Account", HOME_BASE_LAT + 0.015, HOME_BASE_LON)
+    db_session.commit()
+
+    with (
+        patch("app.services.routing.is_osrm_available", return_value=True),
+        patch("app.services.routing.get_travel_distances_miles_batch") as mock_batch,
+    ):
+        # First call: distances from home base to [Far, Near] (insertion
+        # order) or [Near, Far] -- respond so "Near" always wins regardless
+        # of which account landed first in the unordered `remaining` list.
+        def fake_batch(_lat, _lon, destinations, client=None):
+            return [
+                5.0 if lat == HOME_BASE_LAT + 0.015 else 50.0 for lat, _lon2 in destinations
+            ]
+
+        mock_batch.side_effect = fake_batch
+
+        routes = generate_routes(db_session, as_of=TODAY)
+
+    stops = routes["Test Rep"]
+    assert [s["account_name"] for s in stops] == ["Near Account", "Far Account"]
+    assert stops[0]["distance_from_previous_miles"] == 5.0
+    # One batched call per nearest-neighbor iteration (2 stops -> 2 calls),
+    # not one per pair (which would be 2 as well here, but the point is
+    # it doesn't grow to n^2 -- see the 7-account version below).
+    assert mock_batch.call_count == 2
+
+
+def test_batched_osrm_calls_dont_grow_quadratically(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    for i in range(7):
+        _make_account(db_session, rep, f"Account {i}", HOME_BASE_LAT + i * 0.01, HOME_BASE_LON)
+    db_session.commit()
+
+    with (
+        patch("app.services.routing.is_osrm_available", return_value=True),
+        patch("app.services.routing.get_travel_distances_miles_batch") as mock_batch,
+    ):
+        mock_batch.side_effect = lambda _lat, _lon, destinations, client=None: [1.0] * len(destinations)
+        generate_routes(db_session, as_of=TODAY)
+
+    # 7 stops -> 7 iterations -> 7 calls (O(n)). The bug this guards
+    # against would have made this 7*6/2 = 21 individual /route calls.
+    assert mock_batch.call_count == 7

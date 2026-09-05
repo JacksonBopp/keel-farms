@@ -80,6 +80,9 @@ def get_travel_distance_miles(lat1: float, lon1: float, lat2: float, lon2: float
     """Real driving distance via OSRM. Falls back to straight-line
     distance on any failure (OSRM not running, no route found, etc.)
     rather than raising -- routing should degrade, not break.
+
+    For one pair, this is fine. For ordering a whole route, don't call
+    this per-pair in a loop -- see get_travel_distances_miles_batch.
     """
     try:
         with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as client:
@@ -93,3 +96,67 @@ def get_travel_distance_miles(lat1: float, lon1: float, lat2: float, lon2: float
             return meters / METERS_PER_MILE
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
         return haversine_miles(lat1, lon1, lat2, lon2)
+
+
+def get_travel_distances_miles_batch(
+    origin_lat: float,
+    origin_lon: float,
+    destinations: list[tuple[float, float]],
+    client: httpx.Client | None = None,
+) -> list[float]:
+    """Real driving distance from one origin to many (lat, lon)
+    destinations, via a single OSRM /table request instead of one
+    /route request per destination.
+
+    This exists because of a real bug: routing.py's nearest-neighbor
+    sort calls a distance function once per remaining candidate on
+    every iteration, which is O(n^2) pairs for n stops. With OSRM
+    actually reachable (not falling back), each of those was a real
+    network round-trip -- a 14-day route with ~50 due stops took over
+    two minutes before this fix. /table answers "distance from this one
+    point to all of these" in one request, so the whole nearest-
+    neighbor construction becomes O(n) requests instead of O(n^2).
+
+    Two bugs found and fixed together here, since the second was hiding
+    behind the first: OSRM's /table endpoint only returns *durations* by
+    default, not distances -- `annotations=distance` must be requested
+    explicitly, or `data["distances"]` KeyErrors on every call. That
+    exception was being swallowed by the fallback below, so this was
+    silently computing haversine for every stop even with OSRM fully up
+    and reachable -- the "real driving distance" feature had never
+    actually taken effect. And each of those failed attempts still paid
+    a real network round-trip first. Caught by actually timing a real
+    multi-rep request end-to-end, not just unit tests with mocked
+    responses (which had encoded the same wrong assumption).
+
+    Accepts an optional shared `client` so a caller doing many of these
+    in a row (routing.py's nearest-neighbor loop) can reuse one
+    connection instead of paying setup cost on every single call; falls
+    back to a short-lived client if none is given.
+
+    Falls back to haversine for every pair on any failure, same as
+    get_travel_distance_miles.
+    """
+    if not destinations:
+        return []
+
+    try:
+        coords = [(origin_lat, origin_lon), *destinations]
+        coord_str = ";".join(f"{lon},{lat}" for lat, lon in coords)
+        dest_indices = ";".join(str(i) for i in range(1, len(coords)))
+        params = {"sources": "0", "destinations": dest_indices, "annotations": "distance"}
+        url = f"{settings.osrm_base_url}/table/v1/driving/{coord_str}"
+
+        if client is not None:
+            response = client.get(url, params=params)
+        else:
+            with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as temp_client:
+                response = temp_client.get(url, params=params)
+        response.raise_for_status()
+        data = response.json()
+        meters_row = data["distances"][0]
+        if len(meters_row) != len(destinations):
+            raise ValueError("unexpected /table response shape")
+        return [m / METERS_PER_MILE for m in meters_row]
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+        return [haversine_miles(origin_lat, origin_lon, lat, lon) for lat, lon in destinations]

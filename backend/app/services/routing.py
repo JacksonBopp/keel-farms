@@ -21,12 +21,18 @@ points a long drive apart.
 
 from datetime import date, datetime, timedelta, timezone
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.models import Account
-from app.services.distance import get_travel_distance_miles, haversine_miles, is_osrm_available
+from app.services.distance import (
+    OSRM_TIMEOUT_SECONDS,
+    get_travel_distances_miles_batch,
+    haversine_miles,
+    is_osrm_available,
+)
 from app.services.recommendation import recommend_daily_assignments
 
 # How often an account should be visited, in days, based on its current
@@ -42,20 +48,31 @@ VISIT_INTERVAL_DAYS = {
 DEFAULT_INTERVAL_DAYS = 14  # accounts with no recent recommendation data
 
 
-def _nearest_neighbor_order(stops: list[dict], distance_fn) -> list[dict]:
+def _nearest_neighbor_order(
+    stops: list[dict], use_osrm: bool, client: httpx.Client | None
+) -> list[dict]:
     remaining = stops.copy()
     ordered: list[dict] = []
     current_lat, current_lon = HOME_BASE_LAT, HOME_BASE_LON
 
     while remaining:
-        remaining.sort(
-            key=lambda s: distance_fn(current_lat, current_lon, s["latitude"], s["longitude"])
-        )
-        next_stop = remaining.pop(0)
-        distance = distance_fn(
-            current_lat, current_lon, next_stop["latitude"], next_stop["longitude"]
-        )
-        next_stop["distance_from_previous_miles"] = round(distance, 1)
+        destinations = [(s["latitude"], s["longitude"]) for s in remaining]
+        # One batched request per iteration (distances from the current
+        # point to every remaining candidate at once), not one request
+        # per candidate -- see get_travel_distances_miles_batch's
+        # docstring for why that distinction matters at real scale. The
+        # shared `client` (one per generate_routes call, across all reps)
+        # avoids paying connection setup on every one of these calls too.
+        if use_osrm:
+            distances = get_travel_distances_miles_batch(
+                current_lat, current_lon, destinations, client=client
+            )
+        else:
+            distances = [haversine_miles(current_lat, current_lon, lat, lon) for lat, lon in destinations]
+
+        best_index = min(range(len(remaining)), key=lambda i: distances[i])
+        next_stop = remaining.pop(best_index)
+        next_stop["distance_from_previous_miles"] = round(distances[best_index], 1)
         ordered.append(next_stop)
         current_lat, current_lon = next_stop["latitude"], next_stop["longitude"]
 
@@ -87,11 +104,9 @@ def generate_routes(
     recommendations = {r["account_id"]: r for r in recommend_daily_assignments(db, as_of=as_of)}
     accounts = db.execute(select(Account)).scalars().all()
 
-    # Checked once per request, not once per pairwise comparison -- the
-    # nearest-neighbor sort below is O(n^2) in stops, and retrying a dead
-    # OSRM connection that many times would make "OSRM is down" turn a
-    # routing request into a multi-minute hang instead of a fast fallback.
-    distance_fn = get_travel_distance_miles if is_osrm_available() else haversine_miles
+    # Checked once per request, not once per pairwise comparison -- see
+    # is_osrm_available's docstring.
+    use_osrm = is_osrm_available()
 
     routes: dict[str, list[dict]] = {}
 
@@ -138,6 +153,17 @@ def generate_routes(
             }
         )
 
-    return {
-        rep_name: _nearest_neighbor_order(stops, distance_fn) for rep_name, stops in routes.items()
-    }
+    if not use_osrm:
+        return {
+            rep_name: _nearest_neighbor_order(stops, use_osrm, client=None)
+            for rep_name, stops in routes.items()
+        }
+
+    # One shared connection across every rep's nearest-neighbor
+    # construction in this request, not one per OSRM call -- see
+    # get_travel_distances_miles_batch's docstring.
+    with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as client:
+        return {
+            rep_name: _nearest_neighbor_order(stops, use_osrm, client=client)
+            for rep_name, stops in routes.items()
+        }
