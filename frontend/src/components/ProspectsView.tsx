@@ -137,8 +137,8 @@ export function ProspectsView() {
   return (
     <div className="dashboard">
       <p className="dashboard-hint prospects-caveat">
-        Placeholder candidate data -- not Florida's real account universe. See{' '}
-        <code>docs/requirements.md</code> for the open question on a real data source.
+        Placeholder candidate data for this preview -- not Florida's real ~25,000-account
+        universe. We're still confirming the best source for that data.
       </p>
 
       <div className="filters">
