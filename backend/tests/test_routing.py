@@ -7,7 +7,8 @@ from sqlalchemy.orm import sessionmaker
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import Base
 from app.db.models import Account, AccountType, Rep, RepRole, Visit
-from app.services.routing import generate_routes, haversine_miles
+from app.services.distance import haversine_miles
+from app.services.routing import generate_routes
 
 TODAY = date(2026, 9, 3)
 

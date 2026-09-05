@@ -10,14 +10,15 @@ minutes to generate routes for the next 1-2 weeks"):
 2. Order each rep's due stops with a nearest-neighbor heuristic starting
    from the home base.
 
-This is NOT a true shortest-route solver -- that needs real road-network
-data (drive times, one-ways, etc.) that isn't available yet. Nearest-
-neighbor by straight-line distance is a reasonable, explainable v1 given
-the semester's scope; swapping in a real routing API later only requires
-replacing `_nearest_neighbor_order`.
+Route ordering uses real driving distance (via a self-hosted OSRM
+instance, see docker-compose.yml) when available, falling back to
+straight-line distance otherwise -- see app.services.distance. Nearest-
+neighbor is still a heuristic, not a true shortest-route solver, but it
+now orders stops by actual roads instead of "as the crow flies," which
+matters wherever a lake, highway, or river makes two straight-line-close
+points a long drive apart.
 """
 
-import math
 from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -25,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.models import Account
+from app.services.distance import get_travel_distance_miles, haversine_miles, is_osrm_available
 from app.services.recommendation import recommend_daily_assignments
 
 # How often an account should be visited, in days, based on its current
@@ -38,29 +40,19 @@ VISIT_INTERVAL_DAYS = {
     "review": 30,
 }
 DEFAULT_INTERVAL_DAYS = 14  # accounts with no recent recommendation data
-EARTH_RADIUS_MILES = 3958.8
 
 
-def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Straight-line distance between two points, in miles."""
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlambda = math.radians(lon2 - lon1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
-    return 2 * EARTH_RADIUS_MILES * math.asin(math.sqrt(a))
-
-
-def _nearest_neighbor_order(stops: list[dict]) -> list[dict]:
+def _nearest_neighbor_order(stops: list[dict], distance_fn) -> list[dict]:
     remaining = stops.copy()
     ordered: list[dict] = []
     current_lat, current_lon = HOME_BASE_LAT, HOME_BASE_LON
 
     while remaining:
         remaining.sort(
-            key=lambda s: haversine_miles(current_lat, current_lon, s["latitude"], s["longitude"])
+            key=lambda s: distance_fn(current_lat, current_lon, s["latitude"], s["longitude"])
         )
         next_stop = remaining.pop(0)
-        distance = haversine_miles(
+        distance = distance_fn(
             current_lat, current_lon, next_stop["latitude"], next_stop["longitude"]
         )
         next_stop["distance_from_previous_miles"] = round(distance, 1)
@@ -94,6 +86,12 @@ def generate_routes(
     # routing decision even though there's no recent data to rank it on.
     recommendations = {r["account_id"]: r for r in recommend_daily_assignments(db, as_of=as_of)}
     accounts = db.execute(select(Account)).scalars().all()
+
+    # Checked once per request, not once per pairwise comparison -- the
+    # nearest-neighbor sort below is O(n^2) in stops, and retrying a dead
+    # OSRM connection that many times would make "OSRM is down" turn a
+    # routing request into a multi-minute hang instead of a fast fallback.
+    distance_fn = get_travel_distance_miles if is_osrm_available() else haversine_miles
 
     routes: dict[str, list[dict]] = {}
 
@@ -140,4 +138,6 @@ def generate_routes(
             }
         )
 
-    return {rep_name: _nearest_neighbor_order(stops) for rep_name, stops in routes.items()}
+    return {
+        rep_name: _nearest_neighbor_order(stops, distance_fn) for rep_name, stops in routes.items()
+    }

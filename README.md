@@ -74,6 +74,21 @@ docker exec -it keel-farms-ollama-1 ollama pull llama3.2:3b   # one-time model d
 command fails.) If the Assistant tab shows a "not reachable" error, this
 step hasn't been done yet, or Ollama isn't running.
 
+### Real driving distances (Routes tab)
+
+Route ordering uses real driving distance via a self-hosted
+[OSRM](https://project-osrm.org) instance -- no coordinates sent to a
+third-party mapping API. **Optional**: if you skip this, routing
+automatically falls back to straight-line distance, so nothing breaks;
+you just get a less precise route order.
+
+One-time setup (a few minutes, ~1-2GB disk):
+
+```
+./scripts/prepare_osrm_data.sh
+docker compose up -d osrm
+```
+
 ## Team workflow
 
 Branch protection requires a paid GitHub plan on private repos, so it isn't

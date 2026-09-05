@@ -17,6 +17,19 @@ services:
     volumes:
       - ollama_data:/root/.ollama
 
+  # Real driving distances for route ordering. Requires a one-time data
+  # prep step before it can answer anything -- run
+  # scripts/prepare_osrm_data.sh first. Until then, routing falls back
+  # to straight-line distance automatically; this service isn't required
+  # for the rest of the app to work.
+  osrm:
+    image: osrm/osrm-backend:latest
+    ports:
+      - "5001:5000"
+    volumes:
+      - ./osrm-data:/data
+    command: osrm-routed --algorithm mld /data/florida-latest.osrm
+
 volumes:
   pgdata:
   ollama_data:

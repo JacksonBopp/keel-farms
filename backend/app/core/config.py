@@ -18,5 +18,11 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:3b"
 
+    # Self-hosted OSRM for real driving distances (see docker-compose.yml
+    # and scripts/prepare_osrm_data.sh). Routing falls back to straight-
+    # line distance if this isn't reachable, so it's not a hard
+    # dependency for teammates who haven't set it up yet.
+    osrm_base_url: str = "http://localhost:5001"
+
 
 settings = Settings()

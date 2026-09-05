@@ -25,9 +25,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import Account, Prospect
+from app.services.distance import haversine_miles
 from app.services.recommendation import TARGET_SALE_PER_STOP, recommend_daily_assignments
-from app.services.routing import haversine_miles
 
+# Deliberately straight-line distance, not get_travel_distance_miles --
+# this is a proximity *signal* ("is a similar high-performer nearby"),
+# not route ordering, so exact road distance isn't worth an OSRM call
+# per prospect x account pair.
 NEARBY_RADIUS_MILES = 10
 # Matches the recommendation engine's own "increase_frequency" threshold,
 # so "high-performing" means the same thing in both places.

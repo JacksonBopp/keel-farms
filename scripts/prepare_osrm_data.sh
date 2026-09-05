@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# One-time setup for real driving-distance routing (OSRM).
+#
+# Downloads a Florida OpenStreetMap extract and preprocesses it into the
+# format OSRM's routing server needs. Takes a few minutes and ~1-2GB of
+# disk space; only needs to be run once (the output is reused every time
+# `docker compose up` starts the osrm service afterward).
+#
+# Not required for the rest of the app to work -- routing.py falls back
+# to straight-line distance automatically if this hasn't been run yet.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DATA_DIR="$SCRIPT_DIR/../osrm-data"
+mkdir -p "$DATA_DIR"
+cd "$DATA_DIR"
+
+if [ ! -f florida-latest.osm.pbf ]; then
+  echo "Downloading Florida OSM extract (one-time, ~150-250MB)..."
+  curl -L -o florida-latest.osm.pbf https://download.geofabrik.de/north-america/us/florida-latest.osm.pbf
+fi
+
+if [ -f florida-latest.osrm ]; then
+  echo "Already prepared (florida-latest.osrm exists). Delete osrm-data/ to redo this."
+  exit 0
+fi
+
+echo "Extracting road network (this can take several minutes)..."
+docker run --rm -v "$(pwd):/data" osrm/osrm-backend osrm-extract -p /opt/car.lua /data/florida-latest.osm.pbf
+
+echo "Partitioning..."
+docker run --rm -v "$(pwd):/data" osrm/osrm-backend osrm-partition /data/florida-latest.osrm
+
+echo "Customizing..."
+docker run --rm -v "$(pwd):/data" osrm/osrm-backend osrm-customize /data/florida-latest.osrm
+
+echo "Done. Run 'docker compose up -d osrm' (or restart the full stack) to start serving real routes."
