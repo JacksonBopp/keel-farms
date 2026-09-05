@@ -63,6 +63,10 @@ def test_prospect_near_two_high_performers_is_high_potential(db_session):
     assert len(results) == 1
     assert results[0]["tier"] == "high_potential"
     assert results[0]["nearby_high_performer_count"] == 2
+    # Needed by the map view -- coordinates weren't in this response at
+    # all until added for that; regression-guard the contract explicitly.
+    assert results[0]["latitude"] == 28.005
+    assert results[0]["longitude"] == -82.105
 
 
 def test_prospect_far_from_everything_is_low_signal(db_session):

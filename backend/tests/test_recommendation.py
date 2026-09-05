@@ -51,6 +51,10 @@ def test_flags_chronic_zero_sale_account(db_session):
     assert results[0]["recommendation"] == "review"
     assert results[0]["avg_sale_per_stop"] == 0.0
     assert results[0]["avg_dwell_minutes"] == 10.0
+    # Needed by the map view -- coordinates weren't in this response at
+    # all until added for that; regression-guard the contract explicitly.
+    assert results[0]["latitude"] == 28.0
+    assert results[0]["longitude"] == -82.1
 
 
 def test_flags_high_performer_for_increased_frequency(db_session):

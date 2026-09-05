@@ -82,6 +82,8 @@ def recommend_daily_assignments(
                 "account_id": account.id,
                 "account_name": account.name,
                 "city": account.city,
+                "latitude": account.latitude,
+                "longitude": account.longitude,
                 "rep_name": account.rep.name,
                 "avg_sale_per_stop": round(avg_sale, 2),
                 "zero_sale_rate": round(zero_rate, 2),

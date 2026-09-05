@@ -103,6 +103,8 @@ def score_prospects(db: Session, as_of: date | None = None) -> list[dict]:
                 "name": prospect.name,
                 "account_type": prospect.account_type.value,
                 "city": prospect.city,
+                "latitude": prospect.latitude,
+                "longitude": prospect.longitude,
                 "nearby_high_performer_count": nearby_high_performer_count,
                 "nearest_existing_stop_miles": nearest_existing_stop_miles,
                 "tier": tier,
