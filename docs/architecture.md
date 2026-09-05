@@ -70,22 +70,25 @@ route solver, but stop-to-stop distance is now real driving distance
 
 ### Distance (v1, implemented)
 
-`backend/app/services/distance.py` -- two distance functions.
-`haversine_miles` is straight-line distance, used where exact road
-distance doesn't matter (e.g. prospecting.py's "nearby" proximity
-signal). `get_travel_distance_miles` is real driving distance via a
-self-hosted [OSRM](https://project-osrm.org) instance (its own Docker
-Compose service, requiring a one-time data-prep step --
-`scripts/prepare_osrm_data.sh`), used for route ordering. No coordinates
-sent to a third-party mapping API. Falls back to `haversine_miles`
-automatically if OSRM isn't reachable (checked once per route request
-and cached for 30s, not once per pairwise comparison -- an earlier
-version re-attempted a dead connection inside the O(n^2) nearest-
-neighbor sort, which on this dev environment took ~38s for a handful of
-test routes since an unbound localhost port doesn't fail instantly here;
-fixed and covered by tests/test_distance.py). Swapping to a hosted
-provider later (Google, Mapbox) only requires changing
-`get_travel_distance_miles`'s implementation.
+`backend/app/services/distance.py` -- straight-line and real-driving
+distance. `haversine_miles` is used where exact road distance doesn't
+matter (e.g. prospecting.py's "nearby" proximity signal).
+`get_travel_distances_miles_batch` is real driving distance from one
+origin to many destinations in a single OSRM `/table` request (used by
+routing.py's nearest-neighbor sort, once per iteration rather than
+once per pair); `get_travel_distance_miles` is the single-pair version
+for simpler callers. Both run against a self-hosted
+[OSRM](https://project-osrm.org) instance (its own Docker Compose
+service, requiring a one-time data-prep step --
+`scripts/prepare_osrm_data.sh`) -- no coordinates sent to a third-party
+mapping API -- and fall back to `haversine_miles` automatically if OSRM
+isn't reachable. `is_osrm_available()` is checked once per request (not
+once per comparison) and cached for 30s; a shared `httpx.Client` is
+reused across a whole route request rather than opened per call.
+Verified end-to-end against real Postgres + real OSRM: a 14-day,
+3-rep, 145-stop route request completes in ~3.6s with genuine driving
+distances in the response. Swapping to a hosted provider later (Google,
+Mapbox) only requires changing this module's implementation.
 
 ## Prospect targeting (v1, implemented)
 
@@ -117,20 +120,53 @@ computed summaries already shown elsewhere in the dashboard. v1 is a
 single question/summary endpoint (`GET /api/chat/summary`), not a
 multi-turn conversation. Dashboard: `ChatSummary.tsx` (Assistant tab).
 
+`rep`/`planning_days`/`lookback_days` are explicit query params the
+Assistant tab's own controls set (mirroring the Routes/Accounts tabs'
+filters) -- deliberately NOT parsed out of the free-text question by
+the model itself. A small local model guessing at "give Route Rep 2 a
+lighter route" is the unreliable version of what a dropdown does
+instantly and correctly, and this becomes an actual operational plan.
+Verified end-to-end: scoping to one rep produces a summary whose
+numbers exactly match a direct API query for that rep.
+
+## Map view (v1, implemented)
+
+`frontend/src/components/MapView.tsx` (Map tab) and `RouteMap.tsx`
+(embedded in the Routes tab) -- both vanilla [Leaflet](https://leafletjs.com)
+(no react-leaflet wrapper) using circle markers/polylines rather than
+Leaflet's default icon markers, which avoids a common asset-path
+problem under Vite. Map tab plots every account, colored to match the
+Accounts tab's status badge colors exactly, plus every prospect
+(dashed, colored by tier), with toggles and a legend, auto-fit to the
+actual data bounds. RouteMap draws each rep's actual route as a
+colored polyline in visit order. Tiles come from the public
+OpenStreetMap tile server -- this only fetches generic map imagery for
+a lat/lon bounding box, not any Keel Farms data, so it's a materially
+different privacy question than the OSRM/Ollama self-hosting decisions
+(no business data is sent to the tile provider).
+
 ## Dashboard (v1, implemented)
 
 `frontend/src/components/Dashboard.tsx`, `RoutesView.tsx`,
-`ProspectsView.tsx`, `ChatSummary.tsx` -- four tabs. Accounts: summary
-cards, filters (search, rep, recommendation type, time window), a
-sortable table with each account's recommendation, dwell time, and
-reasoning. Routes: per-rep ordered stop lists with distance and
-reasoning, plus each rep's tenure. Prospects: tiered candidate list with
-reasoning. Assistant: local-LLM plain-language summaries. Matches the
-sponsor's stated dashboard requirements except role-based (admin vs.
-executive) access, which is deliberately deferred -- the spec is too
-vague to implement without guessing at a permission boundary, and
-there's no auth system yet, so anything built now would be a cosmetic
-UI toggle, not real access control.
+`ProspectsView.tsx`, `MapView.tsx`, `ChatSummary.tsx` -- five tabs.
+Accounts: summary cards, filters (search, rep, recommendation type,
+time window), a sortable table with each account's recommendation,
+dwell time, and reasoning, plus CSV export of whatever's currently
+filtered/sorted. Sorting supports a primary + secondary ("then by")
+field; the Status column is a 4-way cycle (pin any one of the four
+categories to the front) rather than a plain ascending/descending
+toggle, since a binary toggle can't represent "put this specific
+category first" for more than 2 of the 4. Routes: per-rep ordered stop
+lists with distance and reasoning, each rep's tenure, a rep filter, a
+route map, and CSV export. Prospects: tiered candidate list with
+reasoning, sorting, and CSV export. Map: see above. Assistant:
+local-LLM plain-language summaries, scoped by rep/planning window/
+performance window. Matches the sponsor's stated dashboard
+requirements except role-based (admin vs. executive) access, which is
+deliberately deferred -- the spec is too vague to implement without
+guessing at a permission boundary, and there's no auth system yet, so
+anything built now would be a cosmetic UI toggle, not real access
+control.
 
 ## Open questions (resolved / still open after 2026-09-03 kickoff)
 

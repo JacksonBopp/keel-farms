@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchAccountRecommendations } from '../api'
 import { downloadCsv } from '../csv'
+import { ACTION_ORDER, compareByKey, type SortKey } from '../sortUtils'
 import type { AccountRecommendation, RecommendationAction } from '../types'
 
 const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
@@ -22,22 +23,6 @@ const ACTION_LABELS: Record<RecommendationAction, string> = {
   below_target: 'Below Target',
 }
 
-const ACTION_ORDER: RecommendationAction[] = [
-  'review',
-  'below_target',
-  'maintain',
-  'increase_frequency',
-]
-
-type SortKey =
-  | 'avg_sale_per_stop'
-  | 'zero_sale_rate'
-  | 'avg_dwell_minutes'
-  | 'visits_in_window'
-  | 'account_name'
-  | 'rep_name'
-  | 'recommendation'
-
 const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: string }[] = [
   { key: 'recommendation', label: 'Status', ascLabel: 'Needs Review First', descLabel: 'On Target First' },
   { key: 'account_name', label: 'Account Name', ascLabel: 'A to Z', descLabel: 'Z to A' },
@@ -56,32 +41,6 @@ function sortOptionFor(key: SortKey) {
 // everything else defaults to highest/most-relevant first.
 function defaultDirectionFor(key: SortKey): boolean {
   return key === 'recommendation'
-}
-
-// Status doesn't get an ascending/descending toggle -- with 4 categories,
-// "reverse the order" only gives 2 of the 4 possible "put this one first"
-// views. Instead it cycles through pinning each category to the front in
-// turn (4 clicks = all 4 options), wrapping around the others in their
-// normal severity order.
-function statusRank(action: RecommendationAction, pinIndex: number): number {
-  const base = ACTION_ORDER.indexOf(action)
-  return (base - pinIndex + ACTION_ORDER.length) % ACTION_ORDER.length
-}
-
-function compareByKey(
-  a: AccountRecommendation,
-  b: AccountRecommendation,
-  key: SortKey,
-  asc: boolean,
-  statusPinIndex = 0,
-): number {
-  if (key === 'recommendation') {
-    return statusRank(a.recommendation, statusPinIndex) - statusRank(b.recommendation, statusPinIndex)
-  }
-  const av = a[key]
-  const bv = b[key]
-  const diff = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : (av as number) - (bv as number)
-  return asc ? diff : -diff
 }
 
 function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
@@ -393,7 +352,7 @@ export function Dashboard() {
               </th>
               <th className="sortable nowrap" onClick={() => toggleSort('recommendation')}>
                 Status
-                {sortKey === 'recommendation' && <span className="sort-arrow"> ▲</span>}
+                {sortKey === 'recommendation' && <span className="sort-arrow"> •</span>}
               </th>
               <th>Why</th>
             </tr>
