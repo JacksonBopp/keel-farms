@@ -62,6 +62,45 @@ def test_build_context_handles_no_data(db_session):
     assert "Total active accounts: 0" in context
 
 
+def test_build_context_disambiguates_example_list_from_total_count(db_session):
+    # Regression test: a small local model, asked "how many accounts
+    # need review?", answered "5" instead of the real total (25) --
+    # it read the length of the truncated example list and mistook
+    # it for the total. The context must state the real total right
+    # next to the example list, not just once earlier in the summary,
+    # or a model that only attends to nearby text gets this wrong.
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    for i in range(7):
+        account = Account(
+            name=f"Zero Sale Store {i}",
+            account_type=AccountType.LIQUOR_STORE,
+            city="Plant City",
+            latitude=28.0,
+            longitude=-82.1,
+            rep=rep,
+        )
+        db_session.add(account)
+        db_session.flush()
+        for weeks_ago in (1, 2, 3):
+            db_session.add(
+                Visit(
+                    account=account,
+                    rep=rep,
+                    visit_date=TODAY - timedelta(weeks=weeks_ago),
+                    sale_amount=0.0,
+                    dwell_minutes=10,
+                )
+            )
+    db_session.commit()
+
+    context = _build_context(db_session, as_of=TODAY)
+
+    assert "Accounts flagged for review (chronic zero-sale): 7" in context
+    assert "showing 5 of 7 total flagged for review" in context
+
+
 def test_generate_summary_sends_context_to_ollama_and_returns_response(db_session):
     _seed_zero_sale_account(db_session)
 

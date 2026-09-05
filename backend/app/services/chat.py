@@ -44,12 +44,24 @@ def _build_context(db: Session, as_of: date | None = None) -> str:
         f"Total stops due across all reps in the upcoming planning window: {total_stops_due}",
         f"High-potential new prospects identified: {len(high_potential)}",
         "",
-        "Accounts needing review:",
+        # Explicitly framed as a partial example list, not the full count --
+        # a small local model asked "how many need review" was seen
+        # answering with the length of this list (5) instead of the real
+        # total stated above (25) when the list was just labeled
+        # "Accounts needing review:". Restating the total here and calling
+        # these "examples" fixes that ambiguity.
+        (
+            f"Example accounts needing review (showing {min(TOP_N, len(review))} of "
+            f"{len(review)} total flagged for review):"
+        ),
     ]
     lines += [f"- {r['account_name']} ({r['city']}, rep: {r['rep_name']}): {r['reason']}" for r in review[:TOP_N]]
 
     lines.append("")
-    lines.append("High-potential prospects:")
+    lines.append(
+        f"Example high-potential prospects (showing {min(TOP_N, len(high_potential))} of "
+        f"{len(high_potential)} total high-potential prospects):"
+    )
     lines += [f"- {p['name']} ({p['city']}): {p['reason']}" for p in high_potential[:TOP_N]]
 
     return "\n".join(lines)
