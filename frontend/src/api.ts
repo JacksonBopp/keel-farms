@@ -1,4 +1,11 @@
-import type { AccountRecommendation, ChatSummaryResponse, Prospect, RepInfo, RoutesByRep } from './types'
+import type {
+  AccountRecommendation,
+  ChatSummaryResponse,
+  Prospect,
+  RepInfo,
+  RepPerformance,
+  RoutesByRep,
+} from './types'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
 
@@ -49,6 +56,18 @@ export async function fetchReps(): Promise<RepInfo[]> {
   const res = await fetch(`${API_BASE_URL}/api/reps`)
   if (!res.ok) {
     throw new Error(`Failed to load reps (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function fetchRepPerformance(lookbackDays?: number): Promise<RepPerformance[]> {
+  const url = new URL(`${API_BASE_URL}/api/reps/performance`)
+  if (lookbackDays) {
+    url.searchParams.set('lookback_days', String(lookbackDays))
+  }
+  const res = await fetch(url)
+  if (!res.ok) {
+    throw new Error(`Failed to load rep performance (${res.status})`)
   }
   return res.json()
 }

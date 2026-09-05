@@ -4,15 +4,17 @@ import { ChatSummary } from './components/ChatSummary'
 import { Dashboard } from './components/Dashboard'
 import { MapView } from './components/MapView'
 import { ProspectsView } from './components/ProspectsView'
+import { RepPerformanceView } from './components/RepPerformanceView'
 import { RoutesView } from './components/RoutesView'
 
-type Tab = 'accounts' | 'routes' | 'prospects' | 'map' | 'assistant'
+type Tab = 'accounts' | 'routes' | 'prospects' | 'map' | 'performance' | 'assistant'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
   { key: 'routes', label: 'Routes' },
   { key: 'prospects', label: 'Prospects' },
   { key: 'map', label: 'Map' },
+  { key: 'performance', label: 'Performance' },
   { key: 'assistant', label: 'Assistant' },
 ]
 
@@ -57,6 +59,7 @@ function App() {
           {tab === 'routes' && <RoutesView />}
           {tab === 'prospects' && <ProspectsView />}
           {tab === 'map' && <MapView />}
+          {tab === 'performance' && <RepPerformanceView />}
           {tab === 'assistant' && <ChatSummary />}
         </>
       )}

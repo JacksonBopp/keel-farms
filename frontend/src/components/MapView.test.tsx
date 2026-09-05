@@ -26,6 +26,8 @@ function account(overrides: Partial<AccountRecommendation>): AccountRecommendati
     visits_in_window: 5,
     recommendation: 'review',
     reason: 'Needs review.',
+    recommended_visit_interval_days: 30,
+    next_visit_due: '2026-10-01',
     ...overrides,
   }
 }

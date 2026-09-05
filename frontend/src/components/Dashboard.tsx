@@ -13,6 +13,7 @@ const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
   { key: 'avg_dwell_minutes', header: 'Avg Dwell (min)' },
   { key: 'visits_in_window', header: 'Visits' },
   { key: 'recommendation', header: 'Status' },
+  { key: 'next_visit_due', header: 'Next Due' },
   { key: 'reason', header: 'Why' },
 ]
 
@@ -31,21 +32,30 @@ const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: 
   { key: 'zero_sale_rate', label: 'Zero-Sale Rate', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'avg_dwell_minutes', label: 'Avg Dwell Time', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'visits_in_window', label: 'Visits', ascLabel: 'Low to High', descLabel: 'High to Low' },
+  { key: 'next_visit_due', label: 'Next Due', ascLabel: 'Soonest First', descLabel: 'Latest First' },
 ]
 
 function sortOptionFor(key: SortKey) {
   return SORT_OPTIONS.find((opt) => opt.key === key)!
 }
 
-// Status defaults to worst-first (matches the initial dashboard view);
-// everything else defaults to highest/most-relevant first.
+// Status defaults to worst-first, Next Due defaults to soonest-first
+// (matches the initial dashboard view); everything else defaults to
+// highest/most-relevant first.
 function defaultDirectionFor(key: SortKey): boolean {
-  return key === 'recommendation'
+  return key === 'recommendation' || key === 'next_visit_due'
 }
 
 function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
   if (!active) return null
   return <span className="sort-arrow">{asc ? ' ▲' : ' ▼'}</span>
+}
+
+// Appending a local midnight time avoids the classic off-by-one-day bug
+// where `new Date('2026-09-15')` parses as UTC midnight and displays as
+// the previous day in negative UTC offsets.
+function formatDate(iso: string): string {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
 const TIME_WINDOW_OPTIONS = [
@@ -354,6 +364,10 @@ export function Dashboard() {
                 Status
                 {sortKey === 'recommendation' && <span className="sort-arrow"> •</span>}
               </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('next_visit_due')}>
+                Next Due
+                <SortArrow active={sortKey === 'next_visit_due'} asc={sortAsc} />
+              </th>
               <th>Why</th>
             </tr>
           </thead>
@@ -370,6 +384,7 @@ export function Dashboard() {
                 <td className="nowrap">
                   <Badge action={row.recommendation} />
                 </td>
+                <td className="nowrap">{formatDate(row.next_visit_due)}</td>
                 <td className="reason-cell">{row.reason}</td>
               </tr>
             ))}

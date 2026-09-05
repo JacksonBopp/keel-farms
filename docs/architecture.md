@@ -55,6 +55,37 @@ trailing 90-day average $/stop against the sponsor's $120 target and flags
 accounts trending toward chronic zero-sale stops, each with a plain-language
 reason. Exposed via `GET /api/recommendations/accounts`.
 
+Each account also gets a `recommended_visit_interval_days` and
+`next_visit_due` -- the sponsor's "recommend/decide how often an account
+should be visited, based on data" dashboard requirement, derived from the
+same `VISIT_INTERVAL_DAYS` mapping (recommendation category -> days) that
+`routing.py` already used internally to build route due-dates. Previously
+that mapping only affected which accounts appeared on a route; a manager
+had no way to see *why* an account was or wasn't due without cross-
+referencing the Routes tab. `routing.py` now imports the mapping from here
+instead of keeping its own copy, so the two can't drift out of sync.
+Dashboard: the Accounts tab's "Next Due" column.
+
+## Individual driver performance (v1, implemented)
+
+`backend/app/services/rep_performance.py` -- the sponsor's "individual
+driver performance visibility" dashboard requirement, which existed only
+piecemeal before this (a rep filter on the Accounts/Routes tabs, not a
+place to see every rep's numbers side by side). Aggregates each rep's
+visits within a lookback window: accounts visited, total visits, avg
+$/stop, zero-sale rate, avg dwell time, total revenue. Reps with no
+visits in the window get `null` averages (not `0`) so a manager can tell
+"no data" apart from "zero sales." Exposed via `GET /api/reps/performance`.
+Dashboard: the new Performance tab (`RepPerformanceView.tsx`).
+
+Sales/upsell and route/pedal reps aren't directly comparable on
+avg $/stop -- the sponsor described the upsell rep as making fewer,
+higher-value stops (e.g. a Walmart endcap) while route/pedal reps deliver
+more and sell less per stop. `role` is included in every row specifically
+so a manager doesn't misread a lower average as underperformance; this
+isn't hypothetical; in the actual seed data the upsell rep's avg $/stop is
+lower than either pedal rep's.
+
 ## Route generation (v1, implemented)
 
 `backend/app/services/routing.py` -- matches the sponsor's stated
@@ -162,10 +193,11 @@ different privacy question than the OSRM/Ollama self-hosting decisions
 ## Dashboard (v1, implemented)
 
 `frontend/src/components/Dashboard.tsx`, `RoutesView.tsx`,
-`ProspectsView.tsx`, `MapView.tsx`, `ChatSummary.tsx` -- five tabs.
-Accounts: summary cards, filters (search, rep, recommendation type,
-time window), a sortable table with each account's recommendation,
-dwell time, and reasoning, plus CSV export of whatever's currently
+`ProspectsView.tsx`, `MapView.tsx`, `RepPerformanceView.tsx`,
+`ChatSummary.tsx` -- six tabs. Accounts: summary cards, filters (search,
+rep, recommendation type, time window), a sortable table with each
+account's recommendation, dwell time, recommended visit interval/next
+due date, and reasoning, plus CSV export of whatever's currently
 filtered/sorted. Sorting supports a primary + secondary ("then by")
 field; the Status column is a 4-way cycle (pin any one of the four
 categories to the front) rather than a plain ascending/descending
@@ -173,12 +205,18 @@ toggle, since a binary toggle can't represent "put this specific
 category first" for more than 2 of the 4. Routes: per-rep ordered stop
 lists with distance and reasoning, each rep's tenure, a rep filter, a
 route map, and CSV export. Prospects: tiered candidate list with
-reasoning, sorting, and CSV export. Map: see above. Assistant:
-local-LLM plain-language summaries, scoped by rep/planning window/
-performance window. Matches the sponsor's stated dashboard
-requirements except role-based (admin vs. executive) access, which is
-deliberately deferred -- the spec is too vague to implement without
-guessing at a permission boundary, and there's no auth system yet, so
+reasoning, sorting, and CSV export. Map: see above. Performance:
+individual driver performance (see above), sortable, CSV export.
+Assistant: local-LLM plain-language summaries, scoped by rep/planning
+window/performance window. Matches the sponsor's stated dashboard
+requirements except two: seasonality (Florida snowbird season, local
+events like the Strawberry Festival) is still unaddressed -- the data
+source was never confirmed (see requirements.md's open discovery
+question), and inventing one would mean guessing at business logic the
+sponsor hasn't validated; and role-based (admin vs. executive) access,
+which is deliberately deferred -- the spec is too vague to implement
+without guessing at a permission boundary, and there's no auth system
+yet, so
 anything built now would be a cosmetic UI toggle, not real access
 control.
 

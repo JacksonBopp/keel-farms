@@ -21,6 +21,21 @@ TARGET_SALE_PER_STOP = 120.0
 LOOKBACK_DAYS = 90
 CHRONIC_ZERO_RATE = 0.4
 
+# How often an account should be visited, in days, based on its current
+# recommendation category -- the sponsor's "recommend/decide how often an
+# account should be visited, based on data" dashboard requirement.
+# Accounts flagged for review are deprioritized (visited less) rather
+# than dropped outright -- a manager should decide whether to actually
+# cut them. Shared with routing.py (which uses it to build the actual
+# route due-dates) so the two can't drift out of sync with each other.
+VISIT_INTERVAL_DAYS = {
+    "increase_frequency": 7,
+    "maintain": 14,
+    "below_target": 14,
+    "review": 30,
+}
+DEFAULT_INTERVAL_DAYS = 14  # accounts with no recent recommendation data
+
 
 def recommend_daily_assignments(
     db: Session, as_of: date | None = None, lookback_days: int = LOOKBACK_DAYS
@@ -77,6 +92,14 @@ def recommend_daily_assignments(
                 "placement or approach."
             )
 
+        # Safe to derive from recent_visits alone (not the account's full
+        # history): every visit up to `as_of` that's more recent than
+        # `cutoff` is already included above, so the latest one in this
+        # list is the true last visit date, not just the latest-in-window.
+        last_visit_date = max(v.visit_date for v in recent_visits)
+        interval_days = VISIT_INTERVAL_DAYS.get(recommendation, DEFAULT_INTERVAL_DAYS)
+        next_visit_due = last_visit_date + timedelta(days=interval_days)
+
         results.append(
             {
                 "account_id": account.id,
@@ -91,6 +114,8 @@ def recommend_daily_assignments(
                 "visits_in_window": len(recent_visits),
                 "recommendation": recommendation,
                 "reason": reason,
+                "recommended_visit_interval_days": interval_days,
+                "next_visit_due": next_visit_due.isoformat(),
             }
         )
 

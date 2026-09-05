@@ -23,6 +23,8 @@ function row(overrides: Partial<AccountRecommendation>): AccountRecommendation {
     visits_in_window: 5,
     recommendation: 'maintain',
     reason: 'On target.',
+    recommended_visit_interval_days: 14,
+    next_visit_due: '2026-09-17',
     ...overrides,
   }
 }

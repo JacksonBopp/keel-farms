@@ -16,6 +16,8 @@ function account(overrides: Partial<AccountRecommendation>): AccountRecommendati
     visits_in_window: 5,
     recommendation: 'maintain',
     reason: '',
+    recommended_visit_interval_days: 14,
+    next_visit_due: '2026-09-10',
     ...overrides,
   }
 }
@@ -84,5 +86,12 @@ describe('compareByKey', () => {
     ).map((recommendation) => account({ recommendation }))
     const sorted = [...rows].sort((a, b) => compareByKey(a, b, 'recommendation', true, 0))
     expect(sorted.map((r) => r.recommendation)).toEqual(ACTION_ORDER)
+  })
+
+  it('sorts next_visit_due chronologically as an ISO date string', () => {
+    const soon = account({ next_visit_due: '2026-09-05' })
+    const later = account({ next_visit_due: '2026-10-01' })
+    expect(compareByKey(soon, later, 'next_visit_due', true)).toBeLessThan(0)
+    expect(compareByKey(soon, later, 'next_visit_due', false)).toBeGreaterThan(0)
   })
 })

@@ -55,6 +55,10 @@ def test_flags_chronic_zero_sale_account(db_session):
     # all until added for that; regression-guard the contract explicitly.
     assert results[0]["latitude"] == 28.0
     assert results[0]["longitude"] == -82.1
+    # "review" accounts are deprioritized to a 30-day interval rather than
+    # dropped outright -- see VISIT_INTERVAL_DAYS's docstring.
+    assert results[0]["recommended_visit_interval_days"] == 30
+    assert results[0]["next_visit_due"] == (TODAY - timedelta(weeks=1) + timedelta(days=30)).isoformat()
 
 
 def test_flags_high_performer_for_increased_frequency(db_session):
@@ -86,6 +90,9 @@ def test_flags_high_performer_for_increased_frequency(db_session):
 
     assert len(results) == 1
     assert results[0]["recommendation"] == "increase_frequency"
+    # High performers get a shorter (7-day) recommended interval.
+    assert results[0]["recommended_visit_interval_days"] == 7
+    assert results[0]["next_visit_due"] == (TODAY - timedelta(weeks=1) + timedelta(days=7)).isoformat()
 
 
 def test_accounts_with_no_recent_visits_are_excluded(db_session):
@@ -178,6 +185,40 @@ def test_lookback_days_narrows_the_window(db_session):
     assert wide_window[0]["avg_sale_per_stop"] == 100.0
     assert narrow_window[0]["visits_in_window"] == 1
     assert narrow_window[0]["avg_sale_per_stop"] == 200.0
+
+
+def test_next_visit_due_is_based_on_the_most_recent_visit(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    account = Account(
+        name="Multi Visit Account",
+        account_type=AccountType.LIQUOR_STORE,
+        city="Plant City",
+        latitude=28.0,
+        longitude=-82.1,
+        rep=rep,
+    )
+    db_session.add_all([rep, account])
+    db_session.flush()
+
+    # Visits at 3, 10, and 20 days ago -- the most recent (3 days ago)
+    # should anchor next_visit_due, not the oldest or an average.
+    for days_ago, sale in ((3, 130.0), (10, 130.0), (20, 130.0)):
+        db_session.add(
+            Visit(
+                account=account,
+                rep=rep,
+                visit_date=TODAY - timedelta(days=days_ago),
+                sale_amount=sale,
+                dwell_minutes=15,
+            )
+        )
+    db_session.commit()
+
+    results = recommend_daily_assignments(db_session, as_of=TODAY)
+
+    assert results[0]["recommendation"] == "maintain"
+    assert results[0]["recommended_visit_interval_days"] == 14
+    assert results[0]["next_visit_due"] == (TODAY - timedelta(days=3) + timedelta(days=14)).isoformat()
 
 
 def test_rejects_non_positive_lookback_days(db_session):

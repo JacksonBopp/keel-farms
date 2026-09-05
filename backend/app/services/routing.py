@@ -34,19 +34,11 @@ from app.services.distance import (
     haversine_miles,
     is_osrm_available,
 )
-from app.services.recommendation import recommend_daily_assignments
-
-# How often an account should be visited, in days, based on its current
-# recommendation category. Accounts flagged for review are deprioritized
-# (visited less) rather than dropped outright -- a manager should decide
-# whether to actually cut them.
-VISIT_INTERVAL_DAYS = {
-    "increase_frequency": 7,
-    "maintain": 14,
-    "below_target": 14,
-    "review": 30,
-}
-DEFAULT_INTERVAL_DAYS = 14  # accounts with no recent recommendation data
+from app.services.recommendation import (
+    DEFAULT_INTERVAL_DAYS,
+    VISIT_INTERVAL_DAYS,
+    recommend_daily_assignments,
+)
 
 
 def _nearest_neighbor_order(

@@ -13,6 +13,19 @@ export type AccountRecommendation = {
   visits_in_window: number
   recommendation: RecommendationAction
   reason: string
+  recommended_visit_interval_days: number
+  next_visit_due: string
+}
+
+export type RepPerformance = {
+  rep_name: string
+  role: string
+  visits_in_window: number
+  accounts_visited: number
+  avg_sale_per_stop: number | null
+  zero_sale_rate: number | null
+  avg_dwell_minutes: number | null
+  total_revenue: number
 }
 
 export type RouteStop = {
