@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
 import { fetchHealth } from './api'
+import { ChatSummary } from './components/ChatSummary'
 import { Dashboard } from './components/Dashboard'
 import { ProspectsView } from './components/ProspectsView'
 import { RoutesView } from './components/RoutesView'
 
-type Tab = 'accounts' | 'routes' | 'prospects'
+type Tab = 'accounts' | 'routes' | 'prospects' | 'assistant'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
   { key: 'routes', label: 'Routes' },
   { key: 'prospects', label: 'Prospects' },
+  { key: 'assistant', label: 'Assistant' },
 ]
 
 function App() {
@@ -47,6 +49,7 @@ function App() {
           {tab === 'accounts' && <Dashboard />}
           {tab === 'routes' && <RoutesView />}
           {tab === 'prospects' && <ProspectsView />}
+          {tab === 'assistant' && <ChatSummary />}
         </>
       )}
     </main>

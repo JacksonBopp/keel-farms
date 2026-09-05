@@ -74,19 +74,35 @@ discovery findings for the open question on a real data source (e.g.
 the state's ABT license database). Exposed via `GET /api/prospects`.
 Dashboard: `ProspectsView.tsx`.
 
+## Local LLM summary assistant (v1, implemented)
+
+`backend/app/services/chat.py` -- not part of the original sponsor scope,
+added because the team wants a chatbot-style summary of the data without
+sending any of it to a third-party AI API. Runs on a **local** model via
+[Ollama](https://ollama.com), added as its own Docker Compose service
+(`docker-compose.yml`) alongside Postgres -- the backend only ever talks
+to `http://localhost:11434`, and no account/sales data leaves the machine.
+Builds a compact text snapshot from the existing recommendation/routing/
+prospecting services and asks the local model to narrate it in plain
+language; the model never sees raw customer records, only the same
+computed summaries already shown elsewhere in the dashboard. v1 is a
+single question/summary endpoint (`GET /api/chat/summary`), not a
+multi-turn conversation. Dashboard: `ChatSummary.tsx` (Assistant tab).
+
 ## Dashboard (v1, implemented)
 
 `frontend/src/components/Dashboard.tsx`, `RoutesView.tsx`,
-`ProspectsView.tsx` -- three tabs. Accounts: summary cards, filters
-(search, rep, recommendation type, time window), a sortable table with
-each account's recommendation, dwell time, and reasoning. Routes:
-per-rep ordered stop lists with distance and reasoning. Prospects:
-tiered candidate list with reasoning. Matches the sponsor's stated
-dashboard requirements except role-based (admin vs. executive) access,
-which is deliberately deferred -- the spec is too vague to implement
-without guessing at a permission boundary, and there's no auth system
-yet, so anything built now would be a cosmetic UI toggle, not real
-access control.
+`ProspectsView.tsx`, `ChatSummary.tsx` -- four tabs. Accounts: summary
+cards, filters (search, rep, recommendation type, time window), a
+sortable table with each account's recommendation, dwell time, and
+reasoning. Routes: per-rep ordered stop lists with distance and
+reasoning, plus each rep's tenure. Prospects: tiered candidate list with
+reasoning. Assistant: local-LLM plain-language summaries. Matches the
+sponsor's stated dashboard requirements except role-based (admin vs.
+executive) access, which is deliberately deferred -- the spec is too
+vague to implement without guessing at a permission boundary, and
+there's no auth system yet, so anything built now would be a cosmetic
+UI toggle, not real access control.
 
 ## Open questions (resolved / still open after 2026-09-03 kickoff)
 

@@ -59,6 +59,21 @@ provided via Docker:
 docker compose up -d
 ```
 
+### Local LLM (Assistant tab)
+
+The dashboard's "Assistant" tab generates plain-language summaries using a
+**local** model via [Ollama](https://ollama.com) -- no account data is sent
+to a third-party AI API. It runs as its own Docker Compose service:
+
+```
+docker compose up -d                                  # starts Postgres + Ollama
+docker exec -it keel-farms-ollama-1 ollama pull llama3.2:3b   # one-time model download
+```
+
+(Container name may differ slightly; run `docker ps` to confirm if the pull
+command fails.) If the Assistant tab shows a "not reachable" error, this
+step hasn't been done yet, or Ollama isn't running.
+
 ## Team workflow
 
 Branch protection requires a paid GitHub plan on private repos, so it isn't

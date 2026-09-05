@@ -1,4 +1,4 @@
-import type { AccountRecommendation, Prospect, RepInfo, RoutesByRep } from './types'
+import type { AccountRecommendation, ChatSummaryResponse, Prospect, RepInfo, RoutesByRep } from './types'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
 
@@ -49,6 +49,19 @@ export async function fetchReps(): Promise<RepInfo[]> {
   const res = await fetch(`${API_BASE_URL}/api/reps`)
   if (!res.ok) {
     throw new Error(`Failed to load reps (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function fetchChatSummary(question?: string): Promise<ChatSummaryResponse> {
+  const url = new URL(`${API_BASE_URL}/api/chat/summary`)
+  if (question) {
+    url.searchParams.set('question', question)
+  }
+  const res = await fetch(url)
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(body?.detail ?? `Failed to get summary (${res.status})`)
   }
   return res.json()
 }

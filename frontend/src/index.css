@@ -379,6 +379,36 @@ th.sortable:hover {
   margin-bottom: 16px;
 }
 
+.chat-summary .filters input {
+  min-width: 320px;
+}
+
+.ask-button {
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 16px;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.ask-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.chat-answer {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: var(--text-h);
+  max-width: 720px;
+}
+
 .badge-prospect-high_potential {
   background: rgba(34, 197, 94, 0.12);
   color: #16a34a;

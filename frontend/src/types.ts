@@ -48,3 +48,8 @@ export type Prospect = {
   tier: ProspectTier
   reason: string
 }
+
+export type ChatSummaryResponse = {
+  question: string
+  answer: string
+}
