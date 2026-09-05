@@ -196,6 +196,49 @@ main {
   min-width: 200px;
 }
 
+.sort-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--code-bg);
+}
+
+.sort-controls label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.sort-controls select {
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-h);
+}
+
+.sort-direction-toggle {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-h);
+  cursor: pointer;
+}
+
+.sort-arrow {
+  color: var(--accent);
+}
+
 .table-wrap {
   overflow-x: auto;
 }

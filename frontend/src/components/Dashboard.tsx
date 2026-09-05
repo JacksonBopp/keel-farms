@@ -24,6 +24,26 @@ type SortKey =
   | 'rep_name'
   | 'recommendation'
 
+const SORT_OPTIONS: { key: SortKey; label: string }[] = [
+  { key: 'recommendation', label: 'Status (needs attention first)' },
+  { key: 'account_name', label: 'Account Name' },
+  { key: 'rep_name', label: 'Rep' },
+  { key: 'avg_sale_per_stop', label: 'Avg $ / Stop' },
+  { key: 'zero_sale_rate', label: 'Zero-Sale Rate' },
+  { key: 'avg_dwell_minutes', label: 'Avg Dwell Time' },
+]
+
+// Status defaults to worst-first (matches the initial dashboard view);
+// everything else defaults to highest/most-relevant first.
+function defaultDirectionFor(key: SortKey): boolean {
+  return key === 'recommendation'
+}
+
+function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
+  if (!active) return null
+  return <span className="sort-arrow">{asc ? ' ▲' : ' ▼'}</span>
+}
+
 const TIME_WINDOW_OPTIONS = [
   { label: 'Last 30 days', value: 30 },
   { label: 'Last 60 days', value: 60 },
@@ -47,6 +67,11 @@ export function Dashboard() {
   // healthy accounts first.
   const [sortKey, setSortKey] = useState<SortKey>('recommendation')
   const [sortAsc, setSortAsc] = useState(true)
+
+  function selectSort(key: SortKey) {
+    setSortKey(key)
+    setSortAsc(defaultDirectionFor(key))
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -114,10 +139,7 @@ export function Dashboard() {
     if (sortKey === key) {
       setSortAsc((prev) => !prev)
     } else {
-      setSortKey(key)
-      // Status defaults to "worst first" (matches the initial view);
-      // numeric columns default to highest first.
-      setSortAsc(key === 'recommendation')
+      selectSort(key)
     }
   }
 
@@ -206,29 +228,53 @@ export function Dashboard() {
         </select>
       </div>
 
+      <div className="sort-controls">
+        <label htmlFor="sort-by">Sort by</label>
+        <select
+          id="sort-by"
+          value={sortKey}
+          onChange={(e) => selectSort(e.target.value as SortKey)}
+        >
+          {SORT_OPTIONS.map((opt) => (
+            <option key={opt.key} value={opt.key}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
+          {sortAsc ? '▲ Ascending' : '▼ Descending'}
+        </button>
+      </div>
+
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
               <th className="sortable" onClick={() => toggleSort('account_name')}>
                 Account
+                <SortArrow active={sortKey === 'account_name'} asc={sortAsc} />
               </th>
               <th className="nowrap">City</th>
               <th className="sortable nowrap" onClick={() => toggleSort('rep_name')}>
                 Rep
+                <SortArrow active={sortKey === 'rep_name'} asc={sortAsc} />
               </th>
               <th className="sortable nowrap" onClick={() => toggleSort('avg_sale_per_stop')}>
                 Avg $/Stop
+                <SortArrow active={sortKey === 'avg_sale_per_stop'} asc={sortAsc} />
               </th>
               <th className="sortable nowrap" onClick={() => toggleSort('zero_sale_rate')}>
                 Zero-Sale
+                <SortArrow active={sortKey === 'zero_sale_rate'} asc={sortAsc} />
               </th>
               <th className="sortable nowrap" onClick={() => toggleSort('avg_dwell_minutes')}>
                 Dwell (min)
+                <SortArrow active={sortKey === 'avg_dwell_minutes'} asc={sortAsc} />
               </th>
               <th className="nowrap">Visits ({lookbackDays}d)</th>
               <th className="sortable nowrap" onClick={() => toggleSort('recommendation')}>
                 Status
+                <SortArrow active={sortKey === 'recommendation'} asc={sortAsc} />
               </th>
               <th>Why</th>
             </tr>
