@@ -26,6 +26,7 @@ class Rep(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
     role: Mapped[RepRole] = mapped_column(SAEnum(RepRole), nullable=False)
+    hire_date: Mapped[date] = mapped_column(Date, nullable=False)
 
     accounts: Mapped[list["Account"]] = relationship(back_populates="rep")
     visits: Mapped[list["Visit"]] = relationship(back_populates="rep")

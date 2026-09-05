@@ -28,6 +28,14 @@ export type RouteStop = {
 
 export type RoutesByRep = Record<string, RouteStop[]>
 
+export type RepInfo = {
+  name: string
+  role: string
+  hire_date: string
+  tenure_days: number
+  tenure_label: string
+}
+
 export type ProspectTier = 'high_potential' | 'some_potential' | 'low_signal'
 
 export type Prospect = {

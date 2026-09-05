@@ -41,7 +41,7 @@ def _make_high_performing_account(db, rep, name, lat, lon, account_type=AccountT
 
 
 def test_prospect_near_two_high_performers_is_high_potential(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     db_session.add(rep)
     db_session.flush()
 
@@ -66,7 +66,7 @@ def test_prospect_near_two_high_performers_is_high_potential(db_session):
 
 
 def test_prospect_far_from_everything_is_low_signal(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     db_session.add(rep)
     db_session.flush()
 
@@ -90,7 +90,7 @@ def test_prospect_far_from_everything_is_low_signal(db_session):
 
 
 def test_nearby_high_performer_of_different_type_does_not_count(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     db_session.add(rep)
     db_session.flush()
 
@@ -115,7 +115,7 @@ def test_nearby_high_performer_of_different_type_does_not_count(db_session):
 
 
 def test_nearest_existing_stop_distance_is_computed(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     account = Account(
         name="Existing Account",
         account_type=AccountType.GROCERY,

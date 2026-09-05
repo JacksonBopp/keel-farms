@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { fetchRoutes } from '../api'
-import type { RoutesByRep } from '../types'
+import { fetchReps, fetchRoutes } from '../api'
+import type { RepInfo, RoutesByRep } from '../types'
 
 const PLANNING_WINDOW_OPTIONS = [
   { label: 'Next 7 days', value: 7 },
@@ -9,8 +9,15 @@ const PLANNING_WINDOW_OPTIONS = [
 
 export function RoutesView() {
   const [routes, setRoutes] = useState<RoutesByRep | null>(null)
+  const [reps, setReps] = useState<RepInfo[]>([])
   const [error, setError] = useState<string | null>(null)
   const [planningDays, setPlanningDays] = useState(7)
+
+  useEffect(() => {
+    fetchReps()
+      .then(setReps)
+      .catch(() => setReps([]))
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -40,6 +47,7 @@ export function RoutesView() {
     return <div className="dashboard-empty">Loading routes...</div>
   }
 
+  const repsByName = new Map(reps.map((r) => [r.name, r]))
   const repNames = Object.keys(routes).sort()
 
   return (
@@ -61,11 +69,13 @@ export function RoutesView() {
       <div className="route-columns">
         {repNames.map((repName) => {
           const stops = routes[repName]
+          const tenure = repsByName.get(repName)?.tenure_label
           return (
             <div key={repName} className="route-card">
               <h2>
                 {repName} <span className="route-count">({stops.length} stops)</span>
               </h2>
+              {tenure && <div className="route-rep-tenure">With company: {tenure}</div>}
               <ol className="route-list">
                 {stops.map((stop) => (
                   <li key={stop.account_id}>

@@ -1,0 +1,46 @@
+from datetime import date
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db.base import Base
+from app.db.models import Rep, RepRole
+from app.services.reps import list_reps, tenure_label
+
+AS_OF = date(2026, 9, 3)
+
+
+@pytest.fixture()
+def db_session():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    yield session
+    session.close()
+
+
+@pytest.mark.parametrize(
+    ("hire_date", "expected"),
+    [
+        (AS_OF, "0d"),
+        (date(2026, 7, 25), "1m"),  # 40 days ago
+        (date(2025, 9, 3), "1y"),  # exactly 365 days ago
+        (date(2025, 7, 30), "1y 1m"),  # 400 days ago
+    ],
+)
+def test_tenure_label(hire_date, expected):
+    assert tenure_label(hire_date, AS_OF) == expected
+
+
+def test_list_reps_includes_tenure(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2024, 9, 3))
+    db_session.add(rep)
+    db_session.commit()
+
+    results = list_reps(db_session, as_of=AS_OF)
+
+    assert len(results) == 1
+    assert results[0]["name"] == "Test Rep"
+    assert results[0]["tenure_label"] == "2y"
+    assert results[0]["tenure_days"] == 730

@@ -50,9 +50,9 @@ NAME_TEMPLATES = {
 }
 
 REPS = [
-    {"name": "Sales Rep 1 (Upsell)", "role": RepRole.SALES_UPSELL},
-    {"name": "Route Rep 1 (Pedal)", "role": RepRole.ROUTE_PEDAL},
-    {"name": "Route Rep 2 (Pedal)", "role": RepRole.ROUTE_PEDAL},
+    {"name": "Sales Rep 1 (Upsell)", "role": RepRole.SALES_UPSELL, "hire_date": date(2023, 3, 15)},
+    {"name": "Route Rep 1 (Pedal)", "role": RepRole.ROUTE_PEDAL, "hire_date": date(2021, 6, 1)},
+    {"name": "Route Rep 2 (Pedal)", "role": RepRole.ROUTE_PEDAL, "hire_date": date(2025, 1, 10)},
 ]
 
 TOTAL_ACCOUNTS = 170
@@ -209,7 +209,7 @@ def seed() -> None:
 
     db = SessionLocal()
     try:
-        reps = [Rep(name=r["name"], role=r["role"]) for r in REPS]
+        reps = [Rep(name=r["name"], role=r["role"], hire_date=r["hire_date"]) for r in REPS]
         db.add_all(reps)
         db.flush()
 

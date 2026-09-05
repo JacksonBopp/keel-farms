@@ -21,7 +21,7 @@ def db_session():
 
 
 def test_flags_chronic_zero_sale_account(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     account = Account(
         name="Zero Sale Store",
         account_type=AccountType.LIQUOR_STORE,
@@ -54,7 +54,7 @@ def test_flags_chronic_zero_sale_account(db_session):
 
 
 def test_flags_high_performer_for_increased_frequency(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.SALES_UPSELL)
+    rep = Rep(name="Test Rep", role=RepRole.SALES_UPSELL, hire_date=date(2020, 1, 1))
     account = Account(
         name="Big Spender Restaurant",
         account_type=AccountType.RESTAURANT,
@@ -85,7 +85,7 @@ def test_flags_high_performer_for_increased_frequency(db_session):
 
 
 def test_accounts_with_no_recent_visits_are_excluded(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     account = Account(
         name="Stale Account",
         account_type=AccountType.GROCERY,
@@ -114,7 +114,7 @@ def test_accounts_with_no_recent_visits_are_excluded(db_session):
 
 
 def test_avg_dwell_minutes_is_averaged_not_last_value(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     account = Account(
         name="Varying Dwell Account",
         account_type=AccountType.RESTAURANT,
@@ -144,7 +144,7 @@ def test_avg_dwell_minutes_is_averaged_not_last_value(db_session):
 
 
 def test_lookback_days_narrows_the_window(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     account = Account(
         name="Mixed History Account",
         account_type=AccountType.BAR,

@@ -54,7 +54,7 @@ def test_haversine_zero_distance_for_same_point():
 
 
 def test_never_visited_account_is_always_due(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     db_session.add(rep)
     db_session.flush()
     _make_account(db_session, rep, "New Account", HOME_BASE_LAT, HOME_BASE_LON)
@@ -69,7 +69,7 @@ def test_never_visited_account_is_always_due(db_session):
 
 
 def test_recently_visited_maintain_account_is_not_due(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     db_session.add(rep)
     db_session.flush()
     account = _make_account(db_session, rep, "Recently Visited", HOME_BASE_LAT, HOME_BASE_LON)
@@ -83,7 +83,7 @@ def test_recently_visited_maintain_account_is_not_due(db_session):
 
 
 def test_stale_maintain_account_is_due(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     db_session.add(rep)
     db_session.flush()
     account = _make_account(db_session, rep, "Stale Account", HOME_BASE_LAT, HOME_BASE_LON)
@@ -98,7 +98,7 @@ def test_stale_maintain_account_is_due(db_session):
 
 
 def test_orders_stops_nearest_neighbor_from_home_base(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     db_session.add(rep)
     db_session.flush()
 
