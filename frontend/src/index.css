@@ -1,12 +1,15 @@
+/* Palette pulled from the Keel Farms brand: warm cream/off-white,
+   dark warm brown text, and the gold from their farm-badge logo as the
+   accent -- replacing the generic purple/violet Vite starter theme. */
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
+  --text: #6b5d4f;
+  --text-h: #2b2018;
+  --bg: #fffcf6;
+  --border: #e8ddc9;
+  --code-bg: #f5efe0;
+  --accent: #c98a1f;
+  --accent-bg: rgba(217, 164, 65, 0.14);
+  --accent-border: rgba(217, 164, 65, 0.5);
   --social-bg: rgba(244, 243, 236, 0.5);
   --shadow:
     rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
@@ -28,14 +31,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
+    --text: #cbb89f;
+    --text-h: #f5ecd9;
+    --bg: #1e1912;
+    --border: #3a2f22;
+    --code-bg: #2a2318;
+    --accent: #f2c14e;
+    --accent-bg: rgba(242, 193, 78, 0.16);
+    --accent-border: rgba(242, 193, 78, 0.5);
     --social-bg: rgba(47, 48, 58, 0.5);
     --shadow:
       rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
