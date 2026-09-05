@@ -10,6 +10,48 @@ const TIER_LABELS: Record<ProspectTier, string> = {
 
 const TIER_ORDER: ProspectTier[] = ['high_potential', 'some_potential', 'low_signal']
 
+type SortKey = 'tier' | 'name' | 'city' | 'account_type' | 'nearby_high_performer_count' | 'nearest_existing_stop_miles'
+
+const SORT_OPTIONS: { key: SortKey; label: string }[] = [
+  { key: 'tier', label: 'Tier (best potential first)' },
+  { key: 'name', label: 'Name' },
+  { key: 'city', label: 'City' },
+  { key: 'account_type', label: 'Type' },
+  { key: 'nearby_high_performer_count', label: 'Nearby High Performers' },
+  { key: 'nearest_existing_stop_miles', label: 'Distance to Nearest Stop' },
+]
+
+// Tier defaults to best-potential-first; count defaults to highest first;
+// distance defaults to closest first; text fields default A-Z.
+function defaultDirectionFor(key: SortKey): boolean {
+  return key !== 'nearby_high_performer_count'
+}
+
+function compareByKey(a: Prospect, b: Prospect, key: SortKey, asc: boolean): number {
+  if (key === 'tier') {
+    const diff = TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier)
+    return asc ? diff : -diff
+  }
+  if (key === 'nearest_existing_stop_miles') {
+    // Unknown distance always sorts last, regardless of direction.
+    if (a.nearest_existing_stop_miles === null && b.nearest_existing_stop_miles === null) return 0
+    if (a.nearest_existing_stop_miles === null) return 1
+    if (b.nearest_existing_stop_miles === null) return -1
+    const diff = a.nearest_existing_stop_miles - b.nearest_existing_stop_miles
+    return asc ? diff : -diff
+  }
+  const av = a[key]
+  const bv = b[key]
+  const diff =
+    typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : (av as number) - (bv as number)
+  return asc ? diff : -diff
+}
+
+function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
+  if (!active) return null
+  return <span className="sort-arrow">{asc ? ' ▲' : ' ▼'}</span>
+}
+
 function TierBadge({ tier }: { tier: ProspectTier }) {
   return <span className={`badge badge-prospect-${tier}`}>{TIER_LABELS[tier]}</span>
 }
@@ -19,6 +61,10 @@ export function ProspectsView() {
   const [error, setError] = useState<string | null>(null)
   const [tierFilter, setTierFilter] = useState<string>('all')
   const [typeFilter, setTypeFilter] = useState<string>('all')
+  const [sortKey, setSortKey] = useState<SortKey>('tier')
+  const [sortAsc, setSortAsc] = useState(defaultDirectionFor('tier'))
+  const [secondaryKey, setSecondaryKey] = useState<SortKey | 'none'>('nearby_high_performer_count')
+  const [secondaryAsc, setSecondaryAsc] = useState(defaultDirectionFor('nearby_high_performer_count'))
 
   useEffect(() => {
     let cancelled = false
@@ -41,13 +87,36 @@ export function ProspectsView() {
     return Array.from(new Set(data.map((p) => p.account_type))).sort()
   }, [data])
 
+  function selectPrimarySort(key: SortKey) {
+    setSortKey(key)
+    setSortAsc(defaultDirectionFor(key))
+    if (key === secondaryKey) setSecondaryKey('none')
+  }
+
+  function selectSecondarySort(key: SortKey | 'none') {
+    setSecondaryKey(key)
+    if (key !== 'none') setSecondaryAsc(defaultDirectionFor(key))
+  }
+
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) {
+      setSortAsc((prev) => !prev)
+    } else {
+      selectPrimarySort(key)
+    }
+  }
+
   const filtered = useMemo(() => {
     if (!data) return []
     let rows = data
     if (tierFilter !== 'all') rows = rows.filter((p) => p.tier === tierFilter)
     if (typeFilter !== 'all') rows = rows.filter((p) => p.account_type === typeFilter)
-    return rows
-  }, [data, tierFilter, typeFilter])
+    return [...rows].sort((a, b) => {
+      const primaryDiff = compareByKey(a, b, sortKey, sortAsc)
+      if (primaryDiff !== 0 || secondaryKey === 'none') return primaryDiff
+      return compareByKey(a, b, secondaryKey, secondaryAsc)
+    })
+  }, [data, tierFilter, typeFilter, sortKey, sortAsc, secondaryKey, secondaryAsc])
 
   if (error) {
     return (
@@ -87,16 +156,83 @@ export function ProspectsView() {
         </select>
       </div>
 
+      <div className="sort-controls">
+        <div className="sort-row">
+          <label htmlFor="prospect-sort-by">Sort by</label>
+          <select
+            id="prospect-sort-by"
+            value={sortKey}
+            onChange={(e) => selectPrimarySort(e.target.value as SortKey)}
+          >
+            {SORT_OPTIONS.map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
+            {sortAsc ? '▲ Ascending' : '▼ Descending'}
+          </button>
+        </div>
+        <div className="sort-row">
+          <label htmlFor="prospect-sort-then-by">Then by</label>
+          <select
+            id="prospect-sort-then-by"
+            value={secondaryKey}
+            onChange={(e) => selectSecondarySort(e.target.value as SortKey | 'none')}
+          >
+            <option value="none">None</option>
+            {SORT_OPTIONS.filter((opt) => opt.key !== sortKey).map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          {secondaryKey !== 'none' && (
+            <button
+              className="sort-direction-toggle"
+              onClick={() => setSecondaryAsc((prev) => !prev)}
+            >
+              {secondaryAsc ? '▲ Ascending' : '▼ Descending'}
+            </button>
+          )}
+        </div>
+      </div>
+
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Name</th>
-              <th>Type</th>
-              <th>City</th>
-              <th>Nearby High Performers</th>
-              <th>Nearest Stop</th>
-              <th>Tier</th>
+              <th className="sortable" onClick={() => toggleSort('name')}>
+                Name
+                <SortArrow active={sortKey === 'name'} asc={sortAsc} />
+              </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('account_type')}>
+                Type
+                <SortArrow active={sortKey === 'account_type'} asc={sortAsc} />
+              </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('city')}>
+                City
+                <SortArrow active={sortKey === 'city'} asc={sortAsc} />
+              </th>
+              <th
+                className="sortable nowrap"
+                onClick={() => toggleSort('nearby_high_performer_count')}
+              >
+                Nearby High Performers
+                <SortArrow active={sortKey === 'nearby_high_performer_count'} asc={sortAsc} />
+              </th>
+              <th
+                className="sortable nowrap"
+                onClick={() => toggleSort('nearest_existing_stop_miles')}
+              >
+                Nearest Stop
+                <SortArrow active={sortKey === 'nearest_existing_stop_miles'} asc={sortAsc} />
+              </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('tier')}>
+                Tier
+                <SortArrow active={sortKey === 'tier'} asc={sortAsc} />
+              </th>
               <th>Why</th>
             </tr>
           </thead>
@@ -104,15 +240,15 @@ export function ProspectsView() {
             {filtered.map((p) => (
               <tr key={p.prospect_id}>
                 <td>{p.name}</td>
-                <td>{p.account_type.replace('_', ' ')}</td>
-                <td>{p.city}</td>
-                <td>{p.nearby_high_performer_count}</td>
-                <td>
+                <td className="nowrap">{p.account_type.replace('_', ' ')}</td>
+                <td className="nowrap">{p.city}</td>
+                <td className="nowrap">{p.nearby_high_performer_count}</td>
+                <td className="nowrap">
                   {p.nearest_existing_stop_miles !== null
                     ? `${p.nearest_existing_stop_miles}mi`
                     : 'N/A'}
                 </td>
-                <td>
+                <td className="nowrap">
                   <TierBadge tier={p.tier} />
                 </td>
                 <td className="reason-cell">{p.reason}</td>
