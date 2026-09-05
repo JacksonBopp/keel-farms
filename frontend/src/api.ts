@@ -1,5 +1,6 @@
 import type {
   AccountRecommendation,
+  ActivationCandidate,
   ChatSummaryResponse,
   Prospect,
   RepInfo,
@@ -68,6 +69,18 @@ export async function fetchRepPerformance(lookbackDays?: number): Promise<RepPer
   const res = await fetch(url)
   if (!res.ok) {
     throw new Error(`Failed to load rep performance (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function fetchActivationCandidates(lookbackDays?: number): Promise<ActivationCandidate[]> {
+  const url = new URL(`${API_BASE_URL}/api/activations`)
+  if (lookbackDays) {
+    url.searchParams.set('lookback_days', String(lookbackDays))
+  }
+  const res = await fetch(url)
+  if (!res.ok) {
+    throw new Error(`Failed to load activation candidates (${res.status})`)
   }
   return res.json()
 }

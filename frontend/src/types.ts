@@ -75,6 +75,16 @@ export type Prospect = {
   reason: string
 }
 
+export type ActivationCandidate = {
+  area_label: string
+  latitude: number
+  longitude: number
+  account_count: number
+  avg_sale_per_stop: number
+  accounts_flagged_increase_frequency: number
+  reason: string
+}
+
 export type ChatSummaryResponse = {
   question: string
   answer: string

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchHealth } from './api'
+import { ActivationsView } from './components/ActivationsView'
 import { ChatSummary } from './components/ChatSummary'
 import { Dashboard } from './components/Dashboard'
 import { MapView } from './components/MapView'
@@ -7,7 +8,7 @@ import { ProspectsView } from './components/ProspectsView'
 import { RepPerformanceView } from './components/RepPerformanceView'
 import { RoutesView } from './components/RoutesView'
 
-type Tab = 'accounts' | 'routes' | 'prospects' | 'map' | 'performance' | 'assistant'
+type Tab = 'accounts' | 'routes' | 'prospects' | 'map' | 'performance' | 'activations' | 'assistant'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
@@ -15,6 +16,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'prospects', label: 'Prospects' },
   { key: 'map', label: 'Map' },
   { key: 'performance', label: 'Performance' },
+  { key: 'activations', label: 'Activations' },
   { key: 'assistant', label: 'Assistant' },
 ]
 
@@ -60,6 +62,7 @@ function App() {
           {tab === 'prospects' && <ProspectsView />}
           {tab === 'map' && <MapView />}
           {tab === 'performance' && <RepPerformanceView />}
+          {tab === 'activations' && <ActivationsView />}
           {tab === 'assistant' && <ChatSummary />}
         </>
       )}

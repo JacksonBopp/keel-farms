@@ -150,6 +150,30 @@ discovery findings for the open question on a real data source (e.g.
 the state's ABT license database). Exposed via `GET /api/prospects`.
 Dashboard: `ProspectsView.tsx`.
 
+## Activation candidates (v1, implemented)
+
+`backend/app/services/activation.py` -- the third of the sponsor's three
+named core use cases (requirements.md's Scope: "suggest brand ambassador
+events/sampling activations based on delivery locations and sales
+performance"), and the one that had no code at all until now. Groups
+existing accounts into a fixed-size (5mi) geographic grid, using the same
+kind of haversine-based proximity as prospecting.py, and flags clusters
+that are both dense (several accounts) and strong-performing (high avg
+$/stop, including how many are flagged `increase_frequency`) as worth a
+closer look for a sampling event or brand ambassador visit. Ranked by
+density x performance so neither a small very-strong cluster nor a large
+merely-good one dominates by itself.
+
+Deliberately partial: the sponsor's own discovery notes tie a "good"
+candidate to foot traffic, local events, and weather (see
+discovery-questions.md's Event/activation section), none of which have a
+confirmed data source yet -- this only uses internal data already on
+hand. The "Near {city}" label is a convenience, not a geographic claim --
+with the current synthetic seed data, `city` is assigned independently of
+an account's actual lat/lon, so two real, distinct clusters can share a
+label; the lat/lon returned alongside it is the real cluster location.
+Exposed via `GET /api/activations`. Dashboard: `ActivationsView.tsx`.
+
 ## Local LLM summary assistant (v1, implemented)
 
 `backend/app/services/chat.py` -- not part of the original sponsor scope,
@@ -194,19 +218,20 @@ different privacy question than the OSRM/Ollama self-hosting decisions
 
 `frontend/src/components/Dashboard.tsx`, `RoutesView.tsx`,
 `ProspectsView.tsx`, `MapView.tsx`, `RepPerformanceView.tsx`,
-`ChatSummary.tsx` -- six tabs. Accounts: summary cards, filters (search,
-rep, recommendation type, time window), a sortable table with each
-account's recommendation, dwell time, recommended visit interval/next
-due date, and reasoning, plus CSV export of whatever's currently
-filtered/sorted. Sorting supports a primary + secondary ("then by")
-field; the Status column is a 4-way cycle (pin any one of the four
-categories to the front) rather than a plain ascending/descending
-toggle, since a binary toggle can't represent "put this specific
-category first" for more than 2 of the 4. Routes: per-rep ordered stop
-lists with distance and reasoning, each rep's tenure, a rep filter, a
-route map, and CSV export. Prospects: tiered candidate list with
-reasoning, sorting, and CSV export. Map: see above. Performance:
+`ActivationsView.tsx`, `ChatSummary.tsx` -- seven tabs. Accounts: summary
+cards, filters (search, rep, recommendation type, time window), a
+sortable table with each account's recommendation, dwell time,
+recommended visit interval/next due date, and reasoning, plus CSV export
+of whatever's currently filtered/sorted. Sorting supports a primary +
+secondary ("then by") field; the Status column is a 4-way cycle (pin any
+one of the four categories to the front) rather than a plain ascending/
+descending toggle, since a binary toggle can't represent "put this
+specific category first" for more than 2 of the 4. Routes: per-rep
+ordered stop lists with distance and reasoning, each rep's tenure, a rep
+filter, a route map, and CSV export. Prospects: tiered candidate list
+with reasoning, sorting, and CSV export. Map: see above. Performance:
 individual driver performance (see above), sortable, CSV export.
+Activations: ranked activation candidates (see above), CSV export.
 Assistant: local-LLM plain-language summaries, scoped by rep/planning
 window/performance window. Matches the sponsor's stated dashboard
 requirements except two: seasonality (Florida snowbird season, local
