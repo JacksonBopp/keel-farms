@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchReps, fetchRoutes } from '../api'
 import { leafletMock } from '../test/leafletMock'
-import type { RepInfo, RouteStop } from '../types'
+import type { RepInfo, RepRoute, RouteStop } from '../types'
 import { RoutesView } from './RoutesView'
 
 vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
@@ -28,6 +28,10 @@ function stop(overrides: Partial<RouteStop>): RouteStop {
   }
 }
 
+function route(stops: RouteStop[]): RepRoute {
+  return { stops, route_geometry: null }
+}
+
 const REPS: RepInfo[] = [
   { name: 'Rep A', role: 'route_pedal', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m' },
   { name: 'Rep B', role: 'route_pedal', hire_date: '2023-01-01', tenure_days: 900, tenure_label: '2y 5m' },
@@ -42,8 +46,8 @@ describe('RoutesView', () => {
   it('renders each rep as a route card with its stop count and tenure', async () => {
     mockedFetchReps.mockResolvedValue(REPS)
     mockedFetchRoutes.mockResolvedValue({
-      'Rep A': [stop({ account_name: 'Alpha Vineyard' })],
-      'Rep B': [],
+      'Rep A': route([stop({ account_name: 'Alpha Vineyard' })]),
+      'Rep B': route([]),
     })
     render(<RoutesView />)
 
@@ -61,8 +65,8 @@ describe('RoutesView', () => {
   it('filters route cards by the rep pill', async () => {
     mockedFetchReps.mockResolvedValue(REPS)
     mockedFetchRoutes.mockResolvedValue({
-      'Rep A': [stop({ account_name: 'Alpha Vineyard' })],
-      'Rep B': [stop({ account_name: 'Beta Farm' })],
+      'Rep A': route([stop({ account_name: 'Alpha Vineyard' })]),
+      'Rep B': route([stop({ account_name: 'Beta Farm' })]),
     })
     render(<RoutesView />)
     await screen.findByText('Alpha Vineyard')

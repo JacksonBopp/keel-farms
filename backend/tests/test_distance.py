@@ -156,6 +156,81 @@ def test_get_travel_distances_batch_falls_back_on_shape_mismatch():
     assert result == [0, 0]  # fell back rather than returning a mismatched/truncated result
 
 
+def test_get_route_geometry_uses_osrm_when_available():
+    mock_response = MagicMock()
+    mock_response.raise_for_status.return_value = None
+    # GeoJSON coordinates are [lon, lat].
+    mock_response.json.return_value = {
+        "routes": [{"geometry": {"coordinates": [[-82.0, 28.0], [-82.05, 28.05], [-82.1, 28.1]]}}]
+    }
+
+    with patch("app.services.distance.httpx.Client") as mock_client_cls:
+        mock_client = mock_client_cls.return_value.__enter__.return_value
+        mock_client.get.return_value = mock_response
+
+        result = distance.get_route_geometry([(28.0, -82.0), (28.05, -82.05), (28.1, -82.1)])
+
+    # Flipped back to (lat, lon) to match every other coordinate pair in
+    # this codebase.
+    assert result == [(28.0, -82.0), (28.05, -82.05), (28.1, -82.1)]
+    assert mock_client.get.call_count == 1
+
+    call_kwargs = mock_client.get.call_args.kwargs
+    assert call_kwargs["params"]["overview"] == "full"
+    assert call_kwargs["params"]["geometries"] == "geojson"
+
+
+def test_get_route_geometry_reuses_provided_client():
+    mock_response = MagicMock()
+    mock_response.raise_for_status.return_value = None
+    mock_response.json.return_value = {"routes": [{"geometry": {"coordinates": [[-82.0, 28.0]]}}]}
+    provided_client = MagicMock()
+    provided_client.get.return_value = mock_response
+
+    with patch("app.services.distance.httpx.Client") as mock_client_cls:
+        result = distance.get_route_geometry([(28.0, -82.0), (28.1, -82.1)], client=provided_client)
+
+    mock_client_cls.assert_not_called()
+    provided_client.get.assert_called_once()
+    assert result == [(28.0, -82.0)]
+
+
+def test_get_route_geometry_returns_none_on_connection_error():
+    with patch("app.services.distance.httpx.Client") as mock_client_cls:
+        mock_client = mock_client_cls.return_value.__enter__.return_value
+        mock_client.get.side_effect = httpx.ConnectError("connection refused")
+
+        result = distance.get_route_geometry([(28.0, -82.0), (28.1, -82.1)])
+
+    # None, not a straight-line fallback -- a fabricated "road" shape
+    # would be worse than the frontend just drawing straight lines itself.
+    assert result is None
+
+
+def test_get_route_geometry_returns_none_on_malformed_response():
+    mock_response = MagicMock()
+    mock_response.raise_for_status.return_value = None
+    mock_response.json.return_value = {"routes": []}  # no route found
+
+    with patch("app.services.distance.httpx.Client") as mock_client_cls:
+        mock_client = mock_client_cls.return_value.__enter__.return_value
+        mock_client.get.return_value = mock_response
+
+        result = distance.get_route_geometry([(28.0, -82.0), (28.1, -82.1)])
+
+    assert result is None
+
+
+def test_get_route_geometry_returns_none_for_fewer_than_two_waypoints():
+    with patch("app.services.distance.httpx.Client") as mock_client_cls:
+        mock_client = mock_client_cls.return_value.__enter__.return_value
+
+        result = distance.get_route_geometry([(28.0, -82.0)])
+
+    assert result is None
+    mock_client.get.assert_not_called()
+
+
 def test_is_osrm_available_true_on_200():
     mock_response = MagicMock()
     mock_response.status_code = 200

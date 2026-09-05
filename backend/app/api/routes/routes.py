@@ -11,5 +11,5 @@ router = APIRouter()
 def get_routes(
     planning_days: int = Query(7, ge=1, le=90),
     db: Session = Depends(get_db),
-) -> dict[str, list[dict]]:
+) -> dict[str, dict]:
     return generate_routes(db, planning_days=planning_days)

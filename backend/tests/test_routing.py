@@ -74,10 +74,12 @@ def test_never_visited_account_is_always_due(db_session):
 
     routes = generate_routes(db_session, as_of=TODAY)
 
-    stops = routes["Test Rep"]
+    stops = routes["Test Rep"]["stops"]
     assert len(stops) == 1
     assert stops[0]["days_since_last_visit"] is None
     assert "Never visited" in stops[0]["reason"]
+    # No OSRM in this test (forced fallback), so no route geometry.
+    assert routes["Test Rep"]["route_geometry"] is None
 
 
 def test_recently_visited_maintain_account_is_not_due(db_session):
@@ -105,8 +107,8 @@ def test_stale_maintain_account_is_due(db_session):
 
     routes = generate_routes(db_session, as_of=TODAY)
 
-    assert len(routes["Test Rep"]) == 1
-    assert routes["Test Rep"][0]["days_since_last_visit"] == 20
+    assert len(routes["Test Rep"]["stops"]) == 1
+    assert routes["Test Rep"]["stops"][0]["days_since_last_visit"] == 20
 
 
 def test_orders_stops_nearest_neighbor_from_home_base(db_session):
@@ -122,7 +124,7 @@ def test_orders_stops_nearest_neighbor_from_home_base(db_session):
 
     routes = generate_routes(db_session, as_of=TODAY)
 
-    stops = routes["Test Rep"]
+    stops = routes["Test Rep"]["stops"]
     assert [s["account_name"] for s in stops] == ["Near Account", "Far Account"]
     assert stops[0]["stop_order"] == 1
     assert stops[1]["stop_order"] == 2
@@ -150,6 +152,7 @@ def test_uses_batched_osrm_distances_when_available(db_session):
     with (
         patch("app.services.routing.is_osrm_available", return_value=True),
         patch("app.services.routing.get_travel_distances_miles_batch") as mock_batch,
+        patch("app.services.routing.get_route_geometry", return_value=None) as mock_geometry,
     ):
         # First call: distances from home base to [Far, Near] (insertion
         # order) or [Near, Far] -- respond so "Near" always wins regardless
@@ -163,9 +166,11 @@ def test_uses_batched_osrm_distances_when_available(db_session):
 
         routes = generate_routes(db_session, as_of=TODAY)
 
-    stops = routes["Test Rep"]
+    stops = routes["Test Rep"]["stops"]
     assert [s["account_name"] for s in stops] == ["Near Account", "Far Account"]
     assert stops[0]["distance_from_previous_miles"] == 5.0
+    # Geometry is fetched once per rep, covering the whole ordered route.
+    assert mock_geometry.call_count == 1
     # One batched call per nearest-neighbor iteration (2 stops -> 2 calls),
     # not one per pair (which would be 2 as well here, but the point is
     # it doesn't grow to n^2 -- see the 7-account version below).
@@ -183,6 +188,7 @@ def test_batched_osrm_calls_dont_grow_quadratically(db_session):
     with (
         patch("app.services.routing.is_osrm_available", return_value=True),
         patch("app.services.routing.get_travel_distances_miles_batch") as mock_batch,
+        patch("app.services.routing.get_route_geometry", return_value=None),
     ):
         mock_batch.side_effect = lambda _lat, _lon, destinations, client=None: [1.0] * len(destinations)
         generate_routes(db_session, as_of=TODAY)
@@ -190,3 +196,58 @@ def test_batched_osrm_calls_dont_grow_quadratically(db_session):
     # 7 stops -> 7 iterations -> 7 calls (O(n)). The bug this guards
     # against would have made this 7*6/2 = 21 individual /route calls.
     assert mock_batch.call_count == 7
+
+
+def test_attaches_route_geometry_through_ordered_stops_when_osrm_available(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    _make_account(db_session, rep, "Near Account", HOME_BASE_LAT + 0.015, HOME_BASE_LON)
+    db_session.commit()
+
+    fake_geometry = [(HOME_BASE_LAT, HOME_BASE_LON), (HOME_BASE_LAT + 0.015, HOME_BASE_LON)]
+
+    with (
+        patch("app.services.routing.is_osrm_available", return_value=True),
+        patch(
+            "app.services.routing.get_travel_distances_miles_batch",
+            return_value=[1.0],
+        ),
+        patch("app.services.routing.get_route_geometry", return_value=fake_geometry) as mock_geometry,
+    ):
+        routes = generate_routes(db_session, as_of=TODAY)
+
+    # Requested waypoints are home base first, then each stop in visit
+    # order -- not the raw unordered `remaining` list.
+    (waypoints,), kwargs = mock_geometry.call_args
+    assert waypoints == [(HOME_BASE_LAT, HOME_BASE_LON), (HOME_BASE_LAT + 0.015, HOME_BASE_LON)]
+    assert "client" in kwargs
+
+    assert routes["Test Rep"]["route_geometry"] == [
+        [HOME_BASE_LAT, HOME_BASE_LON],
+        [HOME_BASE_LAT + 0.015, HOME_BASE_LON],
+    ]
+
+
+def test_route_geometry_is_none_when_osrm_available_but_geometry_fetch_fails(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    _make_account(db_session, rep, "Near Account", HOME_BASE_LAT + 0.015, HOME_BASE_LON)
+    db_session.commit()
+
+    with (
+        patch("app.services.routing.is_osrm_available", return_value=True),
+        patch(
+            "app.services.routing.get_travel_distances_miles_batch",
+            return_value=[1.0],
+        ),
+        patch("app.services.routing.get_route_geometry", return_value=None),
+    ):
+        routes = generate_routes(db_session, as_of=TODAY)
+
+    # Distance ordering still works even though the map geometry couldn't
+    # be fetched -- geometry is a best-effort visual extra, not required
+    # for the route itself to be usable.
+    assert len(routes["Test Rep"]["stops"]) == 1
+    assert routes["Test Rep"]["route_geometry"] is None

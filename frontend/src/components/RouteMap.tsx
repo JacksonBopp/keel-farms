@@ -14,9 +14,12 @@ function escapeHtml(text: string): string {
   return div.innerHTML
 }
 
-/** Plots each rep's stops as a colored polyline in visit order, home base
- * to stop 1 to stop 2 etc. -- the "actual route on a map" view, as opposed
- * to MapView's plain colored-by-status dots for every account.
+/** Plots each rep's route as a colored polyline following the actual
+ * roads driven (backend/app/services/distance.py's get_route_geometry,
+ * via OSRM), home base to stop 1 to stop 2 etc. Falls back to a straight
+ * line stop-to-stop if OSRM couldn't produce a route -- the "actual route
+ * on a map" view, as opposed to MapView's plain colored-by-status dots
+ * for every account.
  */
 export function RouteMap({ routes }: { routes: RoutesByRep }) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -57,14 +60,18 @@ export function RouteMap({ routes }: { routes: RoutesByRep }) {
 
     repNames.forEach((repName, repIndex) => {
       const color = REP_COLORS[repIndex % REP_COLORS.length]
-      const stops = [...routes[repName]].sort((a, b) => a.stop_order - b.stop_order)
-      const points: [number, number][] = [
+      const stops = [...routes[repName].stops].sort((a, b) => a.stop_order - b.stop_order)
+      const stopPoints: [number, number][] = [
         [HOME_BASE_LAT, HOME_BASE_LON],
         ...stops.map((s): [number, number] => [s.latitude, s.longitude]),
       ]
-      allPoints.push(...points.slice(1))
+      allPoints.push(...stopPoints.slice(1))
 
-      L.polyline(points, { color, weight: 2, opacity: 0.7 }).addTo(layerGroup)
+      // Prefer the real road-following path from OSRM; fall back to
+      // straight lines stop-to-stop when it's not available (OSRM down,
+      // or no route found) so the map still shows *something* useful.
+      const roadPoints = routes[repName].route_geometry
+      L.polyline(roadPoints ?? stopPoints, { color, weight: 2, opacity: 0.7 }).addTo(layerGroup)
 
       for (const stop of stops) {
         L.circleMarker([stop.latitude, stop.longitude], {

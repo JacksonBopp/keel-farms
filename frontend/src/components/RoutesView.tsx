@@ -29,8 +29,8 @@ const CSV_COLUMNS: { key: keyof CsvRow; header: string }[] = [
 ]
 
 function flattenRoutesForExport(routes: RoutesByRep): CsvRow[] {
-  return Object.entries(routes).flatMap(([rep, stops]) =>
-    stops.map((stop) => ({
+  return Object.entries(routes).flatMap(([rep, route]) =>
+    route.stops.map((stop) => ({
       rep,
       stop_order: stop.stop_order,
       account_name: stop.account_name,
@@ -147,7 +147,7 @@ export function RoutesView() {
 
       <div className="route-columns">
         {repNames.map((repName) => {
-          const stops = routes[repName]
+          const stops = routes[repName].stops
           const tenure = repsByName.get(repName)?.tenure_label
           return (
             <div key={repName} className="route-card">

@@ -90,6 +90,20 @@ Verified end-to-end against real Postgres + real OSRM: a 14-day,
 distances in the response. Swapping to a hosted provider later (Google,
 Mapbox) only requires changing this module's implementation.
 
+`get_route_geometry` is the map-drawing counterpart: one OSRM `/route`
+request per rep (not per stop) through every waypoint in visit order,
+returning the actual road-following path for `RouteMap.tsx` to draw --
+without it, the map could only draw straight lines between stops, which
+regularly cuts through buildings/fields/lakes despite the *ordering*
+already being based on real roads. `GET /api/routes` now returns
+`{rep_name: {stops: [...], route_geometry: [[lat, lon], ...] | null}}`
+instead of a bare list per rep; `route_geometry` is `null` (not a
+fabricated straight line) whenever OSRM can't produce one, and
+`RouteMap.tsx` falls back to its own straight-line stop-to-stop polyline
+in that case. Verified against the real seed data: a 61-stop rep route
+returns a ~23,000-point road-following path with no measurable added
+latency next to the existing distance-ordering calls.
+
 ## Prospect targeting (v1, implemented)
 
 `backend/app/services/prospecting.py` -- addresses the sponsor's core

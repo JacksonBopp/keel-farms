@@ -49,11 +49,11 @@ def _build_context(
 
     if rep_filter:
         recommendations = [r for r in recommendations if r["rep_name"] == rep_filter]
-        routes = {rep: stops for rep, stops in routes.items() if rep == rep_filter}
+        routes = {rep: route for rep, route in routes.items() if rep == rep_filter}
 
     review = [r for r in recommendations if r["recommendation"] == "review"]
     increase = [r for r in recommendations if r["recommendation"] == "increase_frequency"]
-    total_stops_due = sum(len(stops) for stops in routes.values())
+    total_stops_due = sum(len(route["stops"]) for route in routes.values())
     high_potential = [p for p in prospects if p["tier"] == "high_potential"]
 
     scope_line = f"Scope: {rep_filter} only" if rep_filter else "Scope: all reps"

@@ -28,7 +28,16 @@ export type RouteStop = {
   stop_order: number
 }
 
-export type RoutesByRep = Record<string, RouteStop[]>
+export type RepRoute = {
+  stops: RouteStop[]
+  // The actual road-following path through the stops (home base first),
+  // as [lat, lon] pairs -- null when OSRM wasn't reachable or a route
+  // couldn't be found, in which case the map falls back to straight
+  // lines between stops.
+  route_geometry: [number, number][] | null
+}
+
+export type RoutesByRep = Record<string, RepRoute>
 
 export type RepInfo = {
   name: string

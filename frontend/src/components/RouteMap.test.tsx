@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { REP_COLORS } from '../mapColors'
 import { leafletMock } from '../test/leafletMock'
-import type { RoutesByRep } from '../types'
+import type { RepRoute, RoutesByRep } from '../types'
 import { RouteMap } from './RouteMap'
 
 vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
@@ -11,9 +11,9 @@ afterEach(() => {
   leafletMock.reset()
 })
 
-function makeRoutes(): RoutesByRep {
+function repRoute(overrides: Partial<RepRoute> = {}): RepRoute {
   return {
-    'Rep A': [
+    stops: [
       {
         account_id: 1,
         account_name: 'Alpha Vineyard',
@@ -27,20 +27,30 @@ function makeRoutes(): RoutesByRep {
         stop_order: 1,
       },
     ],
-    'Rep B': [
-      {
-        account_id: 2,
-        account_name: 'Beta Farm',
-        city: 'Dover',
-        latitude: 28.2,
-        longitude: -82.3,
-        days_since_last_visit: 20,
-        recommendation: 'review',
-        reason: 'Needs review.',
-        distance_from_previous_miles: 8,
-        stop_order: 1,
-      },
-    ],
+    route_geometry: null,
+    ...overrides,
+  }
+}
+
+function makeRoutes(): RoutesByRep {
+  return {
+    'Rep A': repRoute(),
+    'Rep B': repRoute({
+      stops: [
+        {
+          account_id: 2,
+          account_name: 'Beta Farm',
+          city: 'Dover',
+          latitude: 28.2,
+          longitude: -82.3,
+          days_since_last_visit: 20,
+          recommendation: 'review',
+          reason: 'Needs review.',
+          distance_from_previous_miles: 8,
+          stop_order: 1,
+        },
+      ],
+    }),
   }
 }
 
@@ -72,10 +82,31 @@ describe('RouteMap', () => {
 
   it('escapes account names to avoid HTML injection in popups', () => {
     const routes = makeRoutes()
-    routes['Rep A'][0].account_name = '<img src=x onerror=alert(1)>'
+    routes['Rep A'].stops[0].account_name = '<img src=x onerror=alert(1)>'
     render(<RouteMap routes={routes} />)
     const popupText = leafletMock.popups.join(' ')
     expect(popupText).not.toContain('<img')
     expect(popupText).toContain('&lt;img')
+  })
+
+  it('draws the real road-following geometry when OSRM provided one', () => {
+    const roadGeometry: [number, number][] = [
+      [28.0289229, -82.1561432],
+      [28.05, -82.18],
+      [28.1, -82.2],
+    ]
+    const routes: RoutesByRep = { 'Rep A': repRoute({ route_geometry: roadGeometry }) }
+    render(<RouteMap routes={routes} />)
+    expect(leafletMock.polylineCalls[0].points).toEqual(roadGeometry)
+  })
+
+  it('falls back to a straight line stop-to-stop when route_geometry is null', () => {
+    const routes: RoutesByRep = { 'Rep A': repRoute({ route_geometry: null }) }
+    render(<RouteMap routes={routes} />)
+    // Home base -> the one stop, straight line.
+    expect(leafletMock.polylineCalls[0].points).toEqual([
+      [28.0289229, -82.1561432],
+      [28.1, -82.2],
+    ])
   })
 })

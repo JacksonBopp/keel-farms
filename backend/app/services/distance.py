@@ -98,6 +98,47 @@ def get_travel_distance_miles(lat1: float, lon1: float, lat2: float, lon2: float
         return haversine_miles(lat1, lon1, lat2, lon2)
 
 
+def get_route_geometry(
+    coords: list[tuple[float, float]], client: httpx.Client | None = None
+) -> list[tuple[float, float]] | None:
+    """The actual road-following path through an ordered list of (lat, lon)
+    waypoints (home base, then each stop in visit order), via a single
+    OSRM /route request covering every waypoint at once.
+
+    This is for drawing the route on a map -- routing.py's nearest-
+    neighbor ordering doesn't need this, only the distances from
+    get_travel_distances_miles_batch. Without it, RouteMap.tsx could only
+    draw straight lines stop-to-stop, which regularly cuts through
+    buildings/fields/lakes instead of showing the road actually driven.
+
+    Returns None (not a straight-line fallback) on any failure, so the
+    frontend's existing straight-line-polyline behavior stays the fallback
+    -- a route that's slightly wrong-looking is fine; a fabricated "road"
+    that isn't real driving geometry would be worse than just not drawing
+    one.
+    """
+    if len(coords) < 2:
+        return None
+
+    try:
+        coord_str = ";".join(f"{lon},{lat}" for lat, lon in coords)
+        url = f"{settings.osrm_base_url}/route/v1/driving/{coord_str}"
+        params = {"overview": "full", "geometries": "geojson"}
+
+        if client is not None:
+            response = client.get(url, params=params)
+        else:
+            with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as temp_client:
+                response = temp_client.get(url, params=params)
+        response.raise_for_status()
+        data = response.json()
+        # GeoJSON coordinates are [lon, lat]; flip to (lat, lon) to match
+        # every other coordinate pair in this codebase.
+        return [(lat, lon) for lon, lat in data["routes"][0]["geometry"]["coordinates"]]
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+        return None
+
+
 def get_travel_distances_miles_batch(
     origin_lat: float,
     origin_lon: float,

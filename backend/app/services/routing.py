@@ -29,6 +29,7 @@ from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.models import Account
 from app.services.distance import (
     OSRM_TIMEOUT_SECONDS,
+    get_route_geometry,
     get_travel_distances_miles_batch,
     haversine_miles,
     is_osrm_available,
@@ -82,9 +83,27 @@ def _nearest_neighbor_order(
     return ordered
 
 
+def _build_rep_route(stops: list[dict], use_osrm: bool, client: httpx.Client | None) -> dict:
+    """Order a rep's due stops, then (when OSRM is available) fetch the
+    actual road-following path through them for the map -- see
+    get_route_geometry's docstring for why this is a separate, best-effort
+    call rather than part of the ordering logic above.
+    """
+    ordered = _nearest_neighbor_order(stops, use_osrm, client)
+
+    route_geometry = None
+    if use_osrm and ordered:
+        waypoints = [(HOME_BASE_LAT, HOME_BASE_LON)] + [(s["latitude"], s["longitude"]) for s in ordered]
+        geometry = get_route_geometry(waypoints, client=client)
+        if geometry is not None:
+            route_geometry = [[lat, lon] for lat, lon in geometry]
+
+    return {"stops": ordered, "route_geometry": route_geometry}
+
+
 def generate_routes(
     db: Session, as_of: date | None = None, planning_days: int = 7
-) -> dict[str, list[dict]]:
+) -> dict[str, dict]:
     """Accounts whose next scheduled visit falls within the upcoming
     planning window (default 7 days), matching the sponsor's "generate
     routes for the next 1-2 weeks" workflow -- not just accounts that are
@@ -155,15 +174,15 @@ def generate_routes(
 
     if not use_osrm:
         return {
-            rep_name: _nearest_neighbor_order(stops, use_osrm, client=None)
+            rep_name: _build_rep_route(stops, use_osrm, client=None)
             for rep_name, stops in routes.items()
         }
 
     # One shared connection across every rep's nearest-neighbor
-    # construction in this request, not one per OSRM call -- see
-    # get_travel_distances_miles_batch's docstring.
+    # construction (and route-geometry fetch) in this request, not one
+    # per OSRM call -- see get_travel_distances_miles_batch's docstring.
     with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as client:
         return {
-            rep_name: _nearest_neighbor_order(stops, use_osrm, client=client)
+            rep_name: _build_rep_route(stops, use_osrm, client=client)
             for rep_name, stops in routes.items()
         }
