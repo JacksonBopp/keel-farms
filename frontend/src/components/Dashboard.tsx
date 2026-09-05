@@ -33,6 +33,7 @@ type SortKey =
   | 'avg_sale_per_stop'
   | 'zero_sale_rate'
   | 'avg_dwell_minutes'
+  | 'visits_in_window'
   | 'account_name'
   | 'rep_name'
   | 'recommendation'
@@ -44,6 +45,7 @@ const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: 
   { key: 'avg_sale_per_stop', label: 'Avg $ / Stop', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'zero_sale_rate', label: 'Zero-Sale Rate', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'avg_dwell_minutes', label: 'Avg Dwell Time', ascLabel: 'Low to High', descLabel: 'High to Low' },
+  { key: 'visits_in_window', label: 'Visits', ascLabel: 'Low to High', descLabel: 'High to Low' },
 ]
 
 function sortOptionFor(key: SortKey) {
@@ -56,20 +58,29 @@ function defaultDirectionFor(key: SortKey): boolean {
   return key === 'recommendation'
 }
 
+// Status doesn't get an ascending/descending toggle -- with 4 categories,
+// "reverse the order" only gives 2 of the 4 possible "put this one first"
+// views. Instead it cycles through pinning each category to the front in
+// turn (4 clicks = all 4 options), wrapping around the others in their
+// normal severity order.
+function statusRank(action: RecommendationAction, pinIndex: number): number {
+  const base = ACTION_ORDER.indexOf(action)
+  return (base - pinIndex + ACTION_ORDER.length) % ACTION_ORDER.length
+}
+
 function compareByKey(
   a: AccountRecommendation,
   b: AccountRecommendation,
   key: SortKey,
   asc: boolean,
+  statusPinIndex = 0,
 ): number {
-  let diff: number
   if (key === 'recommendation') {
-    diff = ACTION_ORDER.indexOf(a.recommendation) - ACTION_ORDER.indexOf(b.recommendation)
-  } else {
-    const av = a[key]
-    const bv = b[key]
-    diff = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : (av as number) - (bv as number)
+    return statusRank(a.recommendation, statusPinIndex) - statusRank(b.recommendation, statusPinIndex)
   }
+  const av = a[key]
+  const bv = b[key]
+  const diff = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : (av as number) - (bv as number)
   return asc ? diff : -diff
 }
 
@@ -101,20 +112,40 @@ export function Dashboard() {
   // healthy accounts first.
   const [sortKey, setSortKey] = useState<SortKey>('recommendation')
   const [sortAsc, setSortAsc] = useState(true)
+  const [statusPinIndex, setStatusPinIndex] = useState(0)
   // Secondary "then by" tiebreaker -- e.g. within each status group, order
   // by $/stop. 'none' means ties keep the API's original order.
   const [secondaryKey, setSecondaryKey] = useState<SortKey | 'none'>('avg_sale_per_stop')
   const [secondaryAsc, setSecondaryAsc] = useState(defaultDirectionFor('avg_sale_per_stop'))
+  const [secondaryStatusPinIndex, setSecondaryStatusPinIndex] = useState(0)
 
   function selectPrimarySort(key: SortKey) {
     setSortKey(key)
     setSortAsc(defaultDirectionFor(key))
+    setStatusPinIndex(0)
     if (key === secondaryKey) setSecondaryKey('none')
   }
 
   function selectSecondarySort(key: SortKey | 'none') {
     setSecondaryKey(key)
     if (key !== 'none') setSecondaryAsc(defaultDirectionFor(key))
+    setSecondaryStatusPinIndex(0)
+  }
+
+  function cyclePrimaryDirection() {
+    if (sortKey === 'recommendation') {
+      setStatusPinIndex((p) => (p + 1) % ACTION_ORDER.length)
+    } else {
+      setSortAsc((prev) => !prev)
+    }
+  }
+
+  function cycleSecondaryDirection() {
+    if (secondaryKey === 'recommendation') {
+      setSecondaryStatusPinIndex((p) => (p + 1) % ACTION_ORDER.length)
+    } else {
+      setSecondaryAsc((prev) => !prev)
+    }
   }
 
   useEffect(() => {
@@ -165,16 +196,27 @@ export function Dashboard() {
       )
     }
     const sorted = [...rows].sort((a, b) => {
-      const primaryDiff = compareByKey(a, b, sortKey, sortAsc)
+      const primaryDiff = compareByKey(a, b, sortKey, sortAsc, statusPinIndex)
       if (primaryDiff !== 0 || secondaryKey === 'none') return primaryDiff
-      return compareByKey(a, b, secondaryKey, secondaryAsc)
+      return compareByKey(a, b, secondaryKey, secondaryAsc, secondaryStatusPinIndex)
     })
     return sorted
-  }, [data, repFilter, actionFilter, search, sortKey, sortAsc, secondaryKey, secondaryAsc])
+  }, [
+    data,
+    repFilter,
+    actionFilter,
+    search,
+    sortKey,
+    sortAsc,
+    statusPinIndex,
+    secondaryKey,
+    secondaryAsc,
+    secondaryStatusPinIndex,
+  ])
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
-      setSortAsc((prev) => !prev)
+      cyclePrimaryDirection()
     } else {
       selectPrimarySort(key)
     }
@@ -286,8 +328,12 @@ export function Dashboard() {
               </option>
             ))}
           </select>
-          <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
-            {sortAsc ? sortOptionFor(sortKey).ascLabel : sortOptionFor(sortKey).descLabel}
+          <button className="sort-direction-toggle" onClick={cyclePrimaryDirection}>
+            {sortKey === 'recommendation'
+              ? `${ACTION_LABELS[ACTION_ORDER[statusPinIndex]]} First`
+              : sortAsc
+                ? sortOptionFor(sortKey).ascLabel
+                : sortOptionFor(sortKey).descLabel}
           </button>
         </div>
         <div className="sort-row">
@@ -305,11 +351,12 @@ export function Dashboard() {
             ))}
           </select>
           {secondaryKey !== 'none' && (
-            <button
-              className="sort-direction-toggle"
-              onClick={() => setSecondaryAsc((prev) => !prev)}
-            >
-              {secondaryAsc ? sortOptionFor(secondaryKey).ascLabel : sortOptionFor(secondaryKey).descLabel}
+            <button className="sort-direction-toggle" onClick={cycleSecondaryDirection}>
+              {secondaryKey === 'recommendation'
+                ? `${ACTION_LABELS[ACTION_ORDER[secondaryStatusPinIndex]]} First`
+                : secondaryAsc
+                  ? sortOptionFor(secondaryKey).ascLabel
+                  : sortOptionFor(secondaryKey).descLabel}
             </button>
           )}
         </div>
@@ -340,10 +387,13 @@ export function Dashboard() {
                 Dwell (min)
                 <SortArrow active={sortKey === 'avg_dwell_minutes'} asc={sortAsc} />
               </th>
-              <th className="nowrap">Visits ({lookbackDays}d)</th>
+              <th className="sortable nowrap" onClick={() => toggleSort('visits_in_window')}>
+                Visits ({lookbackDays}d)
+                <SortArrow active={sortKey === 'visits_in_window'} asc={sortAsc} />
+              </th>
               <th className="sortable nowrap" onClick={() => toggleSort('recommendation')}>
                 Status
-                <SortArrow active={sortKey === 'recommendation'} asc={sortAsc} />
+                {sortKey === 'recommendation' && <span className="sort-arrow"> ▲</span>}
               </th>
               <th>Why</th>
             </tr>
