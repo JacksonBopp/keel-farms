@@ -110,7 +110,7 @@ export function ProspectsView() {
                 <td>
                   {p.nearest_existing_stop_miles !== null
                     ? `${p.nearest_existing_stop_miles}mi`
-                    : '—'}
+                    : 'N/A'}
                 </td>
                 <td>
                   <TierBadge tier={p.tier} />

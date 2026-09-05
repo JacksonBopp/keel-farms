@@ -16,7 +16,12 @@ const ACTION_ORDER: RecommendationAction[] = [
   'increase_frequency',
 ]
 
-type SortKey = 'avg_sale_per_stop' | 'zero_sale_rate' | 'avg_dwell_minutes' | 'account_name'
+type SortKey =
+  | 'avg_sale_per_stop'
+  | 'zero_sale_rate'
+  | 'avg_dwell_minutes'
+  | 'account_name'
+  | 'rep_name'
 
 const TIME_WINDOW_OPTIONS = [
   { label: 'Last 30 days', value: 30 },
@@ -189,7 +194,9 @@ export function Dashboard() {
                 Account
               </th>
               <th>City</th>
-              <th>Rep</th>
+              <th className="sortable" onClick={() => toggleSort('rep_name')}>
+                Rep
+              </th>
               <th className="sortable" onClick={() => toggleSort('avg_sale_per_stop')}>
                 Avg $ / Stop
               </th>
