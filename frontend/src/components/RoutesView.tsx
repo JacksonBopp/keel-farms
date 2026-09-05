@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { fetchReps, fetchRoutes } from '../api'
 import { downloadCsv } from '../csv'
+import { REP_COLORS } from '../mapColors'
 import type { RepInfo, RoutesByRep } from '../types'
+import { RouteMap } from './RouteMap'
 
 const PLANNING_WINDOW_OPTIONS = [
   { label: 'Next 7 days', value: 7 },
@@ -124,6 +126,23 @@ export function RoutesView() {
 
       {repNames.length === 0 && (
         <p className="dashboard-hint">No stops are due in this planning window.</p>
+      )}
+
+      {repNames.length > 0 && (
+        <>
+          <div className="map-legend">
+            {repNames.map((repName, i) => (
+              <span key={repName} className="map-legend-item">
+                <span
+                  className="map-legend-dot"
+                  style={{ background: REP_COLORS[i % REP_COLORS.length] }}
+                />
+                {repName}
+              </span>
+            ))}
+          </div>
+          <RouteMap routes={visibleRoutes} />
+        </>
       )}
 
       <div className="route-columns">

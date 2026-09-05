@@ -4,6 +4,8 @@ export type AccountRecommendation = {
   account_id: number
   account_name: string
   city: string
+  latitude: number
+  longitude: number
   rep_name: string
   avg_sale_per_stop: number
   zero_sale_rate: number
@@ -43,6 +45,8 @@ export type Prospect = {
   name: string
   account_type: string
   city: string
+  latitude: number
+  longitude: number
   nearby_high_performer_count: number
   nearest_existing_stop_miles: number | null
   tier: ProspectTier

@@ -1,0 +1,195 @@
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import { useEffect, useRef, useState } from 'react'
+import { fetchAccountRecommendations, fetchProspects } from '../api'
+import type { AccountRecommendation, Prospect, ProspectTier, RecommendationAction } from '../types'
+
+// Confirmed real Keel Farms address (see backend/app/core/constants.py) --
+// used here only to center the map, not re-geocoded independently.
+const HOME_BASE_LAT = 28.0289229
+const HOME_BASE_LON = -82.1561432
+
+// Same colors as the Status badges on the Accounts tab (index.css
+// .badge-review etc.) -- deliberately kept in sync so "red on the map"
+// means the same thing as "red badge in the table."
+const STATUS_COLORS: Record<RecommendationAction, string> = {
+  review: '#dc2626',
+  below_target: '#b45309',
+  maintain: '#2563eb',
+  increase_frequency: '#16a34a',
+}
+
+const STATUS_LABELS: Record<RecommendationAction, string> = {
+  review: 'Needs Review',
+  below_target: 'Below Target',
+  maintain: 'On Target',
+  increase_frequency: 'Increase Frequency',
+}
+
+// Matches the Prospects tab's tier badge colors (.badge-prospect-*).
+const TIER_COLORS: Record<ProspectTier, string> = {
+  high_potential: '#16a34a',
+  some_potential: '#b45309',
+  low_signal: '#64748b',
+}
+
+const TIER_LABELS: Record<ProspectTier, string> = {
+  high_potential: 'High Potential',
+  some_potential: 'Some Potential',
+  low_signal: 'Low Signal',
+}
+
+function escapeHtml(text: string): string {
+  const div = document.createElement('div')
+  div.textContent = text
+  return div.innerHTML
+}
+
+export function MapView() {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const mapRef = useRef<L.Map | null>(null)
+  const [accounts, setAccounts] = useState<AccountRecommendation[] | null>(null)
+  const [prospects, setProspects] = useState<Prospect[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [showAccounts, setShowAccounts] = useState(true)
+  const [showProspects, setShowProspects] = useState(true)
+
+  useEffect(() => {
+    Promise.all([fetchAccountRecommendations(), fetchProspects()])
+      .then(([accountsResult, prospectsResult]) => {
+        setAccounts(accountsResult)
+        setProspects(prospectsResult)
+      })
+      .catch((err: Error) => setError(err.message))
+  }, [])
+
+  // Map instance: created once, never re-created on data refresh.
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return
+    const map = L.map(containerRef.current).setView([HOME_BASE_LAT, HOME_BASE_LON], 10)
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      maxZoom: 18,
+    }).addTo(map)
+    mapRef.current = map
+    return () => {
+      map.remove()
+      mapRef.current = null
+    }
+  }, [])
+
+  // Markers: rebuilt whenever data or visibility toggles change.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+
+    const layerGroup = L.layerGroup().addTo(map)
+
+    L.circleMarker([HOME_BASE_LAT, HOME_BASE_LON], {
+      radius: 9,
+      color: '#2b2018',
+      fillColor: '#c98a1f',
+      fillOpacity: 1,
+      weight: 2,
+    })
+      .bindPopup('<strong>Keel Farms</strong> (home base)')
+      .addTo(layerGroup)
+
+    if (showAccounts && accounts) {
+      for (const account of accounts) {
+        L.circleMarker([account.latitude, account.longitude], {
+          radius: 6,
+          color: STATUS_COLORS[account.recommendation],
+          fillColor: STATUS_COLORS[account.recommendation],
+          fillOpacity: 0.85,
+          weight: 1,
+        })
+          .bindPopup(
+            `<strong>${escapeHtml(account.account_name)}</strong><br/>` +
+              `${escapeHtml(account.city)} &middot; Rep: ${escapeHtml(account.rep_name)}<br/>` +
+              `$${account.avg_sale_per_stop.toFixed(0)}/stop &mdash; ${STATUS_LABELS[account.recommendation]}<br/>` +
+              `<em>${escapeHtml(account.reason)}</em>`,
+          )
+          .addTo(layerGroup)
+      }
+    }
+
+    if (showProspects && prospects) {
+      for (const prospect of prospects) {
+        L.circleMarker([prospect.latitude, prospect.longitude], {
+          radius: 5,
+          color: TIER_COLORS[prospect.tier],
+          fillColor: TIER_COLORS[prospect.tier],
+          fillOpacity: 0.35,
+          weight: 1,
+          dashArray: '2,2',
+        })
+          .bindPopup(
+            `<strong>${escapeHtml(prospect.name)}</strong> (prospect)<br/>` +
+              `${escapeHtml(prospect.city)} &middot; ${TIER_LABELS[prospect.tier]}<br/>` +
+              `<em>${escapeHtml(prospect.reason)}</em>`,
+          )
+          .addTo(layerGroup)
+      }
+    }
+
+    return () => {
+      layerGroup.remove()
+    }
+  }, [accounts, prospects, showAccounts, showProspects])
+
+  if (error) {
+    return (
+      <div className="dashboard-empty">
+        <p>Could not load map data: {error}</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="dashboard map-view">
+      <div className="filters">
+        <label className="map-toggle">
+          <input
+            type="checkbox"
+            checked={showAccounts}
+            onChange={(e) => setShowAccounts(e.target.checked)}
+          />
+          Show accounts
+        </label>
+        <label className="map-toggle">
+          <input
+            type="checkbox"
+            checked={showProspects}
+            onChange={(e) => setShowProspects(e.target.checked)}
+          />
+          Show prospects
+        </label>
+        {!accounts && <span className="dashboard-hint">Loading map data...</span>}
+      </div>
+
+      <div className="map-legend">
+        {Object.entries(STATUS_LABELS).map(([key, label]) => (
+          <span key={key} className="map-legend-item">
+            <span
+              className="map-legend-dot"
+              style={{ background: STATUS_COLORS[key as RecommendationAction] }}
+            />
+            {label}
+          </span>
+        ))}
+        {Object.entries(TIER_LABELS).map(([key, label]) => (
+          <span key={key} className="map-legend-item">
+            <span
+              className="map-legend-dot map-legend-dot-outline"
+              style={{ borderColor: TIER_COLORS[key as ProspectTier] }}
+            />
+            {label} (prospect)
+          </span>
+        ))}
+      </div>
+
+      <div ref={containerRef} className="map-container" />
+    </div>
+  )
+}
