@@ -57,6 +57,15 @@ roughly a **50-mile radius of their home base**. They want to both work
 their existing ranked accounts and explore new accounts that "profile"
 well.
 
+**Update (2026-09-06):** found a real, free, public source for this --
+Florida's DBPR publishes the state's alcoholic beverage license data as
+a daily-updated CSV extract (retail licenses specifically, ~50k rows
+statewide). See docs/architecture.md's "Prospect data sources" section
+for the actual integration; it's live and pluggable (add/remove sources
+from the dashboard), not just a one-off import. Doesn't replace the
+sponsor's own instinct/local knowledge about which accounts "profile"
+well -- it's a data feed, not a judgment call.
+
 ### Field team
 
 - 3 reps on the road:

@@ -3,12 +3,21 @@ import { fetchHealth } from './api'
 import { ActivationsView } from './components/ActivationsView'
 import { ChatSummary } from './components/ChatSummary'
 import { Dashboard } from './components/Dashboard'
+import { DataSourcesView } from './components/DataSourcesView'
 import { MapView } from './components/MapView'
 import { ProspectsView } from './components/ProspectsView'
 import { RepPerformanceView } from './components/RepPerformanceView'
 import { RoutesView } from './components/RoutesView'
 
-type Tab = 'accounts' | 'routes' | 'prospects' | 'map' | 'performance' | 'activations' | 'assistant'
+type Tab =
+  | 'accounts'
+  | 'routes'
+  | 'prospects'
+  | 'map'
+  | 'performance'
+  | 'activations'
+  | 'data-sources'
+  | 'assistant'
 
 const ALL_TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
@@ -17,6 +26,7 @@ const ALL_TABS: { key: Tab; label: string }[] = [
   { key: 'map', label: 'Map' },
   { key: 'performance', label: 'Performance' },
   { key: 'activations', label: 'Activations' },
+  { key: 'data-sources', label: 'Data Sources' },
   { key: 'assistant', label: 'Assistant' },
 ]
 
@@ -97,6 +107,7 @@ function App() {
           {tab === 'map' && <MapView />}
           {tab === 'performance' && <RepPerformanceView />}
           {tab === 'activations' && <ActivationsView />}
+          {tab === 'data-sources' && <DataSourcesView />}
           {tab === 'assistant' && <ChatSummary />}
         </>
       ) : apiStatus === 'checking' ? (
