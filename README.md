@@ -1,4 +1,4 @@
-# Keel Farms — AI Sales & Delivery Routing Assistant
+# Keel Farms: AI Sales & Delivery Routing Assistant
 
 USF CIS-4910 Senior Project, sponsored by Keel Farms Inc.
 
@@ -13,8 +13,8 @@ and [SECURITY.md](SECURITY.md) for secrets/data-handling practices.
 
 ## Stack
 
-- `backend/` — FastAPI (Python), PostgreSQL
-- `frontend/` — React + TypeScript (Vite)
+- `backend/`: FastAPI (Python), PostgreSQL
+- `frontend/`: React + TypeScript (Vite)
 
 ## Getting started
 
@@ -93,7 +93,7 @@ docker compose up -d osrm
 
 Branch protection requires a paid GitHub plan on private repos, so it isn't
 enabled here. Please follow this convention manually instead: don't push
-directly to `main` — create a branch, open a PR, and get at least one
+directly to `main`. Create a branch, open a PR, and get at least one
 teammate's review before merging.
 
 Scope items are tracked as [GitHub Issues](https://github.com/JacksonBopp/keel-farms/issues).

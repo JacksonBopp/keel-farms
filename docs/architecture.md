@@ -8,11 +8,11 @@ opportunities, by combining internal business data with public data sources.
 
 ## Components
 
-- **backend/** — FastAPI service. Owns integrations with QuickBooks and
+- **backend/**: FastAPI service. Owns integrations with QuickBooks and
   Mobisoft CRM, the data model, and the recommendation engine.
-- **frontend/** — React + TypeScript dashboard for managers to review
+- **frontend/**: React + TypeScript dashboard for managers to review
   recommendations and see the reasoning behind them.
-- **Database** — PostgreSQL, storing normalized customer, delivery, staff,
+- **Database**: PostgreSQL, storing normalized customer, delivery, staff,
   and territory data pulled from source systems.
 
 ## Data flow (planned)

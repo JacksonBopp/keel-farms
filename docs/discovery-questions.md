@@ -1,4 +1,4 @@
-# Discovery Questions — Keel Farms
+# Discovery Questions: Keel Farms
 
 For meetings with Clay Keel / Wendy Camacho. Goal: understand current
 workflow, systems, and constraints well enough to define the data model and
@@ -13,7 +13,7 @@ raised new, more specific follow-ups, listed at the bottom under
 
 ## Business & workflow
 
-- Walk us through a typical week for the sales/delivery team today — how are
+- Walk us through a typical week for the sales/delivery team today. How are
   visits, deliveries, and routes currently planned and assigned?
 - Who makes these assignment/routing decisions today, and what do they base
   them on?
@@ -29,7 +29,7 @@ raised new, more specific follow-ups, listed at the bottom under
 ## QuickBooks
 
 - Which QuickBooks product/plan (Online vs. Desktop)?
-- What data do you need from it — customers, invoices, sales history,
+- What data do you need from it: customers, invoices, sales history,
   products, something else?
 - Who is the QuickBooks account admin who can grant API/developer access?
 - Any existing exports/reports we could see as a starting point?
@@ -48,7 +48,7 @@ raised new, more specific follow-ups, listed at the bottom under
 - What's the geographic area covered? Any territory divisions already in
   place?
 - What vehicle/driver constraints exist (capacity, schedule, working hours)?
-- How far in advance are routes planned — daily, weekly?
+- How far in advance are routes planned: daily, weekly?
 
 ## Sales & customer data
 
@@ -77,7 +77,7 @@ raised new, more specific follow-ups, listed at the bottom under
 - What data is sensitive and needs special handling (customer PII, financial
   data, employee data)?
 - Are there compliance requirements we should know about?
-- Where should the prototype run — cloud, on-prem, or doesn't matter for a
+- Where should the prototype run: cloud, on-prem, or doesn't matter for a
   proof-of-concept?
 - Who should have access to the dashboard, and does it need login/auth for
   the prototype phase?
@@ -91,7 +91,7 @@ raised new, more specific follow-ups, listed at the bottom under
   the others?
 - Is there a go/no-go decision point for moving this from prototype to real
   production use? What would that require?
-- Who is the point of contact for ongoing questions during the semester —
+- Who is the point of contact for ongoing questions during the semester:
   Clay, Wendy, or someone else on staff?
 
 ## Logistics
