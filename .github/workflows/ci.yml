@@ -6,6 +6,16 @@ on:
   pull_request:
 
 jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install detect-secrets==1.5.0
+      - run: detect-secrets-hook --baseline .secrets.baseline $(git ls-files)
+
   backend:
     runs-on: ubuntu-latest
     defaults:
