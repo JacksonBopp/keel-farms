@@ -30,7 +30,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          # Single source of truth, shared with local dev: fnm/nvm read
+          # this same file on `cd frontend`, so CI and local envs can't drift.
+          node-version-file: frontend/.node-version
       - run: npm ci
       - run: npm run lint
       - run: npm test
