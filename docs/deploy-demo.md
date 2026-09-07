@@ -31,7 +31,7 @@ trying to stretch this setup further.
 2. **New + -> PostgreSQL.** Free plan, any region/name (e.g.
    `keel-farms-demo-db`). Wait for it to finish provisioning, then open it
    and copy the "External Database URL" -- it looks like
-   `postgresql://user:pass@host/dbname`.
+   `postgresql://user:pass@host/dbname`. <!-- pragma: allowlist secret -->
 3. **New + -> Web Service**, pointed at this repo:
    - Root directory: `backend`
    - Runtime: Python 3
