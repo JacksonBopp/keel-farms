@@ -1,16 +1,95 @@
 version: 2
+
+# Grouping policy
+#
+# Dependency versions are already pinned (backend `==` pins, a committed
+# `package-lock.json`, and `npm ci` in CI), so builds are reproducible. The
+# point of Dependabot here is to keep those pins from going stale, not to
+# float versions.
+#
+# Without grouping, every package gets its own PR. That caused two problems:
+#
+#   1. Packages that must move in lockstep got split across PRs. `react` and
+#      `react-dom` must be the exact same version; bumping one alone fails
+#      every frontend test suite with "Incompatible React versions".
+#   2. A backlog of single-package PRs nobody reviews.
+#
+# So: related packages are batched into one PR, and MAJOR bumps are left
+# ungrouped on purpose -- they arrive as individual PRs that a human reads
+# before merging. The one exception is the react group, which has no
+# `update-types` filter: react/react-dom must stay together even across a
+# major, or the build breaks.
+#
+# Dependabot assigns a dependency to the FIRST group it matches, so order
+# matters -- narrow groups are listed before the catch-alls.
+
 updates:
   - package-ecosystem: pip
     directory: /backend
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # Lint/test tooling: a break shows up immediately in CI and can never
+      # reach the running application.
+      backend-dev-tooling:
+        patterns:
+          - "ruff"
+          - "pytest*"
+        update-types:
+          - "minor"
+          - "patch"
+      # Everything else at minor/patch: fastapi, uvicorn, pydantic*,
+      # sqlalchemy, psycopg, httpx, python-dotenv.
+      backend-runtime:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # MUST be first, and MUST NOT filter on update-types. React and
+      # react-dom have an exact-version peer requirement, so they have to
+      # move together on every bump including majors. Their @types packages
+      # ride along so the type definitions never lag the runtime.
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+      # Build/test/lint tooling: vite, vitest, typescript, oxlint, jsdom,
+      # @testing-library/*, @vitejs/plugin-react, remaining @types/*.
+      frontend-dev-tooling:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+      # Remaining runtime deps at minor/patch (currently just leaflet).
+      frontend-runtime:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      # Action majors (e.g. actions/checkout v4 -> v7) can change runner
+      # requirements or input names, so they stay individual for review.
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
