@@ -1,23 +1,11 @@
 from datetime import date, timedelta
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
-from app.db.base import Base
 from app.db.models import Account, AccountType, Rep, RepRole, Visit
 from app.services.recommendation import recommend_daily_assignments
 
 TODAY = date(2026, 9, 3)
-
-
-@pytest.fixture()
-def db_session():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
-    yield session
-    session.close()
 
 
 def test_flags_chronic_zero_sale_account(db_session):

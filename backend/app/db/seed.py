@@ -14,6 +14,8 @@ import math
 import random
 from datetime import date, timedelta
 
+from sqlalchemy import inspect
+
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON, HOME_BASE_RADIUS_MILES
 from app.db.base import Base, SessionLocal, engine
 from app.db.models import Account, AccountType, Prospect, Rep, RepRole, Visit
@@ -204,8 +206,32 @@ def make_visits(accounts: list[Account]) -> list[Visit]:
 
 
 def seed() -> None:
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+    # Alembic owns the schema; this only owns the rows. Previously this
+    # drop_all/create_all pair was a second, competing definition of the
+    # schema -- running the seed would quietly rebuild tables from the models
+    # and leave the database disagreeing with its own migration history.
+    #
+    # Deliberately not creating the tables as a convenience fallback: a missing
+    # schema means migrations have not been run, and saying so is more useful
+    # than papering over it and drifting. See README "Database".
+    inspector = inspect(engine)
+    missing = sorted(set(Base.metadata.tables) - set(inspector.get_table_names()))
+    if missing:
+        raise SystemExit(
+            f"Database is missing tables: {', '.join(missing)}.\n"
+            "Run migrations first:\n"
+            "    alembic upgrade head"
+        )
+
+    # Rows only -- the tables themselves survive, so the migration state
+    # recorded in alembic_version stays accurate.
+    db = SessionLocal()
+    try:
+        for table in reversed(Base.metadata.sorted_tables):
+            db.execute(table.delete())
+        db.commit()
+    finally:
+        db.close()
 
     db = SessionLocal()
     try:

@@ -27,6 +27,33 @@ opportunities, by combining internal business data with public data sources.
    event/activation candidates, with the reasoning behind each.
 5. Dashboard displays recommendations for manager review.
 
+## Schema migrations (implemented)
+
+`backend/alembic/` -- PostgreSQL schema is owned by Alembic migrations. Revision
+`0001` baselines the schema as it existed when tables were created by
+`Base.metadata.create_all`, so a fresh database produces exactly what the
+application already expected, and a pre-existing developer database can be
+marked with `alembic stamp 0001` instead of being rebuilt.
+
+`alembic/env.py` reads the database URL from `app.core.config` rather than
+`alembic.ini`, so there is one source of truth for the connection string and
+none is committed.
+
+`app/db/seed.py` no longer creates tables. It previously ran
+`drop_all`/`create_all`, which was a second, competing definition of the schema:
+seeding would silently rebuild tables from the models and leave the database
+disagreeing with its own migration history. It now manages rows only, and exits
+with instructions if the schema is missing.
+
+`tests/test_migrations.py` is the guard against models and migrations drifting
+apart -- it migrates a throwaway database and diffs the result against
+`Base.metadata`, so a model change without a migration is a test failure rather
+than a deployment surprise. It also asserts the downgrade is a true inverse.
+These run on SQLite so CI needs no database service; dialect-specific behaviour
+(notably that dropping a table leaves a PostgreSQL enum type behind, which is
+why `0001` drops them explicitly) still needs checking against the real
+container.
+
 ## Data model (v1, implemented)
 
 `backend/app/db/models.py` -- `Rep` (role: sales_upsell or route_pedal),

@@ -2,11 +2,8 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
-from app.db.base import Base
 from app.db.models import Account, AccountType, Rep, RepRole, Visit
 from app.services.distance import haversine_miles
 from app.services.routing import generate_routes
@@ -22,15 +19,6 @@ def _force_haversine_fallback():
     # real OSRM happens to be running on whatever machine runs the suite.
     with patch("app.services.routing.is_osrm_available", return_value=False):
         yield
-
-
-@pytest.fixture()
-def db_session():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
-    yield session
-    session.close()
 
 
 def _make_account(db, rep, name, lat, lon):

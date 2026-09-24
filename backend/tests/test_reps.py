@@ -1,23 +1,11 @@
 from datetime import date
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
-from app.db.base import Base
 from app.db.models import Rep, RepRole
 from app.services.reps import list_reps, tenure_label
 
 AS_OF = date(2026, 9, 3)
-
-
-@pytest.fixture()
-def db_session():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
-    yield session
-    session.close()
 
 
 @pytest.mark.parametrize(

@@ -23,10 +23,11 @@ and [SECURITY.md](SECURITY.md) for secrets/data-handling practices.
 ```
 cd backend
 python -m venv .venv
-.venv\Scripts\activate
+.venv\Scripts\activate        # MacOS: source .venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env
-docker compose up -d          # starts local Postgres (run from repo root)
+copy .env.example .env        # MacOS: cp .env.example .env
+docker compose up -d db       # starts local Postgres (run from repo root)
+alembic upgrade head          # creates the schema
 python -m app.db.seed         # generates synthetic sample data
 uvicorn app.main:app --reload
 ```
@@ -44,9 +45,12 @@ for why we're developing against synthetic data.
 ```
 cd frontend
 npm install
-copy .env.example .env
+copy .env.example .env       # MacOS: cp .env.example .env
 npm run dev
 ```
+
+Node version is pinned in `frontend/.node-version`; `fnm`/`nvm` pick it up on
+`cd frontend`, and CI reads the same file.
 
 Dashboard runs at http://localhost:5173.
 
@@ -56,8 +60,35 @@ A local Postgres instance matching the default `DATABASE_URL` above is
 provided via Docker:
 
 ```
-docker compose up -d
+docker compose up -d db
 ```
+
+**Schema is owned by Alembic migrations, not by the models directly.** Anything
+that changes `app/db/models.py` needs a matching migration in the same change,
+or `tests/test_migrations.py` fails.
+
+```
+alembic upgrade head                              # apply migrations
+alembic revision --autogenerate -m "what changed" # after editing models.py
+alembic current                                   # which revision am I on
+alembic downgrade -1                              # step back one
+```
+
+`app.db.seed` only manages **rows**; it will refuse to run against a database
+that has no schema and tell you to migrate first.
+
+**Upgrading a database created before Alembic was introduced.** Developer
+databases built by the old `create_all` already contain these tables, so
+`alembic upgrade head` would fail on them. Record them as already-baselined:
+
+```
+alembic stamp 0001
+```
+
+Migration tests run against SQLite so CI needs no database service. That covers
+table and column drift, but not dialect-specific behaviour — **verify
+migrations against the real Postgres container before merging** anything that
+touches enums, constraints, or indexes.
 
 ### Local LLM (Assistant tab)
 
