@@ -1,7 +1,17 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import activations, chat, health, prospects, recommendations, reps, routes
+from app.api.routes import (
+    accounts,
+    activations,
+    chat,
+    health,
+    plans,
+    prospects,
+    recommendations,
+    reps,
+    routes,
+)
 from app.core.config import settings
 
 app = FastAPI(title="Keel Farms Sales & Delivery Routing Assistant")
@@ -21,3 +31,5 @@ app.include_router(prospects.router, prefix="/api")
 app.include_router(reps.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(activations.router, prefix="/api")
+app.include_router(accounts.router, prefix="/api")
+app.include_router(plans.router, prefix="/api")

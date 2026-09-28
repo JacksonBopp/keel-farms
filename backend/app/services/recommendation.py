@@ -47,6 +47,23 @@ VISIT_INTERVAL_DAYS = {
 DEFAULT_INTERVAL_DAYS = 14  # accounts with no recent recommendation data
 
 
+def resolve_visit_interval_days(account: Account, recommendation_key: str | None) -> int | None:
+    """Single source of truth for "how often should this account be
+    visited," shared by recommend_daily_assignments() below and
+    generate_routes() (routing.py) so the two can't drift out of sync.
+
+    Specification 3.2.2 -- a manager's pinned override always wins over
+    the computed category, including over on_demand's normal "no standing
+    schedule" rule: if a manager pins an interval, that's a deliberate
+    decision to give the account a schedule anyway.
+    """
+    if account.override_interval_days is not None:
+        return account.override_interval_days
+    if recommendation_key == "on_demand":
+        return None
+    return VISIT_INTERVAL_DAYS.get(recommendation_key, DEFAULT_INTERVAL_DAYS)
+
+
 def recommend_daily_assignments(
     db: Session, as_of: date | None = None, lookback_days: int = LOOKBACK_DAYS
 ) -> list[dict]:
@@ -118,8 +135,9 @@ def recommend_daily_assignments(
         # list is the true last visit date, not just the latest-in-window.
         last_visit_date = max(v.visit_date for v in recent_visits)
         # on_demand accounts have no standing schedule -- there is no
-        # "next due" date to compute, by design.
-        interval_days = None if recommendation == "on_demand" else VISIT_INTERVAL_DAYS.get(recommendation, DEFAULT_INTERVAL_DAYS)
+        # "next due" date to compute, by design -- unless a manager has
+        # pinned an override interval anyway (see resolve_visit_interval_days).
+        interval_days = resolve_visit_interval_days(account, recommendation)
         next_visit_due = None if interval_days is None else last_visit_date + timedelta(days=interval_days)
 
         results.append(
@@ -138,6 +156,14 @@ def recommend_daily_assignments(
                 "reason": reason,
                 "recommended_visit_interval_days": interval_days,
                 "next_visit_due": next_visit_due.isoformat() if next_visit_due else None,
+                # Specification 3.2.2 -- raw override fields plus the
+                # resolved value actually used, so a manager/frontend can't
+                # mistake "stored" for "acted on" (override_weekday isn't
+                # enforced by generate_routes() -- see its docstring).
+                "override_interval_days": account.override_interval_days,
+                "override_weekday": account.override_weekday,
+                "effective_interval_days": interval_days,
+                "override_weekday_enforced": False,
             }
         )
 

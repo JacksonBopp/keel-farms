@@ -135,6 +135,36 @@ def test_rejects_non_positive_planning_days(db_session):
         generate_routes(db_session, planning_days=0)
 
 
+def test_on_demand_account_is_skipped_without_an_override(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    account = _make_account(db_session, rep, "Zero Sale Store", HOME_BASE_LAT, HOME_BASE_LON)
+    # Every recent visit sold zero -- "on_demand", no standing schedule.
+    _add_visits(db_session, account, rep, [7, 14, 21], 0.0)
+
+    routes = generate_routes(db_session, as_of=TODAY)
+
+    assert routes == {}
+
+
+def test_override_interval_puts_an_on_demand_account_back_on_the_route(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    account = _make_account(db_session, rep, "Zero Sale Store", HOME_BASE_LAT, HOME_BASE_LON)
+    account.override_interval_days = 10
+    # Every recent visit sold zero, but the manager pinned a 10-day
+    # interval anyway -- last visit was 21 days ago, well past due.
+    _add_visits(db_session, account, rep, [7, 14, 21], 0.0)
+
+    routes = generate_routes(db_session, as_of=TODAY)
+
+    stops = routes["Test Rep"]["stops"]
+    assert len(stops) == 1
+    assert stops[0]["effective_interval_days"] == 10
+
+
 def test_uses_batched_osrm_distances_when_available(db_session):
     # Regression test: an earlier version called a per-pair OSRM /route
     # request inside this O(n^2) sort, which meant a real multi-stop
@@ -227,6 +257,37 @@ def test_attaches_route_geometry_through_ordered_stops_when_osrm_available(db_se
         [HOME_BASE_LAT, HOME_BASE_LON],
         [HOME_BASE_LAT + 0.015, HOME_BASE_LON],
     ]
+
+
+def test_nearest_neighbor_order_accepts_a_custom_start_point():
+    from app.services.routing import _nearest_neighbor_order
+
+    # From HOME_BASE, "Near" is closer; starting from a point right next
+    # to "Far" instead should flip the ordering.
+    stops = [
+        {"latitude": HOME_BASE_LAT + 0.15, "longitude": HOME_BASE_LON},  # Far
+        {"latitude": HOME_BASE_LAT + 0.015, "longitude": HOME_BASE_LON},  # Near
+    ]
+
+    ordered = _nearest_neighbor_order(
+        [s.copy() for s in stops],
+        use_osrm=False,
+        client=None,
+        start_lat=HOME_BASE_LAT + 0.16,
+        start_lon=HOME_BASE_LON,
+    )
+
+    assert ordered[0]["latitude"] == HOME_BASE_LAT + 0.15
+    assert ordered[0]["stop_order"] == 1
+
+
+def test_nearest_neighbor_order_skips_numbering_when_disabled():
+    from app.services.routing import _nearest_neighbor_order
+
+    stops = [{"latitude": HOME_BASE_LAT + 0.01, "longitude": HOME_BASE_LON}]
+    ordered = _nearest_neighbor_order(stops, use_osrm=False, client=None, number_stops=False)
+
+    assert "stop_order" not in ordered[0]
 
 
 def test_route_geometry_is_none_when_osrm_available_but_geometry_fetch_fails(db_session):

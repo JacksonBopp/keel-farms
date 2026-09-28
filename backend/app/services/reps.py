@@ -36,6 +36,7 @@ def list_reps(db: Session, as_of: date | None = None) -> list[dict]:
 
     return [
         {
+            "id": rep.id,
             "name": rep.name,
             "role": rep.role.value,
             "hire_date": rep.hire_date.isoformat() if rep.hire_date else None,

@@ -10,6 +10,8 @@ class Settings(BaseSettings):
 
     quickbooks_client_id: str | None = None
     quickbooks_client_secret: str | None = None
+    quickbooks_redirect_uri: str | None = None
+    quickbooks_realm_id: str | None = None
     mobisoft_api_key: str | None = None
 
     # Local LLM (Ollama) for the dashboard summary chatbot -- runs on

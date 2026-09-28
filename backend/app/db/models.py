@@ -1,7 +1,7 @@
 import enum
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, Float, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -11,6 +11,11 @@ from app.db.base import Base
 class RepRole(str, enum.Enum):
     SALES_UPSELL = "sales_upsell"
     ROUTE_PEDAL = "route_pedal"
+
+
+class PlanStatus(str, enum.Enum):
+    DRAFT = "draft"
+    APPROVED = "approved"
 
 
 class AccountType(str, enum.Enum):
@@ -54,6 +59,13 @@ class Account(Base):
     latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     rep_id: Mapped[int] = mapped_column(ForeignKey("reps.id"), nullable=False)
+    # Specification 3.2.2 -- a manager's business judgment overriding the
+    # computed cadence. override_weekday is stored/returned but NOT
+    # enforced by generate_routes() (see recommendation.py and routing.py):
+    # there's no per-day bucketing in the route model today, so this is
+    # an annotation only, not a routing constraint.
+    override_interval_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    override_weekday: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     rep: Mapped["Rep"] = relationship(back_populates="accounts")
     visits: Mapped[list["Visit"]] = relationship(back_populates="account")
@@ -93,3 +105,43 @@ class Visit(Base):
 
     account: Mapped["Account"] = relationship(back_populates="visits")
     rep: Mapped["Rep"] = relationship(back_populates="visits")
+
+
+class RoutePlan(Base):
+    """A persisted, editable snapshot of a generated route -- unlike
+    generate_routes() (recomputed fresh every request), this is what lets
+    a manager add/remove/move/lock stops and approve a final version.
+    Feature 5, Manager Control.
+    """
+
+    __tablename__ = "route_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    as_of: Mapped[date] = mapped_column(Date, nullable=False)
+    planning_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[PlanStatus] = mapped_column(SAEnum(PlanStatus), nullable=False, default=PlanStatus.DRAFT)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    stops: Mapped[list["RoutePlanStop"]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan", order_by="RoutePlanStop.stop_order"
+    )
+
+
+class RoutePlanStop(Base):
+    __tablename__ = "route_plan_stops"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("route_plans.id"), nullable=False)
+    rep_id: Mapped[int] = mapped_column(ForeignKey("reps.id"), nullable=False)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    stop_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Locked stops keep their exact position through reoptimize_plan();
+    # manually_added distinguishes a manager-added stop from one that came
+    # from the original generate_routes() snapshot (Story 5.1/5.2).
+    locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    manually_added: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    plan: Mapped["RoutePlan"] = relationship(back_populates="stops")
+    rep: Mapped["Rep"] = relationship()
+    account: Mapped["Account"] = relationship()

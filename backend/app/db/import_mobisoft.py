@@ -30,6 +30,7 @@ import re
 import time
 from collections import Counter
 from datetime import date, datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import httpx
@@ -41,6 +42,17 @@ DATA_DIR = Path(__file__).resolve().parents[3] / "backend" / "data" / "raw"
 MOBISOFT_CSV = DATA_DIR / "mobisoft" / "20260910SalesSurveys.csv"
 PINATA_CSV = DATA_DIR / "pinata" / "REPORTDATAScrolltotherighttoseealldata_2026-9-11_1345.csv"
 REVIEW_CSV_OUT = DATA_DIR / "geocoding_review.csv"
+DUPLICATE_REVIEW_CSV_OUT = DATA_DIR / "duplicate_accounts_review.csv"
+
+# Specification 1.1.2 -- candidate near-duplicate account names (e.g.
+# "Publix #1681" vs "Publix1681") are flagged for manual review, not
+# auto-merged (same "don't guess, ask a human" approach as geocoding
+# below). Gated to same account_type (and city, when both are known) to
+# cut false positives among generic single-word names.
+FUZZY_DUPLICATE_THRESHOLD = 0.90
+
+_NAME_PUNCTUATION_RE = re.compile(r"[^\w\s]")
+_WHITESPACE_RE = re.compile(r"\s+")
 
 AGENT_CODES = ["0001", "0002", "0003", "0004"]
 
@@ -176,6 +188,51 @@ def is_new_pod(incentive: str) -> bool:
     return "new pod" in (incentive or "").lower()
 
 
+def normalize_account_name(name: str) -> str:
+    """Lowercase, strip punctuation, collapse whitespace -- deliberately
+    does NOT strip store numbers (e.g. "Publix #1681"'s "1681"), since
+    that's the one signal that distinguishes it from a different real
+    store like "Publix #1682".
+    """
+    normalized = _NAME_PUNCTUATION_RE.sub("", name.lower())
+    return _WHITESPACE_RE.sub(" ", normalized).strip()
+
+
+def find_fuzzy_duplicate_pairs(
+    accounts: list[Account], threshold: float = FUZZY_DUPLICATE_THRESHOLD
+) -> list[tuple[str, str, float]]:
+    normalized = [
+        (account, normalize_account_name(account.name), parse_store_key(account.name)) for account in accounts
+    ]
+    pairs: list[tuple[str, str, float]] = []
+
+    for i in range(len(normalized)):
+        account_a, norm_a, key_a = normalized[i]
+        for j in range(i + 1, len(normalized)):
+            account_b, norm_b, key_b = normalized[j]
+            if account_a.account_type != account_b.account_type:
+                continue
+            if account_a.city != "Unknown" and account_b.city != "Unknown" and account_a.city != account_b.city:
+                continue
+
+            if key_a is not None and key_b is not None:
+                # Chain-store names (e.g. "Publix #1681" vs "Publix1681")
+                # -- the store number is the one signal that tells two
+                # real locations apart, so a plain text-similarity ratio
+                # isn't reliable here (adjacent store numbers are still
+                # a 1-character difference). Require an exact key match
+                # instead of falling through to the fuzzy ratio below.
+                if key_a == key_b:
+                    pairs.append((account_a.name, account_b.name, 1.0))
+                continue
+
+            ratio = SequenceMatcher(None, norm_a, norm_b).ratio()
+            if ratio >= threshold:
+                pairs.append((account_a.name, account_b.name, round(ratio, 3)))
+
+    return pairs
+
+
 def load_valid_rows(path: Path) -> list[dict]:
     """Reads the CSV, dropping rows that aren't real data -- e.g. an
     embedded duplicate header row found mid-file in the current export
@@ -194,7 +251,13 @@ def load_valid_rows(path: Path) -> list[dict]:
 
 
 def import_data() -> None:
-    Base.metadata.drop_all(bind=engine)
+    """Idempotent: safe to re-run against a database that already has this
+    (or earlier) data loaded -- Specification 1.1.2's measure is "import
+    the same data twice and get zero duplicate records." Never wipes the
+    database (no drop_all), since a real deployment may also hold manager-
+    made RoutePlans and Account overrides that a destructive re-import
+    would otherwise destroy.
+    """
     Base.metadata.create_all(bind=engine)
 
     address_book = build_pinata_address_book(PINATA_CSV)
@@ -214,15 +277,20 @@ def import_data() -> None:
 
     db = SessionLocal()
     try:
-        reps_by_code = {
-            code: Rep(name=AGENT_INFO[code][0], role=AGENT_INFO[code][1], hire_date=None)
-            for code in AGENT_CODES
-        }
-        db.add_all(reps_by_code.values())
-        db.flush()
+        reps_by_code: dict[str, Rep] = {}
+        existing_reps_by_name = {rep.name: rep for rep in db.query(Rep).all()}
+        for code in AGENT_CODES:
+            name, role = AGENT_INFO[code]
+            rep = existing_reps_by_name.get(name)
+            if rep is None:
+                rep = Rep(name=name, role=role, hire_date=None)
+                db.add(rep)
+                db.flush()
+                existing_reps_by_name[name] = rep
+            reps_by_code[code] = rep
 
-        accounts_by_name: dict[str, Account] = {}
-        unresolved: list[str] = []
+        accounts_by_name: dict[str, Account] = {a.name: a for a in db.query(Account).all()}
+        new_account_count = 0
         geocoded_count = 0
 
         with httpx.Client() as client:
@@ -243,9 +311,6 @@ def import_data() -> None:
                             latitude, longitude = coords
                             geocoded_count += 1
 
-                    if latitude is None:
-                        unresolved.append(cust_name)
-
                     account = Account(
                         name=cust_name,
                         account_type=account_type,
@@ -255,33 +320,72 @@ def import_data() -> None:
                         rep=reps_by_code[primary_agent_by_customer[cust_name]],
                     )
                     db.add(account)
+                    db.flush()
                     accounts_by_name[cust_name] = account
+                    new_account_count += 1
 
+        db.flush()
+
+        # Visit idempotency: the source data has no natural row id, so a
+        # plain "does a matching visit already exist" check isn't enough --
+        # two genuinely separate same-day zero-sale visits at the same
+        # account would look identical on that check alone. Compare counts
+        # per fingerprint instead, and only insert the delta.
+        existing_visit_counts: Counter = Counter()
+        for visit in db.query(Visit).all():
+            existing_visit_counts[
+                (visit.account_id, visit.rep_id, visit.visit_date, visit.sale_amount, visit.is_new_pod)
+            ] += 1
+
+        batch_visit_counts: Counter = Counter()
+        visits_added = 0
+        for row in rows:
+            cust_name = row["CustName"].strip()
+            account = accounts_by_name[cust_name]
+            rep = reps_by_code[row["ActiveAgent"]]
+            visit_date = parse_mobisoft_date(row["DocDate"])
+            sale_amount = parse_amount(row.get("InvocieAmount", ""))
+            new_pod = is_new_pod(row.get("Incentive", ""))
+            fingerprint = (account.id, rep.id, visit_date, sale_amount, new_pod)
+
+            batch_visit_counts[fingerprint] += 1
+            if batch_visit_counts[fingerprint] > existing_visit_counts[fingerprint]:
                 db.add(
                     Visit(
-                        account=accounts_by_name[cust_name],
-                        rep=reps_by_code[row["ActiveAgent"]],
-                        visit_date=parse_mobisoft_date(row["DocDate"]),
-                        sale_amount=parse_amount(row.get("InvocieAmount", "")),
+                        account=account,
+                        rep=rep,
+                        visit_date=visit_date,
+                        sale_amount=sale_amount,
                         dwell_minutes=None,
-                        is_new_pod=is_new_pod(row.get("Incentive", "")),
+                        is_new_pod=new_pod,
                     )
                 )
+                visits_added += 1
 
         db.commit()
 
-        unresolved_unique = sorted(set(unresolved))
+        all_accounts = db.query(Account).all()
+
+        unresolved_unique = sorted(a.name for a in all_accounts if a.latitude is None)
         with open(REVIEW_CSV_OUT, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(["account_name", "note"])
             for name in unresolved_unique:
                 writer.writerow([name, "no address resolved from Pinata data -- needs manual geocoding"])
 
+        duplicate_pairs = find_fuzzy_duplicate_pairs(all_accounts)
+        with open(DUPLICATE_REVIEW_CSV_OUT, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["account_name_a", "account_name_b", "similarity"])
+            for name_a, name_b, ratio in duplicate_pairs:
+                writer.writerow([name_a, name_b, ratio])
+
         print(
-            f"Imported {len(reps_by_code)} placeholder reps, {len(accounts_by_name)} accounts, "
-            f"{len(rows)} visits.\n"
-            f"Geocoded: {geocoded_count} accounts. Unresolved: {len(unresolved_unique)} "
-            f"(see {REVIEW_CSV_OUT})."
+            f"Imported {new_account_count} new accounts ({len(all_accounts)} total), "
+            f"{visits_added} new visits ({len(rows)} rows processed).\n"
+            f"Geocoded {geocoded_count} newly-added accounts this run. Unresolved: "
+            f"{len(unresolved_unique)} (see {REVIEW_CSV_OUT}).\n"
+            f"Possible duplicate account names: {len(duplicate_pairs)} (see {DUPLICATE_REVIEW_CSV_OUT})."
         )
     finally:
         db.close()

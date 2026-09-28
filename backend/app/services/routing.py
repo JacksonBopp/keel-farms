@@ -34,19 +34,27 @@ from app.services.distance import (
     haversine_miles,
     is_osrm_available,
 )
-from app.services.recommendation import (
-    DEFAULT_INTERVAL_DAYS,
-    VISIT_INTERVAL_DAYS,
-    recommend_daily_assignments,
-)
+from app.services.recommendation import recommend_daily_assignments, resolve_visit_interval_days
 
 
 def _nearest_neighbor_order(
-    stops: list[dict], use_osrm: bool, client: httpx.Client | None
+    stops: list[dict],
+    use_osrm: bool,
+    client: httpx.Client | None,
+    start_lat: float = HOME_BASE_LAT,
+    start_lon: float = HOME_BASE_LON,
+    number_stops: bool = True,
 ) -> list[dict]:
+    """Orders `stops` by nearest-neighbor starting from (start_lat,
+    start_lon) -- defaults to the home base for generate_routes()'s normal
+    use, but manager_control.py's segment-by-segment reoptimize passes the
+    preceding locked stop's coordinates instead, and sets number_stops=
+    False so it can renumber once across the whole merged, multi-segment
+    list itself rather than per-segment.
+    """
     remaining = stops.copy()
     ordered: list[dict] = []
-    current_lat, current_lon = HOME_BASE_LAT, HOME_BASE_LON
+    current_lat, current_lon = start_lat, start_lon
 
     while remaining:
         destinations = [(s["latitude"], s["longitude"]) for s in remaining]
@@ -69,8 +77,9 @@ def _nearest_neighbor_order(
         ordered.append(next_stop)
         current_lat, current_lon = next_stop["latitude"], next_stop["longitude"]
 
-    for i, stop in enumerate(ordered, start=1):
-        stop["stop_order"] = i
+    if number_stops:
+        for i, stop in enumerate(ordered, start=1):
+            stop["stop_order"] = i
 
     return ordered
 
@@ -130,9 +139,13 @@ def generate_routes(
         # on_demand accounts (every recent stop sold zero) have no standing
         # schedule by design -- see recommendation.py. Never auto-route
         # them; a manager adds one only if the customer specifically asks.
-        if recommendation_key == "on_demand":
+        # A manager's pinned override (Specification 3.2.2) can put an
+        # on_demand account back on a standing schedule -- see
+        # resolve_visit_interval_days's docstring for why the override
+        # check has to happen before this on_demand skip, not after.
+        if recommendation_key == "on_demand" and account.override_interval_days is None:
             continue
-        interval_days = VISIT_INTERVAL_DAYS.get(recommendation_key, DEFAULT_INTERVAL_DAYS)
+        interval_days = resolve_visit_interval_days(account, recommendation_key)
 
         if account.visits:
             last_visit_date = max(v.visit_date for v in account.visits)
@@ -169,6 +182,9 @@ def generate_routes(
                 "days_since_last_visit": days_since,
                 "recommendation": recommendation_key or "no_recent_data",
                 "reason": reason,
+                "effective_interval_days": interval_days,
+                "override_weekday": account.override_weekday,
+                "override_weekday_enforced": False,
             }
         )
 

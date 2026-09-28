@@ -263,3 +263,102 @@ def test_next_visit_due_is_based_on_the_most_recent_visit(db_session):
 def test_rejects_non_positive_lookback_days(db_session):
     with pytest.raises(ValueError):
         recommend_daily_assignments(db_session, lookback_days=0)
+
+
+def test_override_interval_wins_over_computed_recommendation(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    account = Account(
+        name="Manager Pinned Account",
+        account_type=AccountType.RESTAURANT,
+        city="Lakeland",
+        latitude=28.0,
+        longitude=-82.0,
+        rep=rep,
+        override_interval_days=21,
+    )
+    db_session.add_all([rep, account])
+    db_session.flush()
+
+    # Would otherwise be "maintain" (14-day interval) on the computed
+    # numbers alone -- the manager's 21-day pin should win instead.
+    for weeks_ago in (1, 2, 3):
+        db_session.add(
+            Visit(
+                account=account,
+                rep=rep,
+                visit_date=TODAY - timedelta(weeks=weeks_ago),
+                sale_amount=130.0,
+                dwell_minutes=15,
+            )
+        )
+    db_session.commit()
+
+    results = recommend_daily_assignments(db_session, as_of=TODAY)
+
+    assert results[0]["recommendation"] == "maintain"
+    assert results[0]["recommended_visit_interval_days"] == 21
+    assert results[0]["effective_interval_days"] == 21
+    assert results[0]["override_interval_days"] == 21
+    assert results[0]["override_weekday_enforced"] is False
+
+
+def test_override_interval_gives_on_demand_account_a_standing_schedule(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    account = Account(
+        name="Pinned On Demand Account",
+        account_type=AccountType.LIQUOR_STORE,
+        city="Plant City",
+        latitude=28.0,
+        longitude=-82.1,
+        rep=rep,
+        override_interval_days=45,
+    )
+    db_session.add_all([rep, account])
+    db_session.flush()
+
+    # Every recent stop sold zero -- would normally be "on_demand" with no
+    # standing schedule at all. A manager's override should still give it
+    # one, since pinning an interval is a deliberate decision to do so.
+    for weeks_ago in (1, 2, 3):
+        db_session.add(
+            Visit(
+                account=account,
+                rep=rep,
+                visit_date=TODAY - timedelta(weeks=weeks_ago),
+                sale_amount=0.0,
+                dwell_minutes=10,
+            )
+        )
+    db_session.commit()
+
+    results = recommend_daily_assignments(db_session, as_of=TODAY)
+
+    assert results[0]["recommendation"] == "on_demand"
+    assert results[0]["recommended_visit_interval_days"] == 45
+    assert results[0]["next_visit_due"] is not None
+
+
+def test_override_weekday_is_returned_but_not_enforced(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    account = Account(
+        name="Weekday Pinned Account",
+        account_type=AccountType.BAR,
+        city="Plant City",
+        latitude=28.0,
+        longitude=-82.1,
+        rep=rep,
+        override_weekday=2,
+    )
+    db_session.add_all([rep, account])
+    db_session.flush()
+    db_session.add(
+        Visit(account=account, rep=rep, visit_date=TODAY - timedelta(weeks=1), sale_amount=130.0, dwell_minutes=15)
+    )
+    db_session.commit()
+
+    results = recommend_daily_assignments(db_session, as_of=TODAY)
+
+    assert results[0]["override_weekday"] == 2
+    assert results[0]["override_weekday_enforced"] is False
+    # No override_interval_days set -- the computed interval still applies.
+    assert results[0]["recommended_visit_interval_days"] == 14
