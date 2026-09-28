@@ -18,6 +18,7 @@ const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
 ]
 
 const ACTION_LABELS: Record<RecommendationAction, string> = {
+  on_demand: 'On-Demand Only',
   review: 'Needs Review',
   increase_frequency: 'Increase Frequency',
   maintain: 'On Target',
@@ -54,7 +55,10 @@ function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
 // Appending a local midnight time avoids the classic off-by-one-day bug
 // where `new Date('2026-09-15')` parses as UTC midnight and displays as
 // the previous day in negative UTC offsets.
-function formatDate(iso: string): string {
+function formatDate(iso: string | null): string {
+  // Null for on_demand accounts -- no standing schedule, so there is no
+  // next-due date to show.
+  if (!iso) return 'On demand'
   return new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
@@ -142,7 +146,8 @@ export function Dashboard() {
     if (!data || data.length === 0) return null
     const totalAccounts = data.length
     const avgSale = data.reduce((sum, r) => sum + r.avg_sale_per_stop, 0) / totalAccounts
-    const avgDwell = data.reduce((sum, r) => sum + r.avg_dwell_minutes, 0) / totalAccounts
+    const knownDwells = data.filter((r): r is typeof r & { avg_dwell_minutes: number } => r.avg_dwell_minutes !== null)
+    const avgDwell = knownDwells.length > 0 ? knownDwells.reduce((sum, r) => sum + r.avg_dwell_minutes, 0) / knownDwells.length : null
     const counts = ACTION_ORDER.reduce(
       (acc, action) => {
         acc[action] = data.filter((r) => r.recommendation === action).length
@@ -220,7 +225,7 @@ export function Dashboard() {
             <span className="card-label">Avg $ / Stop (target $120)</span>
           </div>
           <div className="card">
-            <span className="card-value">{summary.avgDwell.toFixed(0)}m</span>
+            <span className="card-value">{summary.avgDwell !== null ? `${summary.avgDwell.toFixed(0)}m` : '--'}</span>
             <span className="card-label">Avg Dwell Time</span>
           </div>
           <div className="card card-alert">
@@ -379,7 +384,7 @@ export function Dashboard() {
                 <td className="nowrap">{row.rep_name}</td>
                 <td className="nowrap">${row.avg_sale_per_stop.toFixed(0)}</td>
                 <td className="nowrap">{(row.zero_sale_rate * 100).toFixed(0)}%</td>
-                <td className="nowrap">{row.avg_dwell_minutes.toFixed(0)}</td>
+                <td className="nowrap">{row.avg_dwell_minutes !== null ? row.avg_dwell_minutes.toFixed(0) : '--'}</td>
                 <td className="nowrap">{row.visits_in_window}</td>
                 <td className="nowrap">
                   <Badge action={row.recommendation} />

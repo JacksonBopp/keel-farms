@@ -113,7 +113,10 @@ def generate_routes(
     # that's intentional, since a long-neglected account still needs a
     # routing decision even though there's no recent data to rank it on.
     recommendations = {r["account_id"]: r for r in recommend_daily_assignments(db, as_of=as_of)}
-    accounts = db.execute(select(Account)).scalars().all()
+    # Accounts without a resolved address (real imported data pending
+    # geocoding -- see import_mobisoft.py) can't be routed to or plotted;
+    # they still show up in the Accounts/Performance tables, just not here.
+    accounts = [a for a in db.execute(select(Account)).scalars().all() if a.latitude is not None and a.longitude is not None]
 
     # Checked once per request, not once per pairwise comparison -- see
     # is_osrm_available's docstring.
@@ -124,6 +127,11 @@ def generate_routes(
     for account in accounts:
         rec = recommendations.get(account.id)
         recommendation_key = rec["recommendation"] if rec else None
+        # on_demand accounts (every recent stop sold zero) have no standing
+        # schedule by design -- see recommendation.py. Never auto-route
+        # them; a manager adds one only if the customer specifically asks.
+        if recommendation_key == "on_demand":
+            continue
         interval_days = VISIT_INTERVAL_DAYS.get(recommendation_key, DEFAULT_INTERVAL_DAYS)
 
         if account.visits:

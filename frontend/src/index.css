@@ -350,6 +350,12 @@ th.sortable:hover {
   border: 1px solid transparent;
 }
 
+.badge-on_demand {
+  background: rgba(87, 83, 78, 0.12);
+  color: #57534e;
+  border-color: rgba(87, 83, 78, 0.3);
+}
+
 .badge-review {
   background: rgba(239, 68, 68, 0.12);
   color: #dc2626;

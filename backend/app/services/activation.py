@@ -57,6 +57,11 @@ def suggest_activation_candidates(
 
     clusters: dict[tuple[int, int], list[dict]] = defaultdict(list)
     for rec in recommendations:
+        # Accounts without a resolved address (real imported data pending
+        # geocoding -- see import_mobisoft.py) can't be placed in a
+        # geographic cluster.
+        if rec["latitude"] is None or rec["longitude"] is None:
+            continue
         clusters[_grid_cell(rec["latitude"], rec["longitude"])].append(rec)
 
     candidates = []

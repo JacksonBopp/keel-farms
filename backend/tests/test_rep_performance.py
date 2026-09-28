@@ -147,3 +147,39 @@ def test_lookback_days_narrows_the_window(db_session):
 def test_rejects_non_positive_lookback_days(db_session):
     with pytest.raises(ValueError):
         rep_performance(db_session, lookback_days=0)
+
+
+def test_counts_new_pods_in_the_window(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    account = _make_account(db_session, rep, "POD Account")
+
+    db_session.add_all(
+        [
+            Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=5), sale_amount=100.0, dwell_minutes=10, is_new_pod=True),
+            Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=6), sale_amount=100.0, dwell_minutes=10, is_new_pod=False),
+            # Outside the lookback window -- shouldn't count.
+            Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=200), sale_amount=100.0, dwell_minutes=10, is_new_pod=True),
+        ]
+    )
+    db_session.commit()
+
+    results = rep_performance(db_session, as_of=TODAY)
+
+    assert results[0]["new_pods_count"] == 1
+
+
+def test_new_pods_count_is_zero_for_idle_rep(db_session):
+    rep = Rep(name="Idle Rep", role=RepRole.SALES_UPSELL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    account = _make_account(db_session, rep, "Old Account")
+    db_session.add(
+        Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=200), sale_amount=100.0, dwell_minutes=10)
+    )
+    db_session.commit()
+
+    results = rep_performance(db_session, as_of=TODAY)
+
+    assert results[0]["new_pods_count"] == 0

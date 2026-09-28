@@ -23,10 +23,12 @@ type SortKey =
   | 'zero_sale_rate'
   | 'avg_dwell_minutes'
   | 'total_revenue'
+  | 'new_pods_count'
 
 const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: string }[] = [
   { key: 'avg_sale_per_stop', label: 'Avg $ / Stop', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'total_revenue', label: 'Total Revenue', ascLabel: 'Low to High', descLabel: 'High to Low' },
+  { key: 'new_pods_count', label: 'New PODs', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'accounts_visited', label: 'Accounts Visited', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'visits_in_window', label: 'Visits', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'zero_sale_rate', label: 'Zero-Sale Rate', ascLabel: 'Low to High', descLabel: 'High to Low' },
@@ -70,6 +72,7 @@ const CSV_COLUMNS: { key: keyof RepPerformance; header: string }[] = [
   { key: 'zero_sale_rate', header: 'Zero-Sale Rate' },
   { key: 'avg_dwell_minutes', header: 'Avg Dwell (min)' },
   { key: 'total_revenue', header: 'Total Revenue' },
+  { key: 'new_pods_count', header: 'New PODs' },
 ]
 
 export function RepPerformanceView() {
@@ -203,6 +206,10 @@ export function RepPerformanceView() {
                 Total Revenue
                 <SortArrow active={sortKey === 'total_revenue'} asc={sortAsc} />
               </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('new_pods_count')}>
+                New PODs
+                <SortArrow active={sortKey === 'new_pods_count'} asc={sortAsc} />
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -222,6 +229,7 @@ export function RepPerformanceView() {
                   {rep.avg_dwell_minutes !== null ? rep.avg_dwell_minutes.toFixed(0) : '--'}
                 </td>
                 <td className="nowrap">${rep.total_revenue.toFixed(0)}</td>
+                <td className="nowrap">{rep.new_pods_count}</td>
               </tr>
             ))}
           </tbody>

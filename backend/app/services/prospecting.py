@@ -43,12 +43,21 @@ TIER_ORDER = {"high_potential": 0, "some_potential": 1, "low_signal": 2}
 
 def score_prospects(db: Session, as_of: date | None = None) -> list[dict]:
     recommendations = recommend_daily_assignments(db, as_of=as_of)
-    accounts_by_id = {a.id: a for a in db.execute(select(Account)).scalars().all()}
+    # Accounts without a resolved address (real imported data pending
+    # geocoding -- see import_mobisoft.py) have no coordinates to compare
+    # against a prospect's location, so they're excluded from this
+    # proximity signal entirely (they're still visible in every other
+    # table/view).
+    accounts_by_id = {
+        a.id: a
+        for a in db.execute(select(Account)).scalars().all()
+        if a.latitude is not None and a.longitude is not None
+    }
 
     high_performers = [
         accounts_by_id[r["account_id"]]
         for r in recommendations
-        if r["avg_sale_per_stop"] >= HIGH_PERFORMER_THRESHOLD
+        if r["avg_sale_per_stop"] >= HIGH_PERFORMER_THRESHOLD and r["account_id"] in accounts_by_id
     ]
     all_accounts = list(accounts_by_id.values())
     prospects = db.execute(select(Prospect)).scalars().all()

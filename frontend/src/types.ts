@@ -1,20 +1,27 @@
-export type RecommendationAction = 'review' | 'increase_frequency' | 'maintain' | 'below_target'
+export type RecommendationAction = 'review' | 'increase_frequency' | 'maintain' | 'below_target' | 'on_demand'
 
 export type AccountRecommendation = {
   account_id: number
   account_name: string
   city: string
-  latitude: number
-  longitude: number
+  // Null for real accounts imported without a resolved address yet (see
+  // backend/app/db/import_mobisoft.py) -- still shown in every
+  // table/performance view, just not plotted on the map.
+  latitude: number | null
+  longitude: number | null
   rep_name: string
   avg_sale_per_stop: number
   zero_sale_rate: number
-  avg_dwell_minutes: number
+  // Null when none of the account's recent visits have dwell data (real
+  // Mobisoft-imported visits don't carry it).
+  avg_dwell_minutes: number | null
   visits_in_window: number
   recommendation: RecommendationAction
   reason: string
-  recommended_visit_interval_days: number
-  next_visit_due: string
+  // Null for on_demand accounts -- no standing schedule, visited only if
+  // the customer specifically asks.
+  recommended_visit_interval_days: number | null
+  next_visit_due: string | null
 }
 
 export type RepPerformance = {
@@ -26,6 +33,9 @@ export type RepPerformance = {
   zero_sale_rate: number | null
   avg_dwell_minutes: number | null
   total_revenue: number
+  // Specification 2.3.1 -- counted over the same lookback window as the
+  // rest of this rep's numbers, not broken out by week yet.
+  new_pods_count: number
 }
 
 export type RouteStop = {
@@ -55,9 +65,12 @@ export type RoutesByRep = Record<string, RepRoute>
 export type RepInfo = {
   name: string
   role: string
-  hire_date: string
-  tenure_days: number
-  tenure_label: string
+  // Null for real reps imported without a known hire date (see
+  // backend/app/db/import_mobisoft.py) -- e.g. a confirmed long-tenured
+  // rep whose exact start date isn't known yet.
+  hire_date: string | null
+  tenure_days: number | null
+  tenure_label: string | null
 }
 
 export type ProspectTier = 'high_potential' | 'some_potential' | 'low_signal'

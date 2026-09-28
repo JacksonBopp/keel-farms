@@ -17,9 +17,18 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Account
 
+# Confirmed with the sponsor at the 2026-09-17 meeting: this is a baseline
+# goal, not necessarily what every current rep already averages -- a
+# long-tenured rep like Carlos naturally runs well above it, and it's
+# meant to matter most as a bar for any new reps the company brings on.
 TARGET_SALE_PER_STOP = 120.0
 LOOKBACK_DAYS = 90
 CHRONIC_ZERO_RATE = 0.4
+# Stricter than CHRONIC_ZERO_RATE -- every single recent visit sold zero,
+# not just most of them. Matches Specification 3.2.1's "on-demand" cadence:
+# these accounts aren't worth a standing schedule at all, only a visit if
+# the customer specifically asks for one.
+ON_DEMAND_MIN_VISITS = 2
 
 # How often an account should be visited, in days, based on its current
 # recommendation category -- the sponsor's "recommend/decide how often an
@@ -28,6 +37,7 @@ CHRONIC_ZERO_RATE = 0.4
 # than dropped outright -- a manager should decide whether to actually
 # cut them. Shared with routing.py (which uses it to build the actual
 # route due-dates) so the two can't drift out of sync with each other.
+# "on_demand" has no entry here on purpose -- see recommend_daily_assignments.
 VISIT_INTERVAL_DAYS = {
     "increase_frequency": 7,
     "maintain": 14,
@@ -58,13 +68,23 @@ def recommend_daily_assignments(
         avg_sale = sum(sale_amounts) / len(sale_amounts)
         zero_count = sum(1 for s in sale_amounts if s == 0)
         zero_rate = zero_count / len(sale_amounts)
-        avg_dwell_minutes = sum(v.dwell_minutes for v in recent_visits) / len(recent_visits)
+        # Some real (Mobisoft-imported) visits have no dwell time at all --
+        # average only over the ones that do, rather than treating missing
+        # as zero.
+        known_dwells = [v.dwell_minutes for v in recent_visits if v.dwell_minutes is not None]
+        avg_dwell_minutes = sum(known_dwells) / len(known_dwells) if known_dwells else None
 
         recent_sorted = sorted(recent_visits, key=lambda v: v.visit_date)
         last_two = recent_sorted[-2:]
         chronic_zero = len(last_two) == 2 and all(v.sale_amount == 0 for v in last_two)
 
-        if chronic_zero or zero_rate >= CHRONIC_ZERO_RATE:
+        if zero_count == len(recent_visits) and len(recent_visits) >= ON_DEMAND_MIN_VISITS:
+            recommendation = "on_demand"
+            reason = (
+                f"All {len(recent_visits)} stops in the last {lookback_days} days sold zero -- "
+                "not worth a standing schedule. Visit only if the customer specifically asks."
+            )
+        elif chronic_zero or zero_rate >= CHRONIC_ZERO_RATE:
             recommendation = "review"
             reason = (
                 f"{zero_count} of last {len(recent_visits)} stops sold zero "
@@ -97,8 +117,10 @@ def recommend_daily_assignments(
         # `cutoff` is already included above, so the latest one in this
         # list is the true last visit date, not just the latest-in-window.
         last_visit_date = max(v.visit_date for v in recent_visits)
-        interval_days = VISIT_INTERVAL_DAYS.get(recommendation, DEFAULT_INTERVAL_DAYS)
-        next_visit_due = last_visit_date + timedelta(days=interval_days)
+        # on_demand accounts have no standing schedule -- there is no
+        # "next due" date to compute, by design.
+        interval_days = None if recommendation == "on_demand" else VISIT_INTERVAL_DAYS.get(recommendation, DEFAULT_INTERVAL_DAYS)
+        next_visit_due = None if interval_days is None else last_visit_date + timedelta(days=interval_days)
 
         results.append(
             {
@@ -110,12 +132,12 @@ def recommend_daily_assignments(
                 "rep_name": account.rep.name,
                 "avg_sale_per_stop": round(avg_sale, 2),
                 "zero_sale_rate": round(zero_rate, 2),
-                "avg_dwell_minutes": round(avg_dwell_minutes, 1),
+                "avg_dwell_minutes": round(avg_dwell_minutes, 1) if avg_dwell_minutes is not None else None,
                 "visits_in_window": len(recent_visits),
                 "recommendation": recommendation,
                 "reason": reason,
                 "recommended_visit_interval_days": interval_days,
-                "next_visit_due": next_visit_due.isoformat(),
+                "next_visit_due": next_visit_due.isoformat() if next_visit_due else None,
             }
         )
 

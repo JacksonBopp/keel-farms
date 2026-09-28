@@ -52,7 +52,7 @@ def test_build_context_includes_review_accounts(db_session):
 
     context = _build_context(db_session, as_of=TODAY)
 
-    assert "Accounts flagged for review (chronic zero-sale): 1" in context
+    assert "Accounts flagged for review or on-demand only (chronic zero-sale): 1" in context
     assert "Zero Sale Store" in context
 
 
@@ -97,8 +97,8 @@ def test_build_context_disambiguates_example_list_from_total_count(db_session):
 
     context = _build_context(db_session, as_of=TODAY)
 
-    assert "Accounts flagged for review (chronic zero-sale): 7" in context
-    assert "showing 5 of 7 total flagged for review" in context
+    assert "Accounts flagged for review or on-demand only (chronic zero-sale): 7" in context
+    assert "showing 5 of 7 total flagged for review or on-demand only" in context
 
 
 def test_build_context_rep_filter_excludes_other_reps(db_session):
@@ -141,7 +141,7 @@ def test_build_context_rep_filter_excludes_other_reps(db_session):
     context = _build_context(db_session, as_of=TODAY, rep_filter="Rep A")
     assert "Scope: Rep A only" in context
     assert "Total active accounts in scope: 1" in context
-    assert "Accounts flagged for review (chronic zero-sale): 0" in context
+    assert "Accounts flagged for review or on-demand only (chronic zero-sale): 0" in context
     assert "Rep B Zero Sale Account" not in context
     assert "Rep B" not in context
 

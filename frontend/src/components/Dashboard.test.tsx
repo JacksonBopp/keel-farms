@@ -76,19 +76,36 @@ describe('Dashboard', () => {
     expect(reviewIndex).toBeLessThan(maintainIndex)
   })
 
-  it('cycles the Status column through all four pinned categories on repeated clicks', async () => {
+  it('cycles the Status column through all five pinned categories on repeated clicks', async () => {
     mockedFetch.mockResolvedValue([
       row({ account_id: 1, account_name: 'Review Co', recommendation: 'review' }),
       row({ account_id: 2, account_name: 'Below Co', recommendation: 'below_target' }),
       row({ account_id: 3, account_name: 'Maintain Co', recommendation: 'maintain' }),
       row({ account_id: 4, account_name: 'Increase Co', recommendation: 'increase_frequency' }),
+      row({
+        account_id: 5,
+        account_name: 'OnDemand Co',
+        recommendation: 'on_demand',
+        recommended_visit_interval_days: null,
+        next_visit_due: null,
+      }),
     ])
     render(<Dashboard />)
     await screen.findByText('Review Co')
 
     const statusHeader = screen.getByRole('columnheader', { name: /status/i })
-    // Already pinned to 'review' by default; click three more times to
-    // cycle through below_target -> maintain -> increase_frequency.
+    // Already pinned to 'on_demand' by default (ACTION_ORDER's first,
+    // most-severe entry); click four more times to cycle through
+    // review -> below_target -> maintain -> increase_frequency.
+    await waitFor(() => {
+      const first = screen.getAllByRole('row')[1]
+      expect(first.textContent).toContain('OnDemand Co')
+    })
+    await userEvent.click(statusHeader)
+    await waitFor(() => {
+      const first = screen.getAllByRole('row')[1]
+      expect(first.textContent).toContain('Review Co')
+    })
     await userEvent.click(statusHeader)
     await waitFor(() => {
       const first = screen.getAllByRole('row')[1]

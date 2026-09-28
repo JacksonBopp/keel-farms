@@ -51,7 +51,11 @@ def _build_context(
         recommendations = [r for r in recommendations if r["rep_name"] == rep_filter]
         routes = {rep: route for rep, route in routes.items() if rep == rep_filter}
 
-    review = [r for r in recommendations if r["recommendation"] == "review"]
+    # "review" (40%+ zero-sale) and "on_demand" (every recent stop zero)
+    # are both chronic zero-sale accounts a manager needs to see -- only
+    # their recommended handling differs (reduced schedule vs. no
+    # standing schedule at all). Group them for this summary.
+    needs_attention = [r for r in recommendations if r["recommendation"] in ("review", "on_demand")]
     increase = [r for r in recommendations if r["recommendation"] == "increase_frequency"]
     total_stops_due = sum(len(route["stops"]) for route in routes.values())
     high_potential = [p for p in prospects if p["tier"] == "high_potential"]
@@ -62,7 +66,7 @@ def _build_context(
         f"Time window for account performance: last {lookback_days} days",
         f"Planning window for stops due: next {planning_days} days",
         f"Total active accounts in scope: {len(recommendations)}",
-        f"Accounts flagged for review (chronic zero-sale): {len(review)}",
+        f"Accounts flagged for review or on-demand only (chronic zero-sale): {len(needs_attention)}",
         f"Accounts recommended for increased visit frequency: {len(increase)}",
         f"Total stops due across reps in scope in the upcoming planning window: {total_stops_due}",
         f"High-potential new prospects identified (not scoped by rep): {len(high_potential)}",
@@ -74,11 +78,11 @@ def _build_context(
         # "Accounts needing review:". Restating the total here and calling
         # these "examples" fixes that ambiguity.
         (
-            f"Example accounts needing review (showing {min(TOP_N, len(review))} of "
-            f"{len(review)} total flagged for review):"
+            f"Example accounts needing attention (showing {min(TOP_N, len(needs_attention))} of "
+            f"{len(needs_attention)} total flagged for review or on-demand only):"
         ),
     ]
-    lines += [f"- {r['account_name']} ({r['city']}, rep: {r['rep_name']}): {r['reason']}" for r in review[:TOP_N]]
+    lines += [f"- {r['account_name']} ({r['city']}, rep: {r['rep_name']}): {r['reason']}" for r in needs_attention[:TOP_N]]
 
     lines.append("")
     lines.append(

@@ -19,6 +19,7 @@ function rep(overrides: Partial<RepPerformance>): RepPerformance {
     zero_sale_rate: 0.1,
     avg_dwell_minutes: 12,
     total_revenue: 2600,
+    new_pods_count: 3,
     ...overrides,
   }
 }
@@ -34,6 +35,8 @@ describe('RepPerformanceView', () => {
     expect(await screen.findByText('Rep A')).toBeInTheDocument()
     expect(screen.getByText('Route / Pedal')).toBeInTheDocument()
     expect(screen.getByText('$130')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /new pods/i })).toBeInTheDocument()
+    expect(screen.getByText('3')).toBeInTheDocument()
   })
 
   it('shows an error message when the fetch fails', async () => {

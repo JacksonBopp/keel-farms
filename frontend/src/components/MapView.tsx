@@ -13,6 +13,7 @@ const HOME_BASE_LON = -82.1561432
 // .badge-review etc.) -- deliberately kept in sync so "red on the map"
 // means the same thing as "red badge in the table."
 const STATUS_COLORS: Record<RecommendationAction, string> = {
+  on_demand: '#57534e',
   review: '#dc2626',
   below_target: '#b45309',
   maintain: '#2563eb',
@@ -20,6 +21,7 @@ const STATUS_COLORS: Record<RecommendationAction, string> = {
 }
 
 const STATUS_LABELS: Record<RecommendationAction, string> = {
+  on_demand: 'On-Demand Only',
   review: 'Needs Review',
   below_target: 'Below Target',
   maintain: 'On Target',
@@ -96,7 +98,11 @@ export function MapView() {
       .addTo(layerGroup)
 
     if (showAccounts && accounts) {
+      // Real accounts imported without a resolved address yet (see
+      // backend/app/db/import_mobisoft.py) have no coordinates -- they
+      // still appear in the Accounts/Performance tables, just not here.
       for (const account of accounts) {
+        if (account.latitude == null || account.longitude == null) continue
         L.circleMarker([account.latitude, account.longitude], {
           radius: 6,
           color: STATUS_COLORS[account.recommendation],
@@ -144,9 +150,13 @@ export function MapView() {
   useEffect(() => {
     const map = mapRef.current
     if (!map || !accounts || !prospects) return
+    const geocodedAccounts = accounts.filter(
+      (a): a is typeof a & { latitude: number; longitude: number } =>
+        a.latitude != null && a.longitude != null,
+    )
     const points: [number, number][] = [
       [HOME_BASE_LAT, HOME_BASE_LON],
-      ...accounts.map((a): [number, number] => [a.latitude, a.longitude]),
+      ...geocodedAccounts.map((a): [number, number] => [a.latitude, a.longitude]),
       ...prospects.map((p): [number, number] => [p.latitude, p.longitude]),
     ]
     if (points.length > 1) {

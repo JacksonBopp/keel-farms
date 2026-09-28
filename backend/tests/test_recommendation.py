@@ -20,7 +20,51 @@ def db_session():
     session.close()
 
 
-def test_flags_chronic_zero_sale_account(db_session):
+def test_flags_review_when_most_but_not_all_recent_stops_sold_zero(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    account = Account(
+        name="Mostly Zero Sale Store",
+        account_type=AccountType.LIQUOR_STORE,
+        city="Plant City",
+        latitude=28.0,
+        longitude=-82.1,
+        rep=rep,
+    )
+    db_session.add_all([rep, account])
+    db_session.flush()
+
+    # 2 of 3 stops sold zero (67% >= the 40% chronic-zero rate), but the
+    # most recent one sold something -- distinct from full zero, which is
+    # "on_demand" instead (see the test below).
+    for weeks_ago, sale in ((3, 0.0), (2, 0.0), (1, 150.0)):
+        db_session.add(
+            Visit(
+                account=account,
+                rep=rep,
+                visit_date=TODAY - timedelta(weeks=weeks_ago),
+                sale_amount=sale,
+                dwell_minutes=10,
+            )
+        )
+    db_session.commit()
+
+    results = recommend_daily_assignments(db_session, as_of=TODAY)
+
+    assert len(results) == 1
+    assert results[0]["recommendation"] == "review"
+    assert results[0]["avg_sale_per_stop"] == 50.0
+    assert results[0]["avg_dwell_minutes"] == 10.0
+    # Needed by the map view -- coordinates weren't in this response at
+    # all until added for that; regression-guard the contract explicitly.
+    assert results[0]["latitude"] == 28.0
+    assert results[0]["longitude"] == -82.1
+    # "review" accounts are deprioritized to a 30-day interval rather than
+    # dropped outright -- see VISIT_INTERVAL_DAYS's docstring.
+    assert results[0]["recommended_visit_interval_days"] == 30
+    assert results[0]["next_visit_due"] == (TODAY - timedelta(weeks=1) + timedelta(days=30)).isoformat()
+
+
+def test_recommends_on_demand_when_every_recent_visit_sold_zero(db_session):
     rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     account = Account(
         name="Zero Sale Store",
@@ -48,17 +92,12 @@ def test_flags_chronic_zero_sale_account(db_session):
     results = recommend_daily_assignments(db_session, as_of=TODAY)
 
     assert len(results) == 1
-    assert results[0]["recommendation"] == "review"
+    assert results[0]["recommendation"] == "on_demand"
     assert results[0]["avg_sale_per_stop"] == 0.0
-    assert results[0]["avg_dwell_minutes"] == 10.0
-    # Needed by the map view -- coordinates weren't in this response at
-    # all until added for that; regression-guard the contract explicitly.
-    assert results[0]["latitude"] == 28.0
-    assert results[0]["longitude"] == -82.1
-    # "review" accounts are deprioritized to a 30-day interval rather than
-    # dropped outright -- see VISIT_INTERVAL_DAYS's docstring.
-    assert results[0]["recommended_visit_interval_days"] == 30
-    assert results[0]["next_visit_due"] == (TODAY - timedelta(weeks=1) + timedelta(days=30)).isoformat()
+    # No standing schedule for on_demand accounts -- see VISIT_INTERVAL_DAYS's
+    # docstring. routing.py relies on this to never auto-route them.
+    assert results[0]["recommended_visit_interval_days"] is None
+    assert results[0]["next_visit_due"] is None
 
 
 def test_flags_high_performer_for_increased_frequency(db_session):
