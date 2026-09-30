@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { fetchRepPerformance } from '../api'
 import { downloadCsv } from '../csv'
 import type { RepPerformance } from '../types'
+import { Button } from './ui/Button'
+import { EmptyState } from './ui/EmptyState'
 
 const TIME_WINDOW_OPTIONS = [
   { label: 'Last 30 days', value: 30 },
@@ -117,15 +119,11 @@ export function RepPerformanceView() {
   }, [data, sortKey, sortAsc])
 
   if (error) {
-    return (
-      <div className="dashboard-empty">
-        <p>Could not load rep performance: {error}</p>
-      </div>
-    )
+    return <EmptyState tone="error" title={`Could not load rep performance: ${error}`} />
   }
 
   if (!data) {
-    return <div className="dashboard-empty">Loading rep performance...</div>
+    return <EmptyState icon="bar-chart" title="Loading rep performance..." />
   }
 
   return (
@@ -144,13 +142,13 @@ export function RepPerformanceView() {
             </option>
           ))}
         </select>
-        <button
+        <Button
           className="export-button"
           onClick={() => downloadCsv('keel-farms-rep-performance.csv', sorted, CSV_COLUMNS)}
           disabled={sorted.length === 0}
         >
           Export CSV
-        </button>
+        </Button>
       </div>
 
       <div className="sort-controls">
@@ -167,9 +165,9 @@ export function RepPerformanceView() {
               </option>
             ))}
           </select>
-          <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
+          <Button variant="ghost" onClick={() => setSortAsc((prev) => !prev)}>
             {sortAsc ? sortOptionFor(sortKey).ascLabel : sortOptionFor(sortKey).descLabel}
-          </button>
+          </Button>
         </div>
       </div>
 

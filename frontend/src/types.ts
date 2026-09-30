@@ -22,6 +22,41 @@ export type AccountRecommendation = {
   // the customer specifically asks.
   recommended_visit_interval_days: number | null
   next_visit_due: string | null
+  // Specification 3.2.2 -- a manager's pinned override, if any.
+  // effective_interval_days is what actually determined
+  // recommended_visit_interval_days/next_visit_due above; override_weekday
+  // is stored but NOT enforced by route generation (see
+  // override_weekday_enforced, always false today).
+  override_interval_days: number | null
+  override_weekday: number | null
+  effective_interval_days: number | null
+  override_weekday_enforced: boolean
+}
+
+export type PlanStatus = 'draft' | 'approved'
+
+export type RoutePlanStop = {
+  stop_id: number
+  account_id: number
+  account_name: string
+  city: string
+  latitude: number | null
+  longitude: number | null
+  stop_order: number
+  locked: boolean
+  manually_added: boolean
+}
+
+export type RoutePlanByRep = Record<string, RoutePlanStop[]>
+
+export type RoutePlanDetail = {
+  id: number
+  as_of: string
+  planning_days: number
+  status: PlanStatus
+  created_at: string
+  approved_at: string | null
+  routes: RoutePlanByRep
 }
 
 export type RepPerformance = {
@@ -49,6 +84,9 @@ export type RouteStop = {
   reason: string
   distance_from_previous_miles: number
   stop_order: number
+  effective_interval_days: number | null
+  override_weekday: number | null
+  override_weekday_enforced: boolean
 }
 
 export type RepRoute = {
@@ -63,6 +101,7 @@ export type RepRoute = {
 export type RoutesByRep = Record<string, RepRoute>
 
 export type RepInfo = {
+  id: number
   name: string
   role: string
   // Null for real reps imported without a known hire date (see

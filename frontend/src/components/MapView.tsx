@@ -3,6 +3,7 @@ import 'leaflet/dist/leaflet.css'
 import { useEffect, useRef, useState } from 'react'
 import { fetchAccountRecommendations, fetchProspects } from '../api'
 import type { AccountRecommendation, Prospect, ProspectTier, RecommendationAction } from '../types'
+import { EmptyState } from './ui/EmptyState'
 
 // Confirmed real Keel Farms address (see backend/app/core/constants.py) --
 // used here only to center the map, not re-geocoded independently.
@@ -168,11 +169,7 @@ export function MapView() {
   }, [accounts, prospects])
 
   if (error) {
-    return (
-      <div className="dashboard-empty">
-        <p>Could not load map data: {error}</p>
-      </div>
-    )
+    return <EmptyState tone="error" title={`Could not load map data: ${error}`} />
   }
 
   return (

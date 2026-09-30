@@ -18,6 +18,10 @@ function account(overrides: Partial<AccountRecommendation>): AccountRecommendati
     reason: '',
     recommended_visit_interval_days: 14,
     next_visit_due: '2026-09-10',
+    override_interval_days: null,
+    override_weekday: null,
+    effective_interval_days: 14,
+    override_weekday_enforced: false,
     ...overrides,
   }
 }

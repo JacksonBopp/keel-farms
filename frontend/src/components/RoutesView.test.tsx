@@ -24,6 +24,9 @@ function stop(overrides: Partial<RouteStop>): RouteStop {
     reason: 'On target.',
     distance_from_previous_miles: 5,
     stop_order: 1,
+    effective_interval_days: 14,
+    override_weekday: null,
+    override_weekday_enforced: false,
     ...overrides,
   }
 }
@@ -33,8 +36,8 @@ function route(stops: RouteStop[]): RepRoute {
 }
 
 const REPS: RepInfo[] = [
-  { name: 'Rep A', role: 'route_pedal', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m' },
-  { name: 'Rep B', role: 'route_pedal', hire_date: '2023-01-01', tenure_days: 900, tenure_label: '2y 5m' },
+  { id: 1, name: 'Rep A', role: 'route_pedal', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m' },
+  { id: 2, name: 'Rep B', role: 'route_pedal', hire_date: '2023-01-01', tenure_days: 900, tenure_label: '2y 5m' },
 ]
 
 afterEach(() => {

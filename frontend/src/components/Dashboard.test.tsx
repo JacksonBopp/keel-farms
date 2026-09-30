@@ -1,13 +1,14 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchAccountRecommendations } from '../api'
+import { fetchAccountRecommendations, updateAccountOverride } from '../api'
 import type { AccountRecommendation } from '../types'
 import { Dashboard } from './Dashboard'
 
 vi.mock('../api')
 
 const mockedFetch = vi.mocked(fetchAccountRecommendations)
+const mockedUpdateOverride = vi.mocked(updateAccountOverride)
 
 function row(overrides: Partial<AccountRecommendation>): AccountRecommendation {
   return {
@@ -25,6 +26,10 @@ function row(overrides: Partial<AccountRecommendation>): AccountRecommendation {
     reason: 'On target.',
     recommended_visit_interval_days: 14,
     next_visit_due: '2026-09-17',
+    override_interval_days: null,
+    override_weekday: null,
+    effective_interval_days: 14,
+    override_weekday_enforced: false,
     ...overrides,
   }
 }
@@ -132,5 +137,32 @@ describe('Dashboard', () => {
     await userEvent.type(search, 'no such account')
 
     expect(screen.getByText(/export csv/i)).toBeDisabled()
+  })
+
+  it('pins a visit interval override and sends it to the API', async () => {
+    mockedFetch.mockResolvedValue([row({ account_id: 7, account_name: 'Pinnable Co' })])
+    mockedUpdateOverride.mockResolvedValue(undefined)
+    render(<Dashboard />)
+    await screen.findByText('Pinnable Co')
+
+    const daysInput = screen.getByLabelText(/pinned interval days for pinnable co/i)
+    await userEvent.type(daysInput, '21')
+    await userEvent.selectOptions(screen.getByLabelText(/pinned weekday for pinnable co/i), 'Wednesday')
+    await userEvent.click(screen.getByRole('button', { name: /pin/i }))
+
+    await waitFor(() => {
+      expect(mockedUpdateOverride).toHaveBeenCalledWith(7, { override_interval_days: 21, override_weekday: 2 })
+    })
+  })
+
+  it('shows an error if saving an override fails', async () => {
+    mockedFetch.mockResolvedValue([row({ account_id: 7, account_name: 'Pinnable Co' })])
+    mockedUpdateOverride.mockRejectedValue(new Error('Failed to update override (500)'))
+    render(<Dashboard />)
+    await screen.findByText('Pinnable Co')
+
+    await userEvent.click(screen.getByRole('button', { name: /pin/i }))
+
+    expect(await screen.findByText(/failed to update override/i)).toBeInTheDocument()
   })
 })

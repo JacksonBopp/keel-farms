@@ -16,7 +16,7 @@ afterEach(() => {
 describe('ChatSummary', () => {
   it('populates the rep dropdown from fetched reps', async () => {
     mockedFetchReps.mockResolvedValue([
-      { name: 'Rep A', role: 'sales_upsell', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m' },
+      { id: 1, name: 'Rep A', role: 'sales_upsell', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m' },
     ])
     render(<ChatSummary />)
     expect(await screen.findByRole('option', { name: 'Rep A' })).toBeInTheDocument()
@@ -45,7 +45,7 @@ describe('ChatSummary', () => {
 
   it('scopes the request to the selected rep instead of sending "all"', async () => {
     mockedFetchReps.mockResolvedValue([
-      { name: 'Rep A', role: 'sales_upsell', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m' },
+      { id: 1, name: 'Rep A', role: 'sales_upsell', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m' },
     ])
     mockedFetchSummary.mockResolvedValue({ question: '', answer: 'Scoped answer.' })
     render(<ChatSummary />)

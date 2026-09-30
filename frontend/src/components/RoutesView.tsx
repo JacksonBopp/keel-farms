@@ -4,6 +4,8 @@ import { downloadCsv } from '../csv'
 import { REP_COLORS } from '../mapColors'
 import type { RepInfo, RoutesByRep } from '../types'
 import { RouteMap } from './RouteMap'
+import { Button } from './ui/Button'
+import { EmptyState } from './ui/EmptyState'
 
 const PLANNING_WINDOW_OPTIONS = [
   { label: 'Next 7 days', value: 7 },
@@ -71,15 +73,11 @@ export function RoutesView() {
   }, [planningDays])
 
   if (error) {
-    return (
-      <div className="dashboard-empty">
-        <p>Could not load routes: {error}</p>
-      </div>
-    )
+    return <EmptyState tone="error" title={`Could not load routes: ${error}`} />
   }
 
   if (!routes) {
-    return <div className="dashboard-empty">Loading routes...</div>
+    return <EmptyState icon="route" title="Loading routes..." />
   }
 
   const repsByName = new Map(reps.map((r) => [r.name, r]))
@@ -115,17 +113,17 @@ export function RoutesView() {
             </option>
           ))}
         </select>
-        <button
+        <Button
           className="export-button"
           onClick={() => downloadCsv('keel-farms-routes.csv', flattenRoutesForExport(visibleRoutes), CSV_COLUMNS)}
           disabled={repNames.length === 0}
         >
           Export CSV
-        </button>
+        </Button>
       </div>
 
       {repNames.length === 0 && (
-        <p className="dashboard-hint">No stops are due in this planning window.</p>
+        <EmptyState icon="route" title="No stops are due in this planning window." />
       )}
 
       {repNames.length > 0 && (

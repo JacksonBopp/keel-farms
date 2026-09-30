@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { fetchAccountRecommendations } from '../api'
+import { fetchAccountRecommendations, updateAccountOverride } from '../api'
 import { downloadCsv } from '../csv'
 import { ACTION_ORDER, compareByKey, type SortKey } from '../sortUtils'
 import type { AccountRecommendation, RecommendationAction } from '../types'
+import { Button } from './ui/Button'
+import { EmptyState } from './ui/EmptyState'
 
 const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
   { key: 'account_name', header: 'Account' },
@@ -14,8 +16,82 @@ const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
   { key: 'visits_in_window', header: 'Visits' },
   { key: 'recommendation', header: 'Status' },
   { key: 'next_visit_due', header: 'Next Due' },
+  { key: 'override_interval_days', header: 'Pinned Interval (days)' },
   { key: 'reason', header: 'Why' },
 ]
+
+// Specification 3.2.2's weekday pin -- 0=Monday..6=Sunday, matching
+// Python's date.weekday(). Stored/returned only; not enforced by route
+// generation yet (see AccountRecommendation.override_weekday_enforced).
+const WEEKDAY_OPTIONS = [
+  { value: '', label: 'No day pin' },
+  { value: '0', label: 'Monday' },
+  { value: '1', label: 'Tuesday' },
+  { value: '2', label: 'Wednesday' },
+  { value: '3', label: 'Thursday' },
+  { value: '4', label: 'Friday' },
+  { value: '5', label: 'Saturday' },
+  { value: '6', label: 'Sunday' },
+]
+
+function OverrideCell({
+  row,
+  onSaved,
+}: {
+  row: AccountRecommendation
+  onSaved: (accountId: number, overrideIntervalDays: number | null, overrideWeekday: number | null) => void
+}) {
+  const [days, setDays] = useState(row.override_interval_days !== null ? String(row.override_interval_days) : '')
+  const [weekday, setWeekday] = useState(row.override_weekday !== null ? String(row.override_weekday) : '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function save() {
+    setSaving(true)
+    setError(null)
+    const overrideIntervalDays = days.trim() ? Number(days) : null
+    const overrideWeekday = weekday.trim() ? Number(weekday) : null
+    try {
+      await updateAccountOverride(row.account_id, {
+        override_interval_days: overrideIntervalDays,
+        override_weekday: overrideWeekday,
+      })
+      onSaved(row.account_id, overrideIntervalDays, overrideWeekday)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="override-cell">
+      <input
+        type="number"
+        min={1}
+        placeholder="days"
+        value={days}
+        onChange={(e) => setDays(e.target.value)}
+        aria-label={`Pinned interval days for ${row.account_name}`}
+      />
+      <select
+        value={weekday}
+        onChange={(e) => setWeekday(e.target.value)}
+        aria-label={`Pinned weekday for ${row.account_name}`}
+      >
+        {WEEKDAY_OPTIONS.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+      <Button variant="primary" onClick={save} disabled={saving}>
+        {saving ? 'Saving...' : 'Pin'}
+      </Button>
+      {error && <span className="override-error">{error}</span>}
+    </div>
+  )
+}
 
 const ACTION_LABELS: Record<RecommendationAction, string> = {
   on_demand: 'On-Demand Only',
@@ -196,20 +272,44 @@ export function Dashboard() {
     }
   }
 
+  function handleOverrideSaved(
+    accountId: number,
+    overrideIntervalDays: number | null,
+    overrideWeekday: number | null,
+  ) {
+    setData(
+      (prev) =>
+        prev?.map((r) =>
+          r.account_id === accountId
+            ? {
+                ...r,
+                override_interval_days: overrideIntervalDays,
+                override_weekday: overrideWeekday,
+                effective_interval_days: overrideIntervalDays ?? r.effective_interval_days,
+                recommended_visit_interval_days: overrideIntervalDays ?? r.recommended_visit_interval_days,
+              }
+            : r,
+        ) ?? null,
+    )
+  }
+
   if (error) {
     return (
-      <div className="dashboard-empty">
-        <p>Could not load recommendations: {error}</p>
-        <p className="dashboard-hint">
-          Is the backend running and seeded? See README for <code>docker compose up</code> and{' '}
-          <code>python -m app.db.seed</code>.
-        </p>
-      </div>
+      <EmptyState
+        tone="error"
+        title={`Could not load recommendations: ${error}`}
+        hint={
+          <>
+            Is the backend running and seeded? See README for <code>docker compose up</code> and{' '}
+            <code>python -m app.db.seed</code>.
+          </>
+        }
+      />
     )
   }
 
   if (!data) {
-    return <div className="dashboard-empty">Loading recommendations...</div>
+    return <EmptyState icon="list" title="Loading recommendations..." />
   }
 
   return (
@@ -279,13 +379,13 @@ export function Dashboard() {
             </option>
           ))}
         </select>
-        <button
+        <Button
           className="export-button"
           onClick={() => downloadCsv('keel-farms-accounts.csv', filtered, CSV_COLUMNS)}
           disabled={filtered.length === 0}
         >
           Export CSV
-        </button>
+        </Button>
       </div>
 
       <div className="sort-controls">
@@ -302,13 +402,13 @@ export function Dashboard() {
               </option>
             ))}
           </select>
-          <button className="sort-direction-toggle" onClick={cyclePrimaryDirection}>
+          <Button variant="ghost" onClick={cyclePrimaryDirection}>
             {sortKey === 'recommendation'
               ? `${ACTION_LABELS[ACTION_ORDER[statusPinIndex]]} First`
               : sortAsc
                 ? sortOptionFor(sortKey).ascLabel
                 : sortOptionFor(sortKey).descLabel}
-          </button>
+          </Button>
         </div>
         <div className="sort-row">
           <label htmlFor="sort-then-by">Then by</label>
@@ -325,13 +425,13 @@ export function Dashboard() {
             ))}
           </select>
           {secondaryKey !== 'none' && (
-            <button className="sort-direction-toggle" onClick={cycleSecondaryDirection}>
+            <Button variant="ghost" onClick={cycleSecondaryDirection}>
               {secondaryKey === 'recommendation'
                 ? `${ACTION_LABELS[ACTION_ORDER[secondaryStatusPinIndex]]} First`
                 : secondaryAsc
                   ? sortOptionFor(secondaryKey).ascLabel
                   : sortOptionFor(secondaryKey).descLabel}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -373,6 +473,7 @@ export function Dashboard() {
                 Next Due
                 <SortArrow active={sortKey === 'next_visit_due'} asc={sortAsc} />
               </th>
+              <th className="nowrap">Pin Cadence</th>
               <th>Why</th>
             </tr>
           </thead>
@@ -390,6 +491,9 @@ export function Dashboard() {
                   <Badge action={row.recommendation} />
                 </td>
                 <td className="nowrap">{formatDate(row.next_visit_due)}</td>
+                <td className="nowrap">
+                  <OverrideCell row={row} onSaved={handleOverrideSaved} />
+                </td>
                 <td className="reason-cell">{row.reason}</td>
               </tr>
             ))}

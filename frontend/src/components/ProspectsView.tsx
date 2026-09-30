@@ -3,6 +3,8 @@ import { fetchProspects } from '../api'
 import { downloadCsv } from '../csv'
 import { compareProspectsByKey, TIER_ORDER, type ProspectSortKey } from '../prospectSortUtils'
 import type { Prospect, ProspectTier } from '../types'
+import { Button } from './ui/Button'
+import { EmptyState } from './ui/EmptyState'
 
 const CSV_COLUMNS: { key: keyof Prospect; header: string }[] = [
   { key: 'name', header: 'Name' },
@@ -123,15 +125,11 @@ export function ProspectsView() {
   }, [data, tierFilter, typeFilter, sortKey, sortAsc, secondaryKey, secondaryAsc])
 
   if (error) {
-    return (
-      <div className="dashboard-empty">
-        <p>Could not load prospects: {error}</p>
-      </div>
-    )
+    return <EmptyState tone="error" title={`Could not load prospects: ${error}`} />
   }
 
   if (!data) {
-    return <div className="dashboard-empty">Loading prospects...</div>
+    return <EmptyState icon="trending-up" title="Loading prospects..." />
   }
 
   return (
@@ -158,13 +156,13 @@ export function ProspectsView() {
             </option>
           ))}
         </select>
-        <button
+        <Button
           className="export-button"
           onClick={() => downloadCsv('keel-farms-prospects.csv', filtered, CSV_COLUMNS)}
           disabled={filtered.length === 0}
         >
           Export CSV
-        </button>
+        </Button>
       </div>
 
       <div className="sort-controls">
@@ -181,9 +179,9 @@ export function ProspectsView() {
               </option>
             ))}
           </select>
-          <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
+          <Button variant="ghost" onClick={() => setSortAsc((prev) => !prev)}>
             {sortAsc ? sortOptionFor(sortKey).ascLabel : sortOptionFor(sortKey).descLabel}
-          </button>
+          </Button>
         </div>
         <div className="sort-row">
           <label htmlFor="prospect-sort-then-by">Then by</label>
@@ -200,12 +198,9 @@ export function ProspectsView() {
             ))}
           </select>
           {secondaryKey !== 'none' && (
-            <button
-              className="sort-direction-toggle"
-              onClick={() => setSecondaryAsc((prev) => !prev)}
-            >
+            <Button variant="ghost" onClick={() => setSecondaryAsc((prev) => !prev)}>
               {secondaryAsc ? sortOptionFor(secondaryKey).ascLabel : sortOptionFor(secondaryKey).descLabel}
-            </button>
+            </Button>
           )}
         </div>
       </div>
