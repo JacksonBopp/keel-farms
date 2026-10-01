@@ -114,6 +114,25 @@ describe('RoutesView', () => {
     expect(screen.getByText('(2 stops)', { exact: false })).toBeInTheDocument()
   })
 
+  it('shows the rep schedule, real dates, and stops that did not fit', async () => {
+    mockedFetchReps.mockResolvedValue(REPS)
+    mockedFetchRoutes.mockResolvedValue({
+      'Rep A': {
+        stops: [stop({ account_name: 'Alpha Vineyard', day: 1, day_label: 'Thu Oct 1' })],
+        route_geometry: null,
+        overflow: [stop({ account_id: 7, account_name: 'Later Market', grade: 'C', grade_action: 'Monitor' })],
+        schedule: 'Usually works Mon/Tue/Thu, about 7-10 stops a day.',
+        capacity: 30,
+      },
+    })
+    render(<RoutesView />)
+
+    expect(await screen.findByText('Thu Oct 1')).toBeInTheDocument()
+    expect(screen.getByText(/usually works mon\/tue\/thu/i)).toBeInTheDocument()
+    expect(screen.getByText(/1 more due stop didn't fit/i)).toBeInTheDocument()
+    expect(screen.getByText('Later Market')).toBeInTheDocument()
+  })
+
   it('shows a hint and disables CSV export when no stops are due', async () => {
     mockedFetchReps.mockResolvedValue([])
     mockedFetchRoutes.mockResolvedValue({})

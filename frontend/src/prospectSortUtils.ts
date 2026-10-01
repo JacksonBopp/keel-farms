@@ -9,6 +9,7 @@ export type ProspectSortKey =
   | 'account_type'
   | 'nearby_high_performer_count'
   | 'nearest_existing_stop_miles'
+  | 'miles_from_home'
 
 export function compareProspectsByKey(a: Prospect, b: Prospect, key: ProspectSortKey, asc: boolean): number {
   if (key === 'tier') {

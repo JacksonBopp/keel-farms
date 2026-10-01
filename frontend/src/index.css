@@ -952,6 +952,23 @@ code {
   gap: 6px;
 }
 
+.route-overflow {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 13px;
+}
+
+.route-overflow summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.route-overflow ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
 .route-day-heading {
   font-weight: 600;
   font-size: 13px;

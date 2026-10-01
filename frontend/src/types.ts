@@ -104,6 +104,8 @@ export type RouteStop = {
   // Which work day of the planning window (1-based) -- each day is one
   // out-and-back trip from Keel Farms. Absent on manager plan stops.
   day?: number
+  day_label?: string // "Thu Oct 1"
+  day_date?: string
   effective_interval_days: number | null
   override_weekday: number | null
   override_weekday_enforced: boolean
@@ -116,6 +118,12 @@ export type RepRoute = {
   // couldn't be found, in which case the map falls back to straight
   // lines between stops.
   route_geometry: [number, number][] | null
+  // Due stops beyond what the rep's usual work days can hold, lowest
+  // priority first out (see backend/app/services/routing.py).
+  overflow?: RouteStop[]
+  // The rep's schedule as inferred from their check-ins, in plain words.
+  schedule?: string
+  capacity?: number
 }
 
 export type RoutesByRep = Record<string, RepRoute>
@@ -141,6 +149,12 @@ export type Prospect = {
   city: string
   latitude: number
   longitude: number
+  // From Florida's alcohol license file -- null for the synthetic demo seed.
+  street_address: string | null
+  license_series: string | null
+  // Set when the prospect is a store of a known chain (Publix, Aldi...).
+  chain: string | null
+  miles_from_home: number
   nearby_high_performer_count: number
   nearest_existing_stop_miles: number | null
   tier: ProspectTier

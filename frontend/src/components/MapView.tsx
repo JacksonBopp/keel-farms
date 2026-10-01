@@ -65,7 +65,9 @@ export function MapView() {
   const [showProspects, setShowProspects] = useState(true)
   // Legend entries double as filters: click one to hide that category.
   const [hiddenStatuses, setHiddenStatuses] = useState<Set<RecommendationAction>>(new Set())
-  const [hiddenTiers, setHiddenTiers] = useState<Set<ProspectTier>>(new Set())
+  // Thousands of real prospects are mostly low-signal -- start with those
+  // hidden so the map shows the leads worth acting on.
+  const [hiddenTiers, setHiddenTiers] = useState<Set<ProspectTier>>(new Set(['low_signal']))
 
   useEffect(() => {
     Promise.all([fetchAccountRecommendations(), fetchProspects()])
@@ -79,7 +81,9 @@ export function MapView() {
   // Map instance: created once, never re-created on data refresh.
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
-    const map = L.map(containerRef.current).setView([HOME_BASE_LAT, HOME_BASE_LON], 10)
+    // Canvas instead of one SVG element per marker: thousands of
+    // prospects stay smooth to pan and zoom.
+    const map = L.map(containerRef.current, { preferCanvas: true }).setView([HOME_BASE_LAT, HOME_BASE_LON], 10)
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 18,
@@ -145,6 +149,7 @@ export function MapView() {
         })
           .bindPopup(
             `<strong>${escapeHtml(prospect.name)}</strong> (prospect)<br/>` +
+              (prospect.street_address ? `${escapeHtml(prospect.street_address)}<br/>` : '') +
               `${escapeHtml(prospect.city)} &middot; ${TIER_LABELS[prospect.tier]}<br/>` +
               `<em>${escapeHtml(prospect.reason)}</em>`,
           )

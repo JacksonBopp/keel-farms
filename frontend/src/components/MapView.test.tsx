@@ -51,6 +51,10 @@ function prospect(overrides: Partial<Prospect>): Prospect {
     city: 'Dover',
     latitude: 28.2,
     longitude: -82.3,
+    street_address: null,
+    license_series: null,
+    chain: null,
+    miles_from_home: 20,
     nearby_high_performer_count: 2,
     nearest_existing_stop_miles: 3,
     tier: 'high_potential',
@@ -123,6 +127,19 @@ describe('MapView', () => {
     leafletMock.reset()
     await userEvent.click(needsReview)
     await waitFor(() => expect(leafletMock.circleMarkerCalls.some((c) => c.opts.color === '#dc2626')).toBe(true))
+  })
+
+  it('starts with low-signal prospects hidden', async () => {
+    mockedFetchAccounts.mockResolvedValue([])
+    mockedFetchProspects.mockResolvedValue([prospect({ tier: 'low_signal' })])
+    render(<MapView />)
+
+    const lowSignal = await screen.findByRole('button', { name: /low signal/i })
+    expect(lowSignal).toHaveAttribute('aria-pressed', 'false')
+    expect(leafletMock.circleMarkerCalls.some((c) => c.opts.dashArray)).toBe(false)
+
+    await userEvent.click(lowSignal)
+    await waitFor(() => expect(leafletMock.circleMarkerCalls.some((c) => c.opts.dashArray)).toBe(true))
   })
 
   it('shows an error message when the data fails to load', async () => {

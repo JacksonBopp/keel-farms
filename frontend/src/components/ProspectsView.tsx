@@ -9,7 +9,11 @@ import { EmptyState } from './ui/EmptyState'
 const CSV_COLUMNS: { key: keyof Prospect; header: string }[] = [
   { key: 'name', header: 'Name' },
   { key: 'account_type', header: 'Type' },
+  { key: 'street_address', header: 'Address' },
   { key: 'city', header: 'City' },
+  { key: 'miles_from_home', header: 'Miles from Keel Farms' },
+  { key: 'chain', header: 'Chain' },
+  { key: 'license_series', header: 'License Type' },
   { key: 'nearby_high_performer_count', header: 'Nearby High Performers' },
   { key: 'nearest_existing_stop_miles', header: 'Nearest Stop (mi)' },
   { key: 'tier', header: 'Tier' },
@@ -41,7 +45,16 @@ const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: 
     ascLabel: 'Closest First',
     descLabel: 'Farthest First',
   },
+  {
+    key: 'miles_from_home',
+    label: 'Distance from Keel Farms',
+    ascLabel: 'Closest First',
+    descLabel: 'Farthest First',
+  },
 ]
+
+// Thousands of real prospects -- render a page at a time.
+const PAGE_SIZE = 200
 
 function sortOptionFor(key: SortKey) {
   return SORT_OPTIONS.find((opt) => opt.key === key)!
@@ -66,6 +79,8 @@ export function ProspectsView() {
   const [data, setData] = useState<Prospect[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tierFilter, setTierFilter] = useState<string>('all')
+  const [search, setSearch] = useState('')
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const [typeFilter, setTypeFilter] = useState<string>('all')
   const [sortKey, setSortKey] = useState<SortKey>('tier')
   const [sortAsc, setSortAsc] = useState(defaultDirectionFor('tier'))
@@ -117,12 +132,20 @@ export function ProspectsView() {
     let rows = data
     if (tierFilter !== 'all') rows = rows.filter((p) => p.tier === tierFilter)
     if (typeFilter !== 'all') rows = rows.filter((p) => p.account_type === typeFilter)
+    const query = search.trim().toLowerCase()
+    if (query) {
+      rows = rows.filter((p) =>
+        [p.name, p.city, p.street_address ?? '', p.chain ?? ''].some((field) => field.toLowerCase().includes(query)),
+      )
+    }
     return [...rows].sort((a, b) => {
       const primaryDiff = compareProspectsByKey(a, b, sortKey, sortAsc)
       if (primaryDiff !== 0 || secondaryKey === 'none') return primaryDiff
       return compareProspectsByKey(a, b, secondaryKey, secondaryAsc)
     })
-  }, [data, tierFilter, typeFilter, sortKey, sortAsc, secondaryKey, secondaryAsc])
+  }, [data, tierFilter, typeFilter, search, sortKey, sortAsc, secondaryKey, secondaryAsc])
+
+  const isRealData = data?.some((p) => p.license_series !== null) ?? false
 
   if (error) {
     return <EmptyState tone="error" title={`Could not load prospects: ${error}`} />
@@ -134,12 +157,30 @@ export function ProspectsView() {
 
   return (
     <div className="dashboard">
-      <p className="dashboard-hint prospects-caveat">
-        Placeholder candidate data for this preview -- not Florida's real ~25,000-account
-        universe. We're still confirming the best source for that data.
-      </p>
+      {isRealData ? (
+        <p className="dashboard-hint">
+          Every active Florida alcohol license within 50 miles of Keel Farms (from the state's
+          public license file), minus existing customers and gas/convenience stores.{' '}
+          {data.length.toLocaleString()} prospects.
+        </p>
+      ) : (
+        <p className="dashboard-hint prospects-caveat">
+          Placeholder candidate data for this preview -- not Florida's real ~25,000-account
+          universe.
+        </p>
+      )}
 
       <div className="filters">
+        <input
+          type="search"
+          placeholder="Search name, city, chain..."
+          aria-label="Search prospects"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value)
+            setVisibleCount(PAGE_SIZE)
+          }}
+        />
         <select value={tierFilter} onChange={(e) => setTierFilter(e.target.value)}>
           <option value="all">All Tiers</option>
           {TIER_ORDER.map((tier) => (
@@ -221,6 +262,10 @@ export function ProspectsView() {
                 City
                 <SortArrow active={sortKey === 'city'} asc={sortAsc} />
               </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('miles_from_home')}>
+                From Keel Farms
+                <SortArrow active={sortKey === 'miles_from_home'} asc={sortAsc} />
+              </th>
               <th
                 className="sortable nowrap"
                 onClick={() => toggleSort('nearby_high_performer_count')}
@@ -243,11 +288,15 @@ export function ProspectsView() {
             </tr>
           </thead>
           <tbody>
-            {filtered.map((p) => (
+            {filtered.slice(0, visibleCount).map((p) => (
               <tr key={p.prospect_id}>
-                <td>{p.name}</td>
+                <td>
+                  {p.name}
+                  {p.street_address && <div className="reason-detail">{p.street_address}</div>}
+                </td>
                 <td className="nowrap">{p.account_type.replace('_', ' ')}</td>
                 <td className="nowrap">{p.city}</td>
+                <td className="nowrap">{p.miles_from_home}mi</td>
                 <td className="nowrap">{p.nearby_high_performer_count}</td>
                 <td className="nowrap">
                   {p.nearest_existing_stop_miles !== null
@@ -263,6 +312,16 @@ export function ProspectsView() {
           </tbody>
         </table>
         {filtered.length === 0 && <p className="dashboard-hint">No prospects match these filters.</p>}
+        {filtered.length > visibleCount && (
+          <div className="table-more">
+            <span className="dashboard-hint">
+              Showing {visibleCount.toLocaleString()} of {filtered.length.toLocaleString()}
+            </span>
+            <Button variant="secondary" onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}>
+              Show {Math.min(PAGE_SIZE, filtered.length - visibleCount)} more
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   )

@@ -40,7 +40,7 @@ function flattenRoutesForExport(routes: RoutesByRep): CsvRow[] {
   return Object.entries(routes).flatMap(([rep, route]) =>
     route.stops.map((stop) => ({
       rep,
-      day: stop.day ?? '',
+      day: stop.day_label ?? stop.day ?? '',
       stop_order: stop.stop_order,
       account_name: stop.account_name,
       address: stop.street_address ?? '',
@@ -157,6 +157,8 @@ export function RoutesView() {
       <div className="route-columns">
         {repNames.map((repName) => {
           const stops = routes[repName].stops
+          const overflow = routes[repName].overflow ?? []
+          const schedule = routes[repName].schedule
           const tenure = repsByName.get(repName)?.tenure_label
           return (
             <div key={repName} className="route-card">
@@ -164,12 +166,13 @@ export function RoutesView() {
                 {repName} <span className="route-count">({stops.length} stops)</span>
               </h2>
               {tenure && <div className="route-rep-tenure">With company: {tenure}</div>}
+              {schedule && <div className="route-rep-tenure">{schedule}</div>}
               <ol className="route-list">
                 {stops.map((stop, i) => (
                   <li key={stop.account_id}>
                     {stop.day !== undefined && stop.day !== stops[i - 1]?.day && (
                       <div className="route-day-heading">
-                        Day {stop.day}
+                        {stop.day_label ?? `Day ${stop.day}`}
                         <span className="route-count">
                           {' '}
                           ({stops.filter((s) => s.day === stop.day).length} stops)
@@ -192,6 +195,22 @@ export function RoutesView() {
                   </li>
                 ))}
               </ol>
+              {overflow.length > 0 && (
+                <details className="route-overflow">
+                  <summary>
+                    {overflow.length} more due {overflow.length === 1 ? 'stop' : 'stops'} didn't fit{' '}
+                    {repName}'s usual days
+                  </summary>
+                  <ul>
+                    {overflow.map((stop) => (
+                      <li key={stop.account_id}>
+                        {stop.account_name} <GradeBadge grade={stop.grade} action={stop.grade_action} />
+                        <span className="route-stop-city"> {stop.city}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </div>
           )
         })}
