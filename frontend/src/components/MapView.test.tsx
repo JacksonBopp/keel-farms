@@ -32,6 +32,13 @@ function account(overrides: Partial<AccountRecommendation>): AccountRecommendati
     override_weekday: null,
     effective_interval_days: 30,
     override_weekday_enforced: false,
+    street_address: null,
+    last_year_sales: null,
+    grade: 'C',
+    grade_action: 'Monitor',
+    service_frequency: 'Monthly',
+    monthly_sales: 100,
+    grade_reason: 'Grade C: $100/month.',
     ...overrides,
   }
 }
@@ -92,6 +99,30 @@ describe('MapView', () => {
 
     // Redrawn with just the home base marker.
     await waitFor(() => expect(leafletMock.circleMarkerCalls.length).toBe(1))
+  })
+
+  it('toggles a status category off and back on from its legend entry', async () => {
+    mockedFetchAccounts.mockResolvedValue([
+      account({ account_id: 1, recommendation: 'review' }),
+      account({ account_id: 2, recommendation: 'below_target' }),
+    ])
+    mockedFetchProspects.mockResolvedValue([])
+    render(<MapView />)
+    await waitFor(() => expect(leafletMock.circleMarkerCalls.length).toBeGreaterThanOrEqual(3))
+    leafletMock.reset()
+
+    const needsReview = screen.getByRole('button', { name: /needs review/i })
+    expect(needsReview).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(needsReview)
+
+    // Home base + the below-target account; the review account is hidden.
+    await waitFor(() => expect(leafletMock.circleMarkerCalls.length).toBe(2))
+    expect(needsReview).toHaveAttribute('aria-pressed', 'false')
+    expect(leafletMock.circleMarkerCalls.some((c) => c.opts.color === '#dc2626')).toBe(false)
+
+    leafletMock.reset()
+    await userEvent.click(needsReview)
+    await waitFor(() => expect(leafletMock.circleMarkerCalls.some((c) => c.opts.color === '#dc2626')).toBe(true))
   })
 
   it('shows an error message when the data fails to load', async () => {

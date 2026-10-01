@@ -17,6 +17,8 @@ export type SortKey =
   | 'rep_name'
   | 'recommendation'
   | 'next_visit_due'
+  | 'last_year_sales'
+  | 'grade'
 
 // Status doesn't get an ascending/descending toggle -- with 5 categories,
 // "reverse the order" only gives 2 of the 5 possible "put this one first"

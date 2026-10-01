@@ -30,6 +30,13 @@ function row(overrides: Partial<AccountRecommendation>): AccountRecommendation {
     override_weekday: null,
     effective_interval_days: 14,
     override_weekday_enforced: false,
+    street_address: null,
+    last_year_sales: null,
+    grade: 'C',
+    grade_action: 'Monitor',
+    service_frequency: 'Monthly',
+    monthly_sales: 100,
+    grade_reason: 'Grade C: $100/month.',
     ...overrides,
   }
 }
@@ -137,6 +144,39 @@ describe('Dashboard', () => {
     await userEvent.type(search, 'no such account')
 
     expect(screen.getByText(/export csv/i)).toBeDisabled()
+  })
+
+  it('shows last year QuickBooks sales, or a dash when there is no history', async () => {
+    mockedFetch.mockResolvedValue([
+      row({ account_id: 1, account_name: 'History Co', last_year_sales: 3803.4 }),
+      row({ account_id: 2, account_name: 'Brand New Co', last_year_sales: null }),
+    ])
+    render(<Dashboard />)
+    await screen.findByText('History Co')
+
+    expect(screen.getByRole('columnheader', { name: /last year/i })).toBeInTheDocument()
+    const historyRow = screen.getByText('History Co').closest('tr')!
+    expect(historyRow.textContent).toContain('$3,803')
+    const newRow = screen.getByText('Brand New Co').closest('tr')!
+    expect(newRow.textContent).toContain('--')
+  })
+
+  it('shows each account grade in the sponsor vocabulary and filters by grade', async () => {
+    mockedFetch.mockResolvedValue([
+      row({ account_id: 1, account_name: 'Top Co', grade: 'A', grade_action: 'Grow', grade_reason: 'Grade A: $450/month.' }),
+      row({ account_id: 2, account_name: 'Quiet Co', grade: 'D', grade_action: 'Call Only', next_visit_due: null }),
+    ])
+    render(<Dashboard />)
+    await screen.findByText('Top Co')
+
+    expect(screen.getByText('A · Grow')).toBeInTheDocument()
+    expect(screen.getByText('D · Call Only')).toBeInTheDocument()
+    expect(screen.getByText('Grade A: $450/month.')).toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByLabelText(/filter by grade/i), 'D')
+
+    expect(screen.queryByText('Top Co')).not.toBeInTheDocument()
+    expect(screen.getByText('Quiet Co')).toBeInTheDocument()
   })
 
   it('pins a visit interval override and sends it to the API', async () => {

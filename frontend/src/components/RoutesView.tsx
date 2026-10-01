@@ -5,7 +5,9 @@ import { REP_COLORS } from '../mapColors'
 import type { RepInfo, RoutesByRep } from '../types'
 import { RouteMap } from './RouteMap'
 import { Button } from './ui/Button'
+import { GradeBadge } from './ui/GradeBadge'
 import { EmptyState } from './ui/EmptyState'
+import { isFormerRep, sortRepNames } from '../repOrder'
 
 const PLANNING_WINDOW_OPTIONS = [
   { label: 'Next 7 days', value: 7 },
@@ -14,8 +16,10 @@ const PLANNING_WINDOW_OPTIONS = [
 
 type CsvRow = {
   rep: string
+  day: number | string
   stop_order: number
   account_name: string
+  address: string
   city: string
   distance_from_previous_miles: number
   reason: string
@@ -23,8 +27,10 @@ type CsvRow = {
 
 const CSV_COLUMNS: { key: keyof CsvRow; header: string }[] = [
   { key: 'rep', header: 'Rep' },
+  { key: 'day', header: 'Day' },
   { key: 'stop_order', header: 'Stop #' },
   { key: 'account_name', header: 'Account' },
+  { key: 'address', header: 'Address' },
   { key: 'city', header: 'City' },
   { key: 'distance_from_previous_miles', header: 'Distance from Previous (mi)' },
   { key: 'reason', header: 'Why' },
@@ -34,8 +40,10 @@ function flattenRoutesForExport(routes: RoutesByRep): CsvRow[] {
   return Object.entries(routes).flatMap(([rep, route]) =>
     route.stops.map((stop) => ({
       rep,
+      day: stop.day ?? '',
       stop_order: stop.stop_order,
       account_name: stop.account_name,
+      address: stop.street_address ?? '',
       city: stop.city,
       distance_from_previous_miles: stop.distance_from_previous_miles,
       reason: stop.reason,
@@ -81,8 +89,11 @@ export function RoutesView() {
   }
 
   const repsByName = new Map(reps.map((r) => [r.name, r]))
-  const allRepNames = Object.keys(routes).sort()
-  const repNames = repFilter === 'all' ? allRepNames : allRepNames.filter((r) => r === repFilter)
+  const allRepNames = sortRepNames(Object.keys(routes))
+  // "All Reps" means the reps actually driving -- a former rep's leftover
+  // stops stay one click away on their own pill.
+  const repNames =
+    repFilter === 'all' ? allRepNames.filter((r) => !isFormerRep(r)) : allRepNames.filter((r) => r === repFilter)
   const visibleRoutes = Object.fromEntries(repNames.map((r) => [r, routes[r]]))
 
   return (
@@ -154,15 +165,29 @@ export function RoutesView() {
               </h2>
               {tenure && <div className="route-rep-tenure">With company: {tenure}</div>}
               <ol className="route-list">
-                {stops.map((stop) => (
+                {stops.map((stop, i) => (
                   <li key={stop.account_id}>
+                    {stop.day !== undefined && stop.day !== stops[i - 1]?.day && (
+                      <div className="route-day-heading">
+                        Day {stop.day}
+                        <span className="route-count">
+                          {' '}
+                          ({stops.filter((s) => s.day === stop.day).length} stops)
+                        </span>
+                      </div>
+                    )}
                     <div className="route-stop-header">
-                      <span className="route-stop-name">{stop.account_name}</span>
+                      <span className="route-stop-name">
+                        {stop.account_name} <GradeBadge grade={stop.grade} action={stop.grade_action} />
+                      </span>
                       <span className="route-stop-distance">
                         {stop.distance_from_previous_miles}mi
+                        {stop.day !== undefined && stop.day !== stops[i - 1]?.day && ' from Keel Farms'}
                       </span>
                     </div>
-                    <div className="route-stop-city">{stop.city}</div>
+                    <div className="route-stop-city">
+                      {stop.street_address ? `${stop.street_address}, ${stop.city}` : stop.city}
+                    </div>
                     <div className="route-stop-reason">{stop.reason}</div>
                   </li>
                 ))}

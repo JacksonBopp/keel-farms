@@ -27,6 +27,9 @@ function stop(overrides: Partial<RouteStop>): RouteStop {
     effective_interval_days: 14,
     override_weekday: null,
     override_weekday_enforced: false,
+    street_address: null,
+    grade: 'B',
+    grade_action: 'Maintain',
     ...overrides,
   }
 }
@@ -79,6 +82,36 @@ describe('RoutesView', () => {
 
     expect(screen.getByText('Alpha Vineyard')).toBeInTheDocument()
     expect(screen.queryByText('Beta Farm')).not.toBeInTheDocument()
+  })
+
+  it('leaves a former rep out of All Reps but keeps their pill', async () => {
+    mockedFetchReps.mockResolvedValue(REPS)
+    mockedFetchRoutes.mockResolvedValue({
+      'Rep A': route([stop({ account_name: 'Alpha Vineyard' })]),
+      'Former rep (0004)': route([stop({ account_id: 9, account_name: 'Orphan Store' })]),
+    })
+    render(<RoutesView />)
+    await screen.findByText('Alpha Vineyard')
+    expect(screen.queryByText('Orphan Store')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Former rep (0004)' }))
+    expect(screen.getByText('Orphan Store')).toBeInTheDocument()
+  })
+
+  it('groups each rep route under day headings', async () => {
+    mockedFetchReps.mockResolvedValue(REPS)
+    mockedFetchRoutes.mockResolvedValue({
+      'Rep A': route([
+        stop({ account_id: 1, account_name: 'Alpha Vineyard', stop_order: 1, day: 1 }),
+        stop({ account_id: 2, account_name: 'Beta Farm', stop_order: 2, day: 1 }),
+        stop({ account_id: 3, account_name: 'Gamma Market', stop_order: 3, day: 2 }),
+      ]),
+    })
+    render(<RoutesView />)
+    await screen.findByText('Alpha Vineyard')
+    expect(screen.getByText('Day 1')).toBeInTheDocument()
+    expect(screen.getByText('Day 2')).toBeInTheDocument()
+    expect(screen.getByText('(2 stops)', { exact: false })).toBeInTheDocument()
   })
 
   it('shows a hint and disables CSV export when no stops are due', async () => {

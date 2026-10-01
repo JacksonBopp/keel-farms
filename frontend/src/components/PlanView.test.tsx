@@ -49,6 +49,13 @@ function account(overrides: Partial<AccountRecommendation> = {}): AccountRecomme
     override_weekday: null,
     effective_interval_days: 14,
     override_weekday_enforced: false,
+    street_address: null,
+    last_year_sales: null,
+    grade: 'C',
+    grade_action: 'Monitor',
+    service_frequency: 'Monthly',
+    monthly_sales: 100,
+    grade_reason: 'Grade C: $100/month.',
     ...overrides,
   }
 }
@@ -73,6 +80,7 @@ function plan(overrides: Partial<RoutePlanDetail> = {}): RoutePlanDetail {
           stop_order: 1,
           locked: false,
           manually_added: false,
+          street_address: null,
         },
         {
           stop_id: 11,
@@ -84,6 +92,7 @@ function plan(overrides: Partial<RoutePlanDetail> = {}): RoutePlanDetail {
           stop_order: 2,
           locked: false,
           manually_added: false,
+          street_address: null,
         },
       ],
     },
@@ -192,6 +201,7 @@ describe('PlanView', () => {
               stop_order: 3,
               locked: false,
               manually_added: true,
+              street_address: null,
             },
           ],
         },

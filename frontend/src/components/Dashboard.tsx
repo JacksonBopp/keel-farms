@@ -3,14 +3,21 @@ import { fetchAccountRecommendations, updateAccountOverride } from '../api'
 import { downloadCsv } from '../csv'
 import { ACTION_ORDER, compareByKey, type SortKey } from '../sortUtils'
 import type { AccountRecommendation, RecommendationAction } from '../types'
+import { GradeBadge } from './ui/GradeBadge'
 import { Button } from './ui/Button'
 import { EmptyState } from './ui/EmptyState'
+import { sortRepNames } from '../repOrder'
 
 const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
   { key: 'account_name', header: 'Account' },
+  { key: 'grade', header: 'Grade' },
+  { key: 'grade_action', header: 'Action' },
+  { key: 'monthly_sales', header: 'Monthly Sales (5 mo avg)' },
+  { key: 'street_address', header: 'Address' },
   { key: 'city', header: 'City' },
   { key: 'rep_name', header: 'Rep' },
   { key: 'avg_sale_per_stop', header: 'Avg $/Stop' },
+  { key: 'last_year_sales', header: 'Last Year Sales' },
   { key: 'zero_sale_rate', header: 'Zero-Sale Rate' },
   { key: 'avg_dwell_minutes', header: 'Avg Dwell (min)' },
   { key: 'visits_in_window', header: 'Visits' },
@@ -103,9 +110,11 @@ const ACTION_LABELS: Record<RecommendationAction, string> = {
 
 const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: string }[] = [
   { key: 'recommendation', label: 'Status', ascLabel: 'Needs Review First', descLabel: 'On Target First' },
+  { key: 'grade', label: 'Grade', ascLabel: 'A First', descLabel: 'D First' },
   { key: 'account_name', label: 'Account Name', ascLabel: 'A to Z', descLabel: 'Z to A' },
   { key: 'rep_name', label: 'Rep', ascLabel: 'A to Z', descLabel: 'Z to A' },
   { key: 'avg_sale_per_stop', label: 'Avg $ / Stop', ascLabel: 'Low to High', descLabel: 'High to Low' },
+  { key: 'last_year_sales', label: 'Last Year Sales', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'zero_sale_rate', label: 'Zero-Sale Rate', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'avg_dwell_minutes', label: 'Avg Dwell Time', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'visits_in_window', label: 'Visits', ascLabel: 'Low to High', descLabel: 'High to Low' },
@@ -120,7 +129,7 @@ function sortOptionFor(key: SortKey) {
 // (matches the initial dashboard view); everything else defaults to
 // highest/most-relevant first.
 function defaultDirectionFor(key: SortKey): boolean {
-  return key === 'recommendation' || key === 'next_visit_due'
+  return key === 'recommendation' || key === 'next_visit_due' || key === 'grade'
 }
 
 function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
@@ -132,9 +141,9 @@ function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
 // where `new Date('2026-09-15')` parses as UTC midnight and displays as
 // the previous day in negative UTC offsets.
 function formatDate(iso: string | null): string {
-  // Null for on_demand accounts -- no standing schedule, so there is no
-  // next-due date to show.
-  if (!iso) return 'On demand'
+  // Null for Call Only / Drop accounts -- no standing schedule, so there
+  // is no next-due date to show.
+  if (!iso) return 'No route stop'
   return new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
@@ -149,12 +158,21 @@ function Badge({ action }: { action: RecommendationAction }) {
   return <span className={`badge badge-${action}`}>{ACTION_LABELS[action]}</span>
 }
 
+const GRADE_FILTER_OPTIONS = [
+  { value: 'all', label: 'All Grades' },
+  { value: 'A', label: 'A · Grow (weekly)' },
+  { value: 'B', label: 'B · Maintain (bi-weekly)' },
+  { value: 'C', label: 'C · Monitor (monthly)' },
+  { value: 'D', label: 'D · Call Only / Drop' },
+]
+
 export function Dashboard() {
   const [data, setData] = useState<AccountRecommendation[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [repFilter, setRepFilter] = useState<string>('all')
   const [actionFilter, setActionFilter] = useState<string>('all')
+  const [gradeFilter, setGradeFilter] = useState<string>('all')
   const [lookbackDays, setLookbackDays] = useState(90)
   // Default: worst-off accounts first (Needs Review, then Below Target...)
   // so a manager sees what needs attention without scrolling past 100+
@@ -215,15 +233,13 @@ export function Dashboard() {
 
   const reps = useMemo(() => {
     if (!data) return []
-    return Array.from(new Set(data.map((r) => r.rep_name))).sort()
+    return sortRepNames(Array.from(new Set(data.map((r) => r.rep_name))))
   }, [data])
 
   const summary = useMemo(() => {
     if (!data || data.length === 0) return null
     const totalAccounts = data.length
     const avgSale = data.reduce((sum, r) => sum + r.avg_sale_per_stop, 0) / totalAccounts
-    const knownDwells = data.filter((r): r is typeof r & { avg_dwell_minutes: number } => r.avg_dwell_minutes !== null)
-    const avgDwell = knownDwells.length > 0 ? knownDwells.reduce((sum, r) => sum + r.avg_dwell_minutes, 0) / knownDwells.length : null
     const counts = ACTION_ORDER.reduce(
       (acc, action) => {
         acc[action] = data.filter((r) => r.recommendation === action).length
@@ -231,7 +247,9 @@ export function Dashboard() {
       },
       {} as Record<RecommendationAction, number>,
     )
-    return { totalAccounts, avgSale, avgDwell, counts }
+    const onRoutes = data.filter((r) => r.grade && r.grade !== 'D').length
+    const offRoutes = data.filter((r) => r.grade === 'D').length
+    return { totalAccounts, avgSale, counts, onRoutes, offRoutes }
   }, [data])
 
   const filtered = useMemo(() => {
@@ -239,6 +257,7 @@ export function Dashboard() {
     let rows = data
     if (repFilter !== 'all') rows = rows.filter((r) => r.rep_name === repFilter)
     if (actionFilter !== 'all') rows = rows.filter((r) => r.recommendation === actionFilter)
+    if (gradeFilter !== 'all') rows = rows.filter((r) => r.grade === gradeFilter)
     if (search.trim()) {
       const q = search.trim().toLowerCase()
       rows = rows.filter(
@@ -255,6 +274,7 @@ export function Dashboard() {
     data,
     repFilter,
     actionFilter,
+    gradeFilter,
     search,
     sortKey,
     sortAsc,
@@ -324,17 +344,17 @@ export function Dashboard() {
             <span className="card-value">${summary.avgSale.toFixed(0)}</span>
             <span className="card-label">Avg $ / Stop (target $120)</span>
           </div>
-          <div className="card">
-            <span className="card-value">{summary.avgDwell !== null ? `${summary.avgDwell.toFixed(0)}m` : '--'}</span>
-            <span className="card-label">Avg Dwell Time</span>
+          <div className="card card-good">
+            <span className="card-value">{summary.onRoutes}</span>
+            <span className="card-label">On routes (grades A-C)</span>
           </div>
           <div className="card card-alert">
-            <span className="card-value">{summary.counts.review}</span>
-            <span className="card-label">Need Review</span>
+            <span className="card-value">{summary.offRoutes}</span>
+            <span className="card-label">Call Only / Drop (grade D)</span>
           </div>
-          <div className="card card-good">
-            <span className="card-value">{summary.counts.increase_frequency}</span>
-            <span className="card-label">Increase Frequency</span>
+          <div className="card">
+            <span className="card-value">{summary.counts.review}</span>
+            <span className="card-label">Mostly zero-sale stops</span>
           </div>
         </div>
       )}
@@ -364,6 +384,13 @@ export function Dashboard() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <select value={gradeFilter} onChange={(e) => setGradeFilter(e.target.value)} aria-label="Filter by grade">
+          {GRADE_FILTER_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
         <select value={actionFilter} onChange={(e) => setActionFilter(e.target.value)}>
           <option value="all">All Recommendations</option>
           {ACTION_ORDER.map((action) => (
@@ -444,6 +471,10 @@ export function Dashboard() {
                 Account
                 <SortArrow active={sortKey === 'account_name'} asc={sortAsc} />
               </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('grade')}>
+                Grade
+                <SortArrow active={sortKey === 'grade'} asc={sortAsc} />
+              </th>
               <th className="nowrap">City</th>
               <th className="sortable nowrap" onClick={() => toggleSort('rep_name')}>
                 Rep
@@ -452,6 +483,10 @@ export function Dashboard() {
               <th className="sortable nowrap" onClick={() => toggleSort('avg_sale_per_stop')}>
                 Avg $/Stop
                 <SortArrow active={sortKey === 'avg_sale_per_stop'} asc={sortAsc} />
+              </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('last_year_sales')}>
+                Last Year
+                <SortArrow active={sortKey === 'last_year_sales'} asc={sortAsc} />
               </th>
               <th className="sortable nowrap" onClick={() => toggleSort('zero_sale_rate')}>
                 Zero-Sale
@@ -481,9 +516,15 @@ export function Dashboard() {
             {filtered.map((row) => (
               <tr key={row.account_id}>
                 <td>{row.account_name}</td>
+                <td className="nowrap">
+                  <GradeBadge grade={row.grade} action={row.grade_action} />
+                </td>
                 <td className="nowrap">{row.city}</td>
                 <td className="nowrap">{row.rep_name}</td>
                 <td className="nowrap">${row.avg_sale_per_stop.toFixed(0)}</td>
+                <td className="nowrap">
+                  {row.last_year_sales !== null ? `$${Math.round(row.last_year_sales).toLocaleString()}` : '--'}
+                </td>
                 <td className="nowrap">{(row.zero_sale_rate * 100).toFixed(0)}%</td>
                 <td className="nowrap">{row.avg_dwell_minutes !== null ? row.avg_dwell_minutes.toFixed(0) : '--'}</td>
                 <td className="nowrap">{row.visits_in_window}</td>
@@ -494,7 +535,10 @@ export function Dashboard() {
                 <td className="nowrap">
                   <OverrideCell row={row} onSaved={handleOverrideSaved} />
                 </td>
-                <td className="reason-cell">{row.reason}</td>
+                <td className="reason-cell">
+                  <div>{row.grade_reason}</div>
+                  <div className="reason-detail">{row.reason}</div>
+                </td>
               </tr>
             ))}
           </tbody>

@@ -3,6 +3,7 @@ import 'leaflet/dist/leaflet.css'
 import { useEffect, useRef } from 'react'
 import { REP_COLORS } from '../mapColors'
 import type { RoutesByRep } from '../types'
+import { sortRepNames } from '../repOrder'
 
 // Same home-base coordinates as MapView.tsx (backend/app/core/constants.py).
 const HOME_BASE_LAT = 28.0289229
@@ -55,17 +56,21 @@ export function RouteMap({ routes }: { routes: RoutesByRep }) {
       .bindPopup('<strong>Keel Farms</strong> (home base)')
       .addTo(layerGroup)
 
-    const repNames = Object.keys(routes).sort()
+    const repNames = sortRepNames(Object.keys(routes))
     const allPoints: [number, number][] = [[HOME_BASE_LAT, HOME_BASE_LON]]
 
     repNames.forEach((repName, repIndex) => {
       const color = REP_COLORS[repIndex % REP_COLORS.length]
       const stops = [...routes[repName].stops].sort((a, b) => a.stop_order - b.stop_order)
-      const stopPoints: [number, number][] = [
-        [HOME_BASE_LAT, HOME_BASE_LON],
-        ...stops.map((s): [number, number] => [s.latitude, s.longitude]),
-      ]
-      allPoints.push(...stopPoints.slice(1))
+      // Each day is its own trip: back to home base between days.
+      const stopPoints: [number, number][] = [[HOME_BASE_LAT, HOME_BASE_LON]]
+      stops.forEach((s, i) => {
+        if (i > 0 && s.day !== undefined && s.day !== stops[i - 1].day) {
+          stopPoints.push([HOME_BASE_LAT, HOME_BASE_LON])
+        }
+        stopPoints.push([s.latitude, s.longitude])
+      })
+      allPoints.push(...stops.map((s): [number, number] => [s.latitude, s.longitude]))
 
       // Prefer the real road-following path from OSRM; fall back to
       // straight lines stop-to-stop when it's not available (OSRM down,
@@ -83,7 +88,8 @@ export function RouteMap({ routes }: { routes: RoutesByRep }) {
         })
           .bindPopup(
             `<strong>#${stop.stop_order} ${escapeHtml(stop.account_name)}</strong><br/>` +
-              `${escapeHtml(stop.city)} &middot; Rep: ${escapeHtml(repName)}<br/>` +
+              `${escapeHtml(stop.city)} &middot; Rep: ${escapeHtml(repName)}` +
+              `${stop.day !== undefined ? ` &middot; Day ${stop.day}` : ''}<br/>` +
               `${stop.distance_from_previous_miles}mi from previous stop<br/>` +
               `<em>${escapeHtml(stop.reason)}</em>`,
           )

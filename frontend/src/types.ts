@@ -1,21 +1,34 @@
 export type RecommendationAction = 'review' | 'increase_frequency' | 'maintain' | 'below_target' | 'on_demand'
 
+export type AccountGrade = 'A' | 'B' | 'C' | 'D'
+
 export type AccountRecommendation = {
   account_id: number
   account_name: string
   city: string
+  street_address: string | null
   // Null for real accounts imported without a resolved address yet (see
   // backend/app/db/import_mobisoft.py) -- still shown in every
   // table/performance view, just not plotted on the map.
   latitude: number | null
   longitude: number | null
   rep_name: string
+  // Prior calendar year's QuickBooks revenue; null with no QuickBooks history.
+  last_year_sales: number | null
   avg_sale_per_stop: number
   zero_sale_rate: number
   // Null when none of the account's recent visits have dwell data (real
   // Mobisoft-imported visits don't carry it).
   avg_dwell_minutes: number | null
   visits_in_window: number
+  // The sponsor's own A/B/C/D grading (backend/app/services/grading.py) --
+  // decides visit cadence and whether the account gets a route stop.
+  // Null only for a brand-new account with no visits.
+  grade: AccountGrade | null
+  grade_action: string
+  service_frequency: string
+  monthly_sales: number
+  grade_reason: string
   recommendation: RecommendationAction
   reason: string
   // Null for on_demand accounts -- no standing schedule, visited only if
@@ -40,6 +53,7 @@ export type RoutePlanStop = {
   account_id: number
   account_name: string
   city: string
+  street_address: string | null
   latitude: number | null
   longitude: number | null
   stop_order: number
@@ -77,13 +91,19 @@ export type RouteStop = {
   account_id: number
   account_name: string
   city: string
+  street_address: string | null
   latitude: number
   longitude: number
   days_since_last_visit: number | null
   recommendation: string
+  grade: AccountGrade | null
+  grade_action: string
   reason: string
   distance_from_previous_miles: number
   stop_order: number
+  // Which work day of the planning window (1-based) -- each day is one
+  // out-and-back trip from Keel Farms. Absent on manager plan stops.
+  day?: number
   effective_interval_days: number | null
   override_weekday: number | null
   override_weekday_enforced: boolean

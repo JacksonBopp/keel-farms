@@ -688,6 +688,45 @@ th.sortable:hover {
   border-color: rgba(34, 197, 94, 0.3);
 }
 
+/* Sponsor A/B/C/D grades (components/ui/GradeBadge.tsx). A-C get route
+   stops; D (Call Only / Drop) doesn't, so it reads as muted. */
+.badge-grade-A {
+  background: rgba(34, 197, 94, 0.14);
+  color: #15803d;
+  border-color: rgba(34, 197, 94, 0.35);
+  font-weight: 600;
+}
+
+.badge-grade-B {
+  background: rgba(59, 130, 246, 0.12);
+  color: #2563eb;
+  border-color: rgba(59, 130, 246, 0.3);
+}
+
+.badge-grade-C {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.badge-grade-D {
+  background: rgba(87, 83, 78, 0.1);
+  color: #57534e;
+  border-color: rgba(87, 83, 78, 0.25);
+}
+
+.badge-grade-new {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.reason-detail {
+  font-size: 12px;
+  opacity: 0.75;
+  margin-top: 2px;
+}
+
 .tabs {
   display: flex;
   gap: 4px;
@@ -913,6 +952,34 @@ code {
   gap: 6px;
 }
 
+.route-day-heading {
+  font-weight: 600;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  margin: 4px 0 6px;
+}
+
+button.map-legend-item {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+button.map-legend-item:hover {
+  border-color: var(--accent);
+}
+
+button.map-legend-item[aria-pressed='false'] {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
 .map-legend-dot {
   display: inline-block;
   width: 10px;
@@ -926,6 +993,11 @@ code {
 }
 
 .map-container {
+  /* Leaflet's panes/controls use z-index 400-1000; contain them so the
+     map can't paint over the sticky header or the mobile sidebar drawer. */
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
   height: 65vh;
   min-height: 420px;
   width: 100%;

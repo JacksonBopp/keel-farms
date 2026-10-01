@@ -22,6 +22,13 @@ function account(overrides: Partial<AccountRecommendation>): AccountRecommendati
     override_weekday: null,
     effective_interval_days: 14,
     override_weekday_enforced: false,
+    street_address: null,
+    last_year_sales: null,
+    grade: 'C',
+    grade_action: 'Monitor',
+    service_frequency: 'Monthly',
+    monthly_sales: 100,
+    grade_reason: 'Grade C: $100/month.',
     ...overrides,
   }
 }

@@ -42,6 +42,13 @@ const TIER_LABELS: Record<ProspectTier, string> = {
   low_signal: 'Low Signal',
 }
 
+function toggleInSet<T>(set: Set<T>, value: T): Set<T> {
+  const next = new Set(set)
+  if (next.has(value)) next.delete(value)
+  else next.add(value)
+  return next
+}
+
 function escapeHtml(text: string): string {
   const div = document.createElement('div')
   div.textContent = text
@@ -56,6 +63,9 @@ export function MapView() {
   const [error, setError] = useState<string | null>(null)
   const [showAccounts, setShowAccounts] = useState(true)
   const [showProspects, setShowProspects] = useState(true)
+  // Legend entries double as filters: click one to hide that category.
+  const [hiddenStatuses, setHiddenStatuses] = useState<Set<RecommendationAction>>(new Set())
+  const [hiddenTiers, setHiddenTiers] = useState<Set<ProspectTier>>(new Set())
 
   useEffect(() => {
     Promise.all([fetchAccountRecommendations(), fetchProspects()])
@@ -104,6 +114,7 @@ export function MapView() {
       // still appear in the Accounts/Performance tables, just not here.
       for (const account of accounts) {
         if (account.latitude == null || account.longitude == null) continue
+        if (hiddenStatuses.has(account.recommendation)) continue
         L.circleMarker([account.latitude, account.longitude], {
           radius: 6,
           color: STATUS_COLORS[account.recommendation],
@@ -123,6 +134,7 @@ export function MapView() {
 
     if (showProspects && prospects) {
       for (const prospect of prospects) {
+        if (hiddenTiers.has(prospect.tier)) continue
         L.circleMarker([prospect.latitude, prospect.longitude], {
           radius: 5,
           color: TIER_COLORS[prospect.tier],
@@ -143,7 +155,7 @@ export function MapView() {
     return () => {
       layerGroup.remove()
     }
-  }, [accounts, prospects, showAccounts, showProspects])
+  }, [accounts, prospects, showAccounts, showProspects, hiddenStatuses, hiddenTiers])
 
   // Fit to the actual data once it's loaded, rather than a fixed zoom --
   // separate from the marker effect above so toggling a layer on/off
@@ -195,23 +207,34 @@ export function MapView() {
       </div>
 
       <div className="map-legend">
-        {Object.entries(STATUS_LABELS).map(([key, label]) => (
-          <span key={key} className="map-legend-item">
-            <span
-              className="map-legend-dot"
-              style={{ background: STATUS_COLORS[key as RecommendationAction] }}
-            />
-            {label}
-          </span>
+        {(Object.keys(STATUS_LABELS) as RecommendationAction[]).map((key) => (
+          <button
+            key={key}
+            type="button"
+            className="map-legend-item"
+            aria-pressed={!hiddenStatuses.has(key)}
+            disabled={!showAccounts}
+            onClick={() => setHiddenStatuses((prev) => toggleInSet(prev, key))}
+          >
+            <span className="map-legend-dot" style={{ background: STATUS_COLORS[key] }} />
+            {STATUS_LABELS[key]}
+          </button>
         ))}
-        {Object.entries(TIER_LABELS).map(([key, label]) => (
-          <span key={key} className="map-legend-item">
+        {(Object.keys(TIER_LABELS) as ProspectTier[]).map((key) => (
+          <button
+            key={key}
+            type="button"
+            className="map-legend-item"
+            aria-pressed={!hiddenTiers.has(key)}
+            disabled={!showProspects}
+            onClick={() => setHiddenTiers((prev) => toggleInSet(prev, key))}
+          >
             <span
               className="map-legend-dot map-legend-dot-outline"
-              style={{ borderColor: TIER_COLORS[key as ProspectTier] }}
+              style={{ borderColor: TIER_COLORS[key] }}
             />
-            {label} (prospect)
-          </span>
+            {TIER_LABELS[key]} (prospect)
+          </button>
         ))}
       </div>
 

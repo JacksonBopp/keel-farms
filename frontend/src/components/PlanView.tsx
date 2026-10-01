@@ -16,6 +16,7 @@ import { Button } from './ui/Button'
 import { ConfirmButton } from './ui/ConfirmButton'
 import { EmptyState } from './ui/EmptyState'
 import { Icon } from './ui/Icon'
+import { sortRepNames } from '../repOrder'
 
 const PLANNING_WINDOW_OPTIONS = [
   { label: 'Next 7 days', value: 7 },
@@ -26,6 +27,7 @@ type CsvRow = {
   rep: string
   stop_order: number
   account_name: string
+  address: string
   city: string
   locked: string
   manually_added: string
@@ -35,6 +37,7 @@ const CSV_COLUMNS: { key: keyof CsvRow; header: string }[] = [
   { key: 'rep', header: 'Rep' },
   { key: 'stop_order', header: 'Stop #' },
   { key: 'account_name', header: 'Account' },
+  { key: 'address', header: 'Address' },
   { key: 'city', header: 'City' },
   { key: 'locked', header: 'Locked' },
   { key: 'manually_added', header: 'Manually Added' },
@@ -46,6 +49,7 @@ function flattenPlanForExport(plan: RoutePlanDetail): CsvRow[] {
       rep,
       stop_order: stop.stop_order,
       account_name: stop.account_name,
+      address: stop.street_address ?? '',
       city: stop.city,
       locked: stop.locked ? 'Yes' : 'No',
       manually_added: stop.manually_added ? 'Yes' : 'No',
@@ -68,10 +72,13 @@ function planToRoutesByRep(plan: RoutePlanDetail): RoutesByRep {
         account_id: s.account_id,
         account_name: s.account_name,
         city: s.city,
+        street_address: s.street_address,
         latitude: s.latitude,
         longitude: s.longitude,
         days_since_last_visit: null,
         recommendation: s.locked ? 'locked' : 'planned',
+        grade: null,
+        grade_action: '',
         reason: s.manually_added ? 'Manually added stop.' : 'Generated stop.',
         distance_from_previous_miles: 0,
         stop_order: s.stop_order,
@@ -191,7 +198,7 @@ export function PlanView() {
   }
 
   const isApproved = plan?.status === 'approved'
-  const repNames = plan ? Object.keys(plan.routes).sort() : []
+  const repNames = plan ? sortRepNames(Object.keys(plan.routes)) : []
 
   return (
     <div className="dashboard">
@@ -277,7 +284,9 @@ export function PlanView() {
                             {stop.manually_added && ' (manual)'}
                           </span>
                         </div>
-                        <div className="route-stop-city">{stop.city}</div>
+                        <div className="route-stop-city">
+                          {stop.street_address ? `${stop.street_address}, ${stop.city}` : stop.city}
+                        </div>
                         <div className="plan-stop-actions">
                           <Button
                             variant="ghost"
