@@ -1,13 +1,16 @@
 """Recommendation engine for daily sales/delivery routing and assignment.
 
-Rules-based v1: ranks accounts by recent sales performance against the
-sponsor's $120/stop target, and flags accounts trending toward zero-sale
-stops so managers can see the reasoning behind each recommendation, not
-just a bare ranking.
+Two layers per account:
 
-This intentionally starts rules-based rather than ML-based -- there isn't
-enough labeled history yet to train a model, and a manager needs to be
-able to trust and explain the "why" behind each suggestion.
+- The grade (grading.py) -- A/B/C/D in the sponsor's own terms, which
+  decides how often the account is visited and whether it gets a route
+  stop at all.
+- The status below -- a per-stop performance diagnosis against the
+  sponsor's $120/stop target (on target, below target, mostly zero-sale
+  stops...), which explains *why* an account is where it is.
+
+Rules-based rather than ML-based on purpose -- a manager needs to be able
+to trust and explain the "why" behind each suggestion.
 """
 
 from datetime import date, datetime, timedelta, timezone
@@ -16,6 +19,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import Account
+from app.services.grading import (
+    grade_account,
+    resolve_visit_interval_days,
+    sales_by_account_for_year,
+)
 
 # Confirmed with the sponsor at the 2026-09-17 meeting: this is a baseline
 # goal, not necessarily what every current rep already averages -- a
@@ -30,39 +38,6 @@ CHRONIC_ZERO_RATE = 0.4
 # the customer specifically asks for one.
 ON_DEMAND_MIN_VISITS = 2
 
-# How often an account should be visited, in days, based on its current
-# recommendation category -- the sponsor's "recommend/decide how often an
-# account should be visited, based on data" dashboard requirement.
-# Accounts flagged for review are deprioritized (visited less) rather
-# than dropped outright -- a manager should decide whether to actually
-# cut them. Shared with routing.py (which uses it to build the actual
-# route due-dates) so the two can't drift out of sync with each other.
-# "on_demand" has no entry here on purpose -- see recommend_daily_assignments.
-VISIT_INTERVAL_DAYS = {
-    "increase_frequency": 7,
-    "maintain": 14,
-    "below_target": 14,
-    "review": 30,
-}
-DEFAULT_INTERVAL_DAYS = 14  # accounts with no recent recommendation data
-
-
-def resolve_visit_interval_days(account: Account, recommendation_key: str | None) -> int | None:
-    """Single source of truth for "how often should this account be
-    visited," shared by recommend_daily_assignments() below and
-    generate_routes() (routing.py) so the two can't drift out of sync.
-
-    Specification 3.2.2 -- a manager's pinned override always wins over
-    the computed category, including over on_demand's normal "no standing
-    schedule" rule: if a manager pins an interval, that's a deliberate
-    decision to give the account a schedule anyway.
-    """
-    if account.override_interval_days is not None:
-        return account.override_interval_days
-    if recommendation_key == "on_demand":
-        return None
-    return VISIT_INTERVAL_DAYS.get(recommendation_key, DEFAULT_INTERVAL_DAYS)
-
 
 def recommend_daily_assignments(
     db: Session, as_of: date | None = None, lookback_days: int = LOOKBACK_DAYS
@@ -74,6 +49,7 @@ def recommend_daily_assignments(
     cutoff = as_of - timedelta(days=lookback_days)
 
     accounts = db.execute(select(Account)).scalars().all()
+    last_year_sales = sales_by_account_for_year(db, as_of.year - 1)
     results = []
 
     for account in accounts:
@@ -134,10 +110,11 @@ def recommend_daily_assignments(
         # `cutoff` is already included above, so the latest one in this
         # list is the true last visit date, not just the latest-in-window.
         last_visit_date = max(v.visit_date for v in recent_visits)
-        # on_demand accounts have no standing schedule -- there is no
-        # "next due" date to compute, by design -- unless a manager has
-        # pinned an override interval anyway (see resolve_visit_interval_days).
-        interval_days = resolve_visit_interval_days(account, recommendation)
+        # The grade decides the cadence. Call Only / Drop accounts have no
+        # standing schedule and so no "next due" date -- unless a manager
+        # pinned an interval anyway (see resolve_visit_interval_days).
+        grade = grade_account(account, as_of, last_year_sales.get(account.id))
+        interval_days = resolve_visit_interval_days(account, grade)
         next_visit_due = None if interval_days is None else last_visit_date + timedelta(days=interval_days)
 
         results.append(
@@ -145,13 +122,22 @@ def recommend_daily_assignments(
                 "account_id": account.id,
                 "account_name": account.name,
                 "city": account.city,
+                "street_address": account.street_address,
                 "latitude": account.latitude,
                 "longitude": account.longitude,
                 "rep_name": account.rep.name,
+                # Null when the account has no QuickBooks history for last
+                # year (new account, or not matched to a QuickBooks customer).
+                "last_year_sales": last_year_sales.get(account.id),
                 "avg_sale_per_stop": round(avg_sale, 2),
                 "zero_sale_rate": round(zero_rate, 2),
                 "avg_dwell_minutes": round(avg_dwell_minutes, 1) if avg_dwell_minutes is not None else None,
                 "visits_in_window": len(recent_visits),
+                "grade": grade.grade,
+                "grade_action": grade.action,
+                "service_frequency": grade.service_frequency,
+                "monthly_sales": grade.monthly_sales,
+                "grade_reason": grade.reason,
                 "recommendation": recommendation,
                 "reason": reason,
                 "recommended_visit_interval_days": interval_days,

@@ -58,10 +58,12 @@ def test_flags_review_when_most_but_not_all_recent_stops_sold_zero(db_session):
     # all until added for that; regression-guard the contract explicitly.
     assert results[0]["latitude"] == 28.0
     assert results[0]["longitude"] == -82.1
-    # "review" accounts are deprioritized to a 30-day interval rather than
-    # dropped outright -- see VISIT_INTERVAL_DAYS's docstring.
-    assert results[0]["recommended_visit_interval_days"] == 30
-    assert results[0]["next_visit_due"] == (TODAY - timedelta(weeks=1) + timedelta(days=30)).isoformat()
+    # $150 over the 5-month grading window is ~$30/month -> grade D. No
+    # last-year history, so "Call Only": no standing route stop.
+    assert results[0]["grade"] == "D"
+    assert results[0]["grade_action"] == "Call Only"
+    assert results[0]["recommended_visit_interval_days"] is None
+    assert results[0]["next_visit_due"] is None
 
 
 def test_recommends_on_demand_when_every_recent_visit_sold_zero(db_session):
@@ -94,8 +96,8 @@ def test_recommends_on_demand_when_every_recent_visit_sold_zero(db_session):
     assert len(results) == 1
     assert results[0]["recommendation"] == "on_demand"
     assert results[0]["avg_sale_per_stop"] == 0.0
-    # No standing schedule for on_demand accounts -- see VISIT_INTERVAL_DAYS's
-    # docstring. routing.py relies on this to never auto-route them.
+    # Nothing sold -> grade D -> no standing schedule; routing.py relies on
+    # this to never auto-route it.
     assert results[0]["recommended_visit_interval_days"] is None
     assert results[0]["next_visit_due"] is None
 
@@ -128,10 +130,12 @@ def test_flags_high_performer_for_increased_frequency(db_session):
     results = recommend_daily_assignments(db_session, as_of=TODAY)
 
     assert len(results) == 1
+    # High $/stop status, but only 3 visits ($600 over 5 months, ~$122/month)
+    # -> grade C. Cadence follows the grade (monthly), not the status.
     assert results[0]["recommendation"] == "increase_frequency"
-    # High performers get a shorter (7-day) recommended interval.
-    assert results[0]["recommended_visit_interval_days"] == 7
-    assert results[0]["next_visit_due"] == (TODAY - timedelta(weeks=1) + timedelta(days=7)).isoformat()
+    assert results[0]["grade"] == "C"
+    assert results[0]["recommended_visit_interval_days"] == 30
+    assert results[0]["next_visit_due"] == (TODAY - timedelta(weeks=1) + timedelta(days=30)).isoformat()
 
 
 def test_accounts_with_no_recent_visits_are_excluded(db_session):
@@ -256,8 +260,9 @@ def test_next_visit_due_is_based_on_the_most_recent_visit(db_session):
     results = recommend_daily_assignments(db_session, as_of=TODAY)
 
     assert results[0]["recommendation"] == "maintain"
-    assert results[0]["recommended_visit_interval_days"] == 14
-    assert results[0]["next_visit_due"] == (TODAY - timedelta(days=3) + timedelta(days=14)).isoformat()
+    assert results[0]["grade"] == "C"
+    assert results[0]["recommended_visit_interval_days"] == 30
+    assert results[0]["next_visit_due"] == (TODAY - timedelta(days=3) + timedelta(days=30)).isoformat()
 
 
 def test_rejects_non_positive_lookback_days(db_session):
@@ -360,5 +365,51 @@ def test_override_weekday_is_returned_but_not_enforced(db_session):
 
     assert results[0]["override_weekday"] == 2
     assert results[0]["override_weekday_enforced"] is False
-    # No override_interval_days set -- the computed interval still applies.
-    assert results[0]["recommended_visit_interval_days"] == 14
+    # No override_interval_days set -- the computed grade still applies
+    # ($130 in 5 months is grade D, so no standing schedule).
+    assert results[0]["recommended_visit_interval_days"] is None
+
+
+def test_last_year_sales_come_from_quickbooks_history(db_session):
+    from app.db.models import MonthlySales
+
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    account = Account(
+        name="History Store",
+        account_type=AccountType.LIQUOR_STORE,
+        city="Plant City",
+        latitude=28.0,
+        longitude=-82.1,
+        rep=rep,
+        street_address="1 Main St",
+    )
+    db_session.add_all([rep, account])
+    db_session.flush()
+    db_session.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=7), sale_amount=130.0))
+    db_session.add_all(
+        [
+            MonthlySales(account=account, customer_name="History Store", year=TODAY.year - 1, month=1, amount=1000.0),
+            MonthlySales(account=account, customer_name="History Store", year=TODAY.year - 1, month=6, amount=500.5),
+            # Two years back -- not "last year", so excluded.
+            MonthlySales(account=account, customer_name="History Store", year=TODAY.year - 2, month=1, amount=9999.0),
+        ]
+    )
+    db_session.commit()
+
+    result = recommend_daily_assignments(db_session, as_of=TODAY)[0]
+
+    assert result["last_year_sales"] == 1500.5
+    assert result["street_address"] == "1 Main St"
+
+
+def test_last_year_sales_is_null_without_quickbooks_history(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    account = Account(
+        name="New Store", account_type=AccountType.BAR, city="Dover", latitude=28.0, longitude=-82.1, rep=rep
+    )
+    db_session.add_all([rep, account])
+    db_session.flush()
+    db_session.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=7), sale_amount=130.0))
+    db_session.commit()
+
+    assert recommend_daily_assignments(db_session, as_of=TODAY)[0]["last_year_sales"] is None

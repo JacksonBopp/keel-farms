@@ -1,7 +1,7 @@
 import enum
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,6 +35,10 @@ class Rep(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
     role: Mapped[RepRole] = mapped_column(SAEnum(RepRole), nullable=False)
+    # Mobisoft's ActiveAgent code (e.g. "0001"). The stable identity for
+    # imported reps -- names were placeholders until the sponsor's route
+    # sheet confirmed them, so matching on name would orphan history.
+    agent_code: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
     # Nullable: some real imported reps (see import_mobisoft.py) have a
     # confirmed long tenure but no known exact hire date -- leaving this
     # None is more honest than fabricating a specific date that would
@@ -66,9 +70,17 @@ class Account(Base):
     # an annotation only, not a routing constraint.
     override_interval_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     override_weekday: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    street_address: Mapped[str | None] = mapped_column(String, nullable=True)
+    zip_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Specification 1.2.1 -- the matching customer name in QuickBooks, which
+    # spells names differently from Mobisoft ("Beef O'Brady's" vs "Beef O
+    # Bradys"). Null when no confident match was found; those land in
+    # account_matching_review.csv for a person to resolve (Spec 1.2.2).
+    quickbooks_name: Mapped[str | None] = mapped_column(String, nullable=True)
 
     rep: Mapped["Rep"] = relationship(back_populates="accounts")
     visits: Mapped[list["Visit"]] = relationship(back_populates="account")
+    monthly_sales: Mapped[list["MonthlySales"]] = relationship(back_populates="account")
 
 
 class Prospect(Base):
@@ -145,3 +157,25 @@ class RoutePlanStop(Base):
     plan: Mapped["RoutePlan"] = relationship(back_populates="stops")
     rep: Mapped["Rep"] = relationship()
     account: Mapped["Account"] = relationship()
+
+
+class MonthlySales(Base):
+    """One customer's booked revenue for one calendar month, from the
+    QuickBooks "Sales by Customer Summary" exports (2022 onward). Mobisoft
+    only covers 2026, so this is the only source of year-over-year and
+    seasonal history. account_id is null for QuickBooks customers with no
+    matching Mobisoft account -- typically customers who bought in past
+    years but haven't been visited in 2026.
+    """
+
+    __tablename__ = "monthly_sales"
+    __table_args__ = (UniqueConstraint("customer_name", "year", "month", name="uq_monthly_sales_customer_month"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    customer_name: Mapped[str] = mapped_column(String, nullable=False)
+    year: Mapped[int] = mapped_column(Integer, nullable=False)
+    month: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount: Mapped[float] = mapped_column(Float, nullable=False)
+
+    account: Mapped["Account | None"] = relationship(back_populates="monthly_sales")

@@ -242,6 +242,7 @@ def serialize_plan(plan: RoutePlan) -> dict:
                 "account_id": stop.account_id,
                 "account_name": stop.account.name,
                 "city": stop.account.city,
+                "street_address": stop.account.street_address,
                 "latitude": stop.account.latitude,
                 "longitude": stop.account.longitude,
                 "stop_order": stop.stop_order,

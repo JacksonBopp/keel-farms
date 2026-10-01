@@ -7,42 +7,46 @@ instead:
 
     python -m app.db.import_mobisoft
 
-Mobisoft has no address field at all, so most accounts can't be geocoded
-with confidence from this data alone. Rather than guess coordinates (a
-wrong pin on a client-facing map is worse than a missing one), this only
-geocodes accounts that resolve to a real street address via the Piñata
-export's ADDRESS/CITY/STATE/ZIP columns (which cover Publix/ABC Fine Wine
-& Spirits stores identifiable by store number). Everything else still
-imports -- visible in every table/performance view -- with latitude/
-longitude left None, and gets listed in geocoding_review.csv for manual
-follow-up.
+Mobisoft has no address field at all. Addresses come from the QuickBooks
+customer list (customer_data/Customers (1).xls, shared by the sponsor on
+2026-09-17), matched to Mobisoft customer names via account_matching.py;
+the Piñata export's store-number addresses are a fallback for anything
+QuickBooks can't place. Accounts that still can't be placed import with
+latitude/longitude left None -- visible in every table, excluded only from
+the map and routing -- and are listed in geocoding_review.csv. A wrong pin
+on a client-facing map is worse than a missing one, so nothing is guessed.
 
-Also: the sponsor described 3 field reps (1 sales/upsell, 2 route/pedal),
-but the export has 4 distinct ActiveAgent codes. Partially confirmed with
-the sponsor at the 2026-09-17 meeting -- see AGENT_INFO below. 0001 is
-Carlos (senior sales rep); 0002/0003's real names and 0003's role are
-still unconfirmed, and 0004 is a former (inactive) rep kept only for its
-historical visits.
+Every run also re-checks existing accounts that are missing an address,
+so dropping in a newer customer list fills them in without a reset.
 """
 
 import csv
 import re
 import time
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date, datetime
 from difflib import SequenceMatcher
 from pathlib import Path
 
 import httpx
+import openpyxl
+import xlrd
 
 from app.db.base import Base, SessionLocal, engine
 from app.db.models import Account, AccountType, Rep, RepRole, Visit
+from app.services.account_matching import NameIndex, NameMatch
 
 DATA_DIR = Path(__file__).resolve().parents[3] / "backend" / "data" / "raw"
 MOBISOFT_CSV = DATA_DIR / "mobisoft" / "20260910SalesSurveys.csv"
 PINATA_CSV = DATA_DIR / "pinata" / "REPORTDATAScrolltotherighttoseealldata_2026-9-11_1345.csv"
+QUICKBOOKS_CUSTOMERS_XLS = DATA_DIR / "customer_data" / "Customers (1).xls"
 REVIEW_CSV_OUT = DATA_DIR / "geocoding_review.csv"
 DUPLICATE_REVIEW_CSV_OUT = DATA_DIR / "duplicate_accounts_review.csv"
+MATCHING_REVIEW_CSV_OUT = DATA_DIR / "account_matching_review.csv"
+GEOCODE_CACHE_CSV = DATA_DIR / "geocode_cache.csv"
+SPONSOR_ROUTE_SHEET = DATA_DIR / "sponsor" / "2026 Route Optimization.xlsx"
+REP_REVIEW_CSV_OUT = DATA_DIR / "rep_assignment_review.csv"
 
 # Specification 1.1.2 -- candidate near-duplicate account names (e.g.
 # "Publix #1681" vs "Publix1681") are flagged for manual review, not
@@ -56,25 +60,45 @@ _WHITESPACE_RE = re.compile(r"\s+")
 
 AGENT_CODES = ["0001", "0002", "0003", "0004"]
 
-# Confirmed with the sponsor at the 2026-09-17 meeting:
-# - 0001 is Carlos, a senior/long-tenured sales rep -- matches the data
-#   (highest volume AND highest average sale of the four codes).
-# - 0002 covers longer-distance routes -- consistent with a route/pedal
-#   role. Real name not yet confirmed.
-# - 0003 was described as "also a sales rep," but its visit data (92%
-#   zero-sale rate, $17 avg/stop) looks much more like the route/pedal
-#   pattern than 0001's -- worth flagging back to the sponsor rather than
-#   fully trusting either signal alone. Real name not yet confirmed.
-# - 0004 is inactive (former rep) -- historical visits only, no real name
-#   given. Role is a placeholder since it no longer matters operationally.
-# None of the four have a confirmed exact hire date yet (Carlos is only
-# known to have "been with them a long time") -- hire_date is left None
-# rather than guessed, so the dashboard doesn't show a fabricated tenure.
+# Names come from the sponsor's own "2026 Route Optimization" sheet: for
+# every account it lists, its Rep column agrees with Mobisoft's primary
+# agent code -- 0001 -> Carlos on 152 of 154 shared accounts, 0002 ->
+# Mohamed on 62 of 72, 0003 -> Peter on 47 of 50. 0004 has no consistent
+# name in that sheet, which fits the sponsor describing it as a former rep.
+#
+# Roles: the sponsor described Carlos as the senior sales rep and 0002 as
+# the long-distance route. Peter (0003) was described as "also a sales
+# rep," though his visit pattern (mostly zero-sale stops) looks more like
+# route/pedal work -- kept as stated, worth confirming. No exact hire dates
+# are known, so hire_date stays None rather than showing a made-up tenure.
 AGENT_INFO: dict[str, tuple[str, RepRole]] = {
     "0001": ("Carlos", RepRole.SALES_UPSELL),
-    "0002": ("Agent 0002 (long-distance route)", RepRole.ROUTE_PEDAL),
-    "0003": ("Agent 0003 (role unconfirmed -- see comment above)", RepRole.SALES_UPSELL),
-    "0004": ("Agent 0004 (inactive)", RepRole.ROUTE_PEDAL),
+    "0002": ("Mohamed", RepRole.ROUTE_PEDAL),
+    "0003": ("Peter", RepRole.SALES_UPSELL),
+    "0004": ("Former rep (0004)", RepRole.ROUTE_PEDAL),
+}
+# Accounts whose primary agent is no longer with the company get reassigned
+# to the rep the sponsor's route sheet names for them (their visit history
+# keeps its original rep -- only who owns the account going forward moves).
+INACTIVE_AGENT_CODES = {"0004"}
+
+# Placeholder names used before the real ones were known. A database
+# imported back then has reps under these names and no agent_code yet;
+# they're renamed in place so their visit history stays attached.
+LEGACY_REP_NAMES: dict[str, str] = {
+    "0002": "Agent 0002 (long-distance route)",
+    "0003": "Agent 0003 (role unconfirmed -- see comment above)",
+    "0004": "Agent 0004 (inactive)",
+}
+
+# QuickBooks' own customer type is more reliable than name keywords for
+# chain stores. "Independent" and blank fall through to the keyword rules.
+QUICKBOOKS_TYPE_TO_ACCOUNT_TYPE: dict[str, AccountType] = {
+    "Publix DSD": AccountType.GROCERY,
+    "Publix Warehouse": AccountType.GROCERY,
+    "Walmart DSD": AccountType.GROCERY,
+    "Winn Dixie DSD": AccountType.GROCERY,
+    "Total Wine DSD": AccountType.LIQUOR_STORE,
 }
 
 # OpenStreetMap Nominatim -- same service already used for HOME_BASE_LAT/LON
@@ -82,6 +106,12 @@ AGENT_INFO: dict[str, tuple[str, RepRole]] = {
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 NOMINATIM_DELAY_SECONDS = 1.1
 NOMINATIM_USER_AGENT = "keel-farms-senior-project-import/1.0"
+
+# US Census Bureau geocoder -- free, no key, built from the Census street
+# database. OpenStreetMap's US house-number coverage is patchy (it missed
+# 86 of ~430 real customer addresses), so this is the fallback.
+CENSUS_GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress"
+CENSUS_DELAY_SECONDS = 0.2
 
 # Matches "Publix #1681", "ABC 004", "Total Wine #0934", "Walmart #2740" --
 # the chain+store-number accounts that can be cross-referenced against the
@@ -137,27 +167,154 @@ def city_from_address(address: str) -> str:
     return parts[-3] if len(parts) >= 3 else "Unknown"
 
 
-_geocode_cache: dict[str, tuple[float, float] | None] = {}
+class GeocodeCache:
+    """Nominatim lookups, remembered on disk between runs.
+
+    Nominatim's usage policy allows one request per second, so a few hundred
+    addresses take several minutes. Caching results (including "not found")
+    in geocode_cache.csv means a re-run only pays for addresses it has never
+    seen. The file lives under data/raw/ and is never committed.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.lookups = 0
+        self._cache: dict[str, tuple[float, float] | None] = {}
+        if path.exists():
+            with open(path, encoding="utf-8", newline="") as f:
+                for row in csv.DictReader(f):
+                    self._cache[row["query"]] = (
+                        (float(row["lat"]), float(row["lon"])) if row["lat"] and row["lon"] else None
+                    )
+
+    def save(self) -> None:
+        with open(self.path, "w", encoding="utf-8", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["query", "lat", "lon"])
+            for query, coords in sorted(self._cache.items()):
+                writer.writerow([query, *(coords if coords else ("", ""))])
+
+    def geocode(self, query: str, client: httpx.Client) -> tuple[float, float] | None:
+        """OpenStreetMap first, then the Census geocoder if it misses. Each
+        provider's answer is cached under its own key, so a provider is
+        never asked twice about the same address.
+        """
+        for provider, lookup in (("", self._nominatim), ("census|", self._census)):
+            key = provider + query
+            if key not in self._cache:
+                found = lookup(query, client)
+                if found is _NETWORK_ERROR:
+                    continue  # not cached: a network failure isn't evidence the address is bad
+                self._cache[key] = found
+            if self._cache[key]:
+                return self._cache[key]
+        return None
+
+    def _nominatim(self, query: str, client: httpx.Client):
+        time.sleep(NOMINATIM_DELAY_SECONDS)
+        self.lookups += 1
+        try:
+            resp = client.get(
+                NOMINATIM_URL,
+                params={"q": query, "format": "json", "limit": 1, "countrycodes": "us"},
+                headers={"User-Agent": NOMINATIM_USER_AGENT},
+                timeout=10,
+            )
+            resp.raise_for_status()
+            results = resp.json()
+        except httpx.HTTPError:
+            return _NETWORK_ERROR
+        return (float(results[0]["lat"]), float(results[0]["lon"])) if results else None
+
+    def _census(self, query: str, client: httpx.Client):
+        time.sleep(CENSUS_DELAY_SECONDS)
+        self.lookups += 1
+        try:
+            resp = client.get(
+                CENSUS_GEOCODER_URL,
+                params={"address": query, "benchmark": "Public_AR_Current", "format": "json"},
+                timeout=15,
+            )
+            resp.raise_for_status()
+            matches = resp.json()["result"]["addressMatches"]
+        except (httpx.HTTPError, KeyError, ValueError):
+            return _NETWORK_ERROR
+        if not matches:
+            return None
+        point = matches[0]["coordinates"]
+        return (float(point["y"]), float(point["x"]))
 
 
-def geocode_address(address: str, client: httpx.Client) -> tuple[float, float] | None:
-    if address in _geocode_cache:
-        return _geocode_cache[address]
-    time.sleep(NOMINATIM_DELAY_SECONDS)
-    try:
-        resp = client.get(
-            NOMINATIM_URL,
-            params={"q": address, "format": "json", "limit": 1},
-            headers={"User-Agent": NOMINATIM_USER_AGENT},
-            timeout=10,
+_NETWORK_ERROR = object()
+
+
+_UNIT_RE = re.compile(r"\s*(?:#|suite|ste\.?|unit|apt\.?)\s*[\w-]+\s*$", re.IGNORECASE)
+_BUILDING_SUFFIX_RE = re.compile(r"^(\d+)-\w+\b")
+
+
+def address_queries(street: str, city: str, state: str, zip_code: str) -> list[str]:
+    """Most specific first. Nominatim often misses addresses carrying a unit
+    ("Suite 4") or building suffix ("9832-1 Little Rd"), so a cleaned
+    variant is tried before giving up. Never falls back to a city or zip
+    centroid -- that would put a pin on the wrong street.
+    """
+    tail = ", ".join(part for part in (city, f"{state} {zip_code}".strip()) if part)
+    queries = [f"{street}, {tail}"]
+    # "321 Gulf Blvd, Units B & C" -> "321 Gulf Blvd"
+    first_line = street.split(",")[0]
+    cleaned = _BUILDING_SUFFIX_RE.sub(r"\1", _UNIT_RE.sub("", first_line)).strip()
+    if cleaned and cleaned != street:
+        queries.append(f"{cleaned}, {tail}")
+    return queries
+
+
+@dataclass(frozen=True)
+class QuickBooksCustomer:
+    name: str
+    street: str
+    city: str
+    state: str
+    zip_code: str
+    customer_type: str
+
+
+def _cell(sheet, row: int, col: int) -> str:
+    value = sheet.cell_value(row, col)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)  # zip codes arrive as 33563.0
+    return str(value).strip()
+
+
+def load_quickbooks_customers(path: Path) -> tuple[dict[str, QuickBooksCustomer], NameIndex]:
+    """The QuickBooks customer list, indexed under both its display name and
+    its company name. Returns empty results if the file isn't present, so
+    the importer still runs for anyone who doesn't have it locally.
+    """
+    if not path.exists():
+        return {}, NameIndex([])
+    sheet = xlrd.open_workbook(str(path)).sheet_by_index(0)
+    header = [str(h).strip() for h in sheet.row_values(0)]
+    col = {name: header.index(name) for name in header}
+
+    customers: dict[str, QuickBooksCustomer] = {}
+    aliases: list[tuple[str, str]] = []
+    for row in range(1, sheet.nrows):
+        name = _cell(sheet, row, col["Name"])
+        if not name:
+            continue
+        # Some QuickBooks addresses put the suite on a second line.
+        street_lines = _cell(sheet, row, col["Street Address"]).splitlines()
+        customers[name] = QuickBooksCustomer(
+            name=name,
+            street=", ".join(line.strip() for line in street_lines if line.strip()),
+            city=_cell(sheet, row, col["City"]),
+            state=_cell(sheet, row, col["State"]),
+            zip_code=_cell(sheet, row, col["Zip"]),
+            customer_type=_cell(sheet, row, col["Customer type"]),
         )
-        resp.raise_for_status()
-        results = resp.json()
-    except httpx.HTTPError:
-        results = []
-    coords = (float(results[0]["lat"]), float(results[0]["lon"])) if results else None
-    _geocode_cache[address] = coords
-    return coords
+        aliases.append((name, name))
+        aliases.append((_cell(sheet, row, col["Company name"]), name))
+    return customers, NameIndex(aliases)
 
 
 def parse_mobisoft_date(raw: str) -> date | None:
@@ -250,6 +407,76 @@ def load_valid_rows(path: Path) -> list[dict]:
     return rows
 
 
+def load_sponsor_rep_assignments(path: Path) -> tuple[dict[str, str], NameIndex]:
+    """Account name -> the Rep column's raw text, from the "ABCD" sheet of
+    the sponsor's route workbook. Empty if the file isn't present.
+    """
+    if not path.exists():
+        return {}, NameIndex([])
+    sheet = openpyxl.load_workbook(path, read_only=True, data_only=True)["ABCD"]
+    rows = sheet.iter_rows(values_only=True)
+    header = [str(h).strip() if h else "" for h in next(rows)]
+    name_col, rep_col = header.index("Account Name"), header.index("Rep")
+    assignments: dict[str, str] = {}
+    for row in rows:
+        name, rep = row[name_col], row[rep_col]
+        if isinstance(name, str) and name.strip() and name.strip() != "Account Name":
+            assignments[name.strip()] = str(rep or "").strip()
+    return assignments, NameIndex.from_names(assignments)
+
+
+def reassign_inactive_rep_accounts(accounts, reps_by_code: dict[str, Rep], sheet_path: Path) -> list[tuple[str, str]]:
+    """Move accounts owned by an inactive rep to the active rep the sponsor's
+    sheet names. Only an exact single rep name counts -- entries like
+    "Sales Manager/Mohamed" or "Carlos??" aren't guessed at. Returns
+    (account, sheet text) for every account that still needs a decision.
+    """
+    assignments, index = load_sponsor_rep_assignments(sheet_path)
+    active = {rep.name.lower(): rep for code, rep in reps_by_code.items() if code not in INACTIVE_AGENT_CODES}
+    unresolved = []
+    for account in accounts:
+        if account.rep.agent_code not in INACTIVE_AGENT_CODES:
+            continue
+        match = index.match(account.name)
+        sheet_rep = assignments.get(match.name, "") if match.name else ""
+        new_rep = active.get(sheet_rep.lower())
+        if new_rep:
+            account.rep = new_rep
+        else:
+            unresolved.append((account.name, sheet_rep))
+    return unresolved
+
+
+def upsert_reps(db) -> dict[str, Rep]:
+    """Reps are keyed by Mobisoft agent code. A rep imported under an older
+    placeholder name is renamed in place, never duplicated, so all of its
+    accounts and visits stay attached.
+    """
+    reps = db.query(Rep).all()
+    by_code = {rep.agent_code: rep for rep in reps if rep.agent_code}
+    by_name = {rep.name: rep for rep in reps}
+    reps_by_code: dict[str, Rep] = {}
+    for code in AGENT_CODES:
+        name, role = AGENT_INFO[code]
+        rep = by_code.get(code) or by_name.get(name) or by_name.get(LEGACY_REP_NAMES.get(code, ""))
+        if rep is None:
+            rep = Rep(name=name, role=role, hire_date=None, agent_code=code)
+            db.add(rep)
+        else:
+            rep.agent_code, rep.name, rep.role = code, name, role
+        reps_by_code[code] = rep
+    db.flush()
+    return reps_by_code
+
+
+def _review_note(match: NameMatch) -> str:
+    if match.method == "fuzzy":
+        return "matched on similar spelling -- confirm it's the same customer"
+    if match.method == "ambiguous":
+        return f"name fits more than one QuickBooks customer ({match.candidate} / {match.runner_up}) -- pick one"
+    return "no QuickBooks customer found -- add the address manually or correct the name"
+
+
 def import_data() -> None:
     """Idempotent: safe to re-run against a database that already has this
     (or earlier) data loaded -- Specification 1.1.2's measure is "import
@@ -260,7 +487,9 @@ def import_data() -> None:
     """
     Base.metadata.create_all(bind=engine)
 
-    address_book = build_pinata_address_book(PINATA_CSV)
+    pinata_book = build_pinata_address_book(PINATA_CSV)
+    qb_customers, qb_index = load_quickbooks_customers(QUICKBOOKS_CUSTOMERS_XLS)
+    geocoder = GeocodeCache(GEOCODE_CACHE_CSV)
     rows = load_valid_rows(MOBISOFT_CSV)
 
     # An account's "assigned rep" (Account.rep_id) is the agent who shows
@@ -277,53 +506,67 @@ def import_data() -> None:
 
     db = SessionLocal()
     try:
-        reps_by_code: dict[str, Rep] = {}
-        existing_reps_by_name = {rep.name: rep for rep in db.query(Rep).all()}
-        for code in AGENT_CODES:
-            name, role = AGENT_INFO[code]
-            rep = existing_reps_by_name.get(name)
-            if rep is None:
-                rep = Rep(name=name, role=role, hire_date=None)
-                db.add(rep)
-                db.flush()
-                existing_reps_by_name[name] = rep
-            reps_by_code[code] = rep
+        reps_by_code = upsert_reps(db)
 
         accounts_by_name: dict[str, Account] = {a.name: a for a in db.query(Account).all()}
         new_account_count = 0
-        geocoded_count = 0
+        for cust_name in sorted(primary_agent_by_customer):
+            if cust_name in accounts_by_name:
+                continue
+            account = Account(
+                name=cust_name,
+                account_type=classify_account_type(cust_name),
+                city="Unknown",
+                latitude=None,
+                longitude=None,
+                rep=reps_by_code[primary_agent_by_customer[cust_name]],
+            )
+            db.add(account)
+            accounts_by_name[cust_name] = account
+            new_account_count += 1
+        db.flush()
 
+        # Specification 1.2.1 -- link every account (new or existing) to its
+        # QuickBooks customer, and place any account still missing a pin.
+        matches: dict[str, NameMatch] = {}
+        geocode_misses: dict[str, str] = {}
+        newly_placed = 0
         with httpx.Client() as client:
-            for row in rows:
-                cust_name = row["CustName"].strip()
-
-                if cust_name not in accounts_by_name:
-                    account_type = classify_account_type(cust_name)
-                    key = parse_store_key(cust_name)
-                    latitude = longitude = None
-                    city = "Unknown"
-
-                    if key is not None and key in address_book:
-                        address = address_book[key]
-                        city = city_from_address(address)
-                        coords = geocode_address(address, client)
-                        if coords is not None:
-                            latitude, longitude = coords
-                            geocoded_count += 1
-
-                    account = Account(
-                        name=cust_name,
-                        account_type=account_type,
-                        city=city,
-                        latitude=latitude,
-                        longitude=longitude,
-                        rep=reps_by_code[primary_agent_by_customer[cust_name]],
+            for account in accounts_by_name.values():
+                match = qb_index.match(account.name)
+                matches[account.name] = match
+                customer = qb_customers.get(match.name) if match.name else None
+                if customer:
+                    account.quickbooks_name = customer.name
+                    account.street_address = customer.street or account.street_address
+                    account.zip_code = customer.zip_code or account.zip_code
+                    account.city = customer.city or account.city
+                    account.account_type = QUICKBOOKS_TYPE_TO_ACCOUNT_TYPE.get(
+                        customer.customer_type, account.account_type
                     )
-                    db.add(account)
-                    db.flush()
-                    accounts_by_name[cust_name] = account
-                    new_account_count += 1
 
+                if account.latitude is not None:
+                    continue
+                queries: list[str] = []
+                if customer and customer.street:
+                    queries = address_queries(customer.street, customer.city, customer.state, customer.zip_code)
+                else:
+                    store = parse_store_key(account.name)
+                    if store in pinata_book:
+                        queries = [pinata_book[store]]
+                        if account.city == "Unknown":
+                            account.city = city_from_address(pinata_book[store])
+                for query in queries:
+                    coords = geocoder.geocode(query, client)
+                    if coords:
+                        account.latitude, account.longitude = coords
+                        newly_placed += 1
+                        break
+                else:
+                    if queries:
+                        geocode_misses[account.name] = queries[0]
+        geocoder.save()
+        unresolved_reps = reassign_inactive_rep_accounts(accounts_by_name.values(), reps_by_code, SPONSOR_ROUTE_SHEET)
         db.flush()
 
         # Visit idempotency: the source data has no natural row id, so a
@@ -366,12 +609,38 @@ def import_data() -> None:
 
         all_accounts = db.query(Account).all()
 
-        unresolved_unique = sorted(a.name for a in all_accounts if a.latitude is None)
+        unresolved = sorted((a for a in all_accounts if a.latitude is None), key=lambda a: a.name)
         with open(REVIEW_CSV_OUT, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow(["account_name", "note"])
-            for name in unresolved_unique:
-                writer.writerow([name, "no address resolved from Pinata data -- needs manual geocoding"])
+            writer.writerow(["account_name", "address_tried", "note"])
+            for account in unresolved:
+                if account.name in geocode_misses:
+                    note = "address found but the geocoder couldn't place it -- check the address"
+                    writer.writerow([account.name, geocode_misses[account.name], note])
+                else:
+                    writer.writerow([account.name, "", "no address on file -- see account_matching_review.csv"])
+
+        # Specification 1.2.2 -- everything not matched with certainty, for a
+        # person to confirm or fix. Exact and store-number matches aren't listed.
+        needs_review = sorted(
+            (name, m) for name, m in matches.items() if m.method in ("fuzzy", "ambiguous", "none")
+        )
+        with open(MATCHING_REVIEW_CSV_OUT, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["account_name", "match_type", "similarity", "quickbooks_candidate", "note"])
+            for name, m in needs_review:
+                writer.writerow([name, m.method, m.score, m.candidate or "", _review_note(m)])
+
+        with open(REP_REVIEW_CSV_OUT, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["account_name", "sponsor_sheet_rep", "note"])
+            for name, sheet_rep in sorted(unresolved_reps):
+                note = (
+                    f"sponsor sheet says '{sheet_rep}' -- pick one active rep"
+                    if sheet_rep
+                    else "not in the sponsor's route sheet -- assign a rep"
+                )
+                writer.writerow([name, sheet_rep, note])
 
         duplicate_pairs = find_fuzzy_duplicate_pairs(all_accounts)
         with open(DUPLICATE_REVIEW_CSV_OUT, "w", newline="", encoding="utf-8") as f:
@@ -380,12 +649,18 @@ def import_data() -> None:
             for name_a, name_b, ratio in duplicate_pairs:
                 writer.writerow([name_a, name_b, ratio])
 
+        methods = Counter(m.method for m in matches.values())
+        linked = methods["exact"] + methods["store_number"] + methods["fuzzy"]
         print(
             f"Imported {new_account_count} new accounts ({len(all_accounts)} total), "
             f"{visits_added} new visits ({len(rows)} rows processed).\n"
-            f"Geocoded {geocoded_count} newly-added accounts this run. Unresolved: "
-            f"{len(unresolved_unique)} (see {REVIEW_CSV_OUT}).\n"
-            f"Possible duplicate account names: {len(duplicate_pairs)} (see {DUPLICATE_REVIEW_CSV_OUT})."
+            f"Matched to QuickBooks: {linked} of {len(matches)} "
+            f"({dict(methods)}); {len(needs_review)} listed in {MATCHING_REVIEW_CSV_OUT}.\n"
+            f"Placed on the map this run: {newly_placed} ({geocoder.lookups} new geocoder lookups). "
+            f"On the map now: {len(all_accounts) - len(unresolved)}; still unplaced: "
+            f"{len(unresolved)} (see {REVIEW_CSV_OUT}).\n"
+            f"Possible duplicate account names: {len(duplicate_pairs)} (see {DUPLICATE_REVIEW_CSV_OUT}).\n"
+            f"Accounts still owned by an inactive rep: {len(unresolved_reps)} (see {REP_REVIEW_CSV_OUT})."
         )
     finally:
         db.close()

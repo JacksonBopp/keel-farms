@@ -49,9 +49,9 @@ def _make_due_account(db, rep, name, lat, lon):
     )
     db.add(account)
     db.flush()
-    # $130 avg (>= $120 target -> "maintain", 14-day interval), 30 days
-    # ago -> well past due regardless of the planning window used below.
-    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=30), sale_amount=130.0))
+    # $2,500 in the grading window -> about $500/month, grade A (weekly);
+    # last visited 30 days ago -> well past due for any planning window.
+    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=30), sale_amount=2500.0))
     db.commit()
     return account
 
@@ -93,12 +93,11 @@ def test_add_stop_appends_and_can_be_positioned(db_session):
     )
     db_session.add(account_b)
     db_session.flush()
-    # Visited recently enough (on a 14-day "maintain" cadence) that it's
-    # NOT due within the 7-day planning window below -- otherwise
-    # generate_routes' "never visited -- always due" rule would already
-    # include it in the initial plan, defeating the point of this test.
+    # Grade C (monthly), visited 2 days ago -- NOT due within the 7-day
+    # planning window below, so it's only in the plan if added by hand.
+    # (A never-visited account would be "always due", defeating the test.)
     db_session.add(
-        Visit(account=account_b, rep=rep, visit_date=TODAY - timedelta(days=2), sale_amount=130.0)
+        Visit(account=account_b, rep=rep, visit_date=TODAY - timedelta(days=2), sale_amount=600.0)
     )
     db_session.commit()
 

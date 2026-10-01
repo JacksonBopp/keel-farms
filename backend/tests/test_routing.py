@@ -87,7 +87,7 @@ def test_recently_visited_maintain_account_is_not_due(db_session):
     db_session.add(rep)
     db_session.flush()
     account = _make_account(db_session, rep, "Recently Visited", HOME_BASE_LAT, HOME_BASE_LON)
-    # 3 visits at $130 (avg -> "maintain" category, 14-day interval), most
+    # 3 visits at $130 (~$79/month -> grade C, 30-day cadence), most
     # recent only 5 days ago -- should NOT be due yet.
     _add_visits(db_session, account, rep, [5, 12, 19], 130.0)
 
@@ -96,14 +96,14 @@ def test_recently_visited_maintain_account_is_not_due(db_session):
     assert routes == {}
 
 
-def test_stale_maintain_account_is_due(db_session):
+def test_stale_grade_b_account_is_due(db_session):
     rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     db_session.add(rep)
     db_session.flush()
     account = _make_account(db_session, rep, "Stale Account", HOME_BASE_LAT, HOME_BASE_LON)
-    # Same "maintain" category, but most recent visit was 20 days ago,
-    # past the 14-day interval -- should be due.
-    _add_visits(db_session, account, rep, [20, 27, 34], 130.0)
+    # $1,200 over 5 months (~$243/month) is grade B, a 14-day cadence; the
+    # most recent visit was 20 days ago -- should be due.
+    _add_visits(db_session, account, rep, [20, 27, 34], 400.0)
 
     routes = generate_routes(db_session, as_of=TODAY)
 
@@ -248,9 +248,14 @@ def test_attaches_route_geometry_through_ordered_stops_when_osrm_available(db_se
         routes = generate_routes(db_session, as_of=TODAY)
 
     # Requested waypoints are home base first, then each stop in visit
-    # order -- not the raw unordered `remaining` list.
+    # order -- not the raw unordered `remaining` list -- and back home at
+    # the end of the day.
     (waypoints,), kwargs = mock_geometry.call_args
-    assert waypoints == [(HOME_BASE_LAT, HOME_BASE_LON), (HOME_BASE_LAT + 0.015, HOME_BASE_LON)]
+    assert waypoints == [
+        (HOME_BASE_LAT, HOME_BASE_LON),
+        (HOME_BASE_LAT + 0.015, HOME_BASE_LON),
+        (HOME_BASE_LAT, HOME_BASE_LON),
+    ]
     assert "client" in kwargs
 
     assert routes["Test Rep"]["route_geometry"] == [
@@ -312,3 +317,79 @@ def test_route_geometry_is_none_when_osrm_available_but_geometry_fetch_fails(db_
     # for the route itself to be usable.
     assert len(routes["Test Rep"]["stops"]) == 1
     assert routes["Test Rep"]["route_geometry"] is None
+
+
+def _new_rep(db):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db.add(rep)
+    db.flush()
+    return rep
+
+
+def test_accounts_outside_service_radius_get_no_route_stop(db_session):
+    rep = _new_rep(db_session)
+    _make_account(db_session, rep, "Nearby", HOME_BASE_LAT + 0.1, HOME_BASE_LON)
+    # ~170 miles north (Jacksonville-ish) -- a one-off, not a standing route.
+    far = _make_account(db_session, rep, "Far Away", HOME_BASE_LAT + 2.5, HOME_BASE_LON)
+    db_session.commit()
+
+    names = [s["account_name"] for s in generate_routes(db_session, as_of=TODAY)["Test Rep"]["stops"]]
+    assert names == ["Nearby"]
+
+    # A manager's pinned interval still puts it on the route.
+    far.override_interval_days = 30
+    db_session.commit()
+    names = [s["account_name"] for s in generate_routes(db_session, as_of=TODAY)["Test Rep"]["stops"]]
+    assert sorted(names) == ["Far Away", "Nearby"]
+
+
+def test_stops_are_split_into_days_by_direction_from_home(db_session):
+    rep = _new_rep(db_session)
+    # 10 stops north and 4 south of home: more than one day's worth, so
+    # two days -- a north day and a south day, not two even 7-stop days
+    # that would send one of them both ways.
+    for i in range(10):
+        _make_account(db_session, rep, f"North {i}", HOME_BASE_LAT + 0.2 + i * 0.01, HOME_BASE_LON + 0.001 * i)
+    for i in range(4):
+        _make_account(db_session, rep, f"South {i}", HOME_BASE_LAT - 0.2 - i * 0.01, HOME_BASE_LON + 0.001 * i)
+    db_session.commit()
+
+    stops = generate_routes(db_session, as_of=TODAY)["Test Rep"]["stops"]
+
+    days: dict[int, set[str]] = {}
+    for stop in stops:
+        days.setdefault(stop["day"], set()).add(stop["account_name"].split()[0])
+    assert len(days) == 2  # ceil(14 / 12)
+    assert all(len(sides) == 1 for sides in days.values())
+    assert [s["stop_order"] for s in stops] == list(range(1, 15))
+    # Days stay contiguous in stop order.
+    assert [s["day"] for s in stops] == sorted(s["day"] for s in stops)
+
+
+def test_route_never_spans_more_days_than_workdays_in_window(db_session):
+    rep = _new_rep(db_session)
+    for i in range(100):
+        _make_account(db_session, rep, f"Stop {i}", HOME_BASE_LAT + 0.01 * (i % 10), HOME_BASE_LON + 0.01 * (i // 10))
+    db_session.commit()
+
+    stops = generate_routes(db_session, as_of=TODAY, planning_days=7)["Test Rep"]["stops"]
+    assert len(stops) == 100
+    assert max(s["day"] for s in stops) == 5
+
+
+def test_few_stops_in_opposite_corners_still_become_separate_days(db_session):
+    rep = _new_rep(db_session)
+    # Two stops ~55mi east (Kissimmee-ish) and two ~55mi southwest
+    # (Sarasota-ish): only 4 stops, but no one drives both in a day.
+    _make_account(db_session, rep, "East 1", HOME_BASE_LAT + 0.3, HOME_BASE_LON + 0.75)
+    _make_account(db_session, rep, "East 2", HOME_BASE_LAT + 0.32, HOME_BASE_LON + 0.78)
+    _make_account(db_session, rep, "West 1", HOME_BASE_LAT - 0.7, HOME_BASE_LON - 0.45)
+    _make_account(db_session, rep, "West 2", HOME_BASE_LAT - 0.72, HOME_BASE_LON - 0.47)
+    db_session.commit()
+
+    stops = generate_routes(db_session, as_of=TODAY)["Test Rep"]["stops"]
+
+    days: dict[int, set[str]] = {}
+    for stop in stops:
+        days.setdefault(stop["day"], set()).add(stop["account_name"].split()[0])
+    assert sorted(map(sorted, days.values())) == [["East"], ["West"]]
