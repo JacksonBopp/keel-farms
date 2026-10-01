@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.db.models import Account, MonthlySales
 
@@ -110,7 +110,8 @@ def grade_account(account: Account, as_of: date, last_year_sales: float | None) 
 
 def grade_all_accounts(db: Session, as_of: date) -> dict[int, AccountGrade]:
     last_year = sales_by_account_for_year(db, as_of.year - 1)
-    accounts = db.execute(select(Account)).scalars().all()
+    # Visits loaded in one query up front, not one lazy query per account.
+    accounts = db.execute(select(Account).options(selectinload(Account.visits))).scalars().all()
     return {a.id: grade_account(a, as_of, last_year.get(a.id)) for a in accounts}
 
 

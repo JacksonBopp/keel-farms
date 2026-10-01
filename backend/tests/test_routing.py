@@ -366,15 +366,43 @@ def test_stops_are_split_into_days_by_direction_from_home(db_session):
     assert [s["day"] for s in stops] == sorted(s["day"] for s in stops)
 
 
-def test_route_never_spans_more_days_than_workdays_in_window(db_session):
+def test_stops_beyond_the_reps_capacity_overflow_instead_of_cramming_days(db_session):
     rep = _new_rep(db_session)
     for i in range(100):
-        _make_account(db_session, rep, f"Stop {i}", HOME_BASE_LAT + 0.01 * (i % 10), HOME_BASE_LON + 0.01 * (i // 10))
+        _make_account(
+            db_session,
+            rep,
+            f"Stop {i}",
+            HOME_BASE_LAT + 0.01 * (i % 10),
+            HOME_BASE_LON + 0.01 * (i // 10),
+        )
     db_session.commit()
 
-    stops = generate_routes(db_session, as_of=TODAY, planning_days=7)["Test Rep"]["stops"]
-    assert len(stops) == 100
-    assert max(s["day"] for s in stops) == 5
+    route = generate_routes(db_session, as_of=TODAY, planning_days=7)["Test Rep"]
+
+    # No check-in history -> default Mon-Fri at 10 stops a day.
+    assert len(route["stops"]) == 50
+    assert len(route["overflow"]) == 50
+    assert route["capacity"] == 50
+    assert max(s["day"] for s in route["stops"]) == 5
+    weekdays = {date.fromisoformat(s["day_date"]).weekday() for s in route["stops"]}
+    assert weekdays <= {0, 1, 2, 3, 4}
+
+
+def test_overflow_keeps_grade_a_accounts_on_the_route(db_session):
+    rep = _new_rep(db_session)
+    # Grade A: ~$600/month. Due weekly, last visited 10 days ago.
+    star = _make_account(db_session, rep, "Star Account", HOME_BASE_LAT + 0.3, HOME_BASE_LON)
+    _add_visits(db_session, star, rep, [10, 40, 70, 100], 600)
+    # 60 never-visited accounts compete for 50 slots.
+    for i in range(60):
+        _make_account(db_session, rep, f"New {i}", HOME_BASE_LAT + 0.001 * i, HOME_BASE_LON)
+    db_session.commit()
+
+    route = generate_routes(db_session, as_of=TODAY, planning_days=7)["Test Rep"]
+
+    assert "Star Account" in {s["account_name"] for s in route["stops"]}
+    assert len(route["overflow"]) == len(route["stops"]) + len(route["overflow"]) - route["capacity"]
 
 
 def test_few_stops_in_opposite_corners_still_become_separate_days(db_session):

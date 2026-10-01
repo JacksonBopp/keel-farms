@@ -22,7 +22,12 @@ def db_session():
 
 def _make_high_performing_account(db, rep, name, lat, lon, account_type=AccountType.LIQUOR_STORE):
     account = Account(
-        name=name, account_type=account_type, city="Plant City", latitude=lat, longitude=lon, rep=rep
+        name=name,
+        account_type=account_type,
+        city="Plant City",
+        latitude=lat,
+        longitude=lon,
+        rep=rep,
     )
     db.add(account)
     db.flush()
@@ -32,7 +37,7 @@ def _make_high_performing_account(db, rep, name, lat, lon, account_type=AccountT
                 account=account,
                 rep=rep,
                 visit_date=TODAY - timedelta(weeks=weeks_ago),
-                sale_amount=250.0,  # well above the 1.25x target threshold
+                sale_amount=1000.0,  # ~$600/month over the grading window: grade A
                 dwell_minutes=30,
             )
         )
@@ -147,3 +152,48 @@ def test_nearest_existing_stop_distance_is_computed(db_session):
     results = score_prospects(db_session, as_of=TODAY)
 
     assert results[0]["nearest_existing_stop_miles"] == 0.0
+
+
+def test_store_of_a_chain_keel_farms_is_already_in_is_high_potential(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    for number in ("0101", "0102"):
+        db_session.add(
+            Account(
+                name=f"Publix #{number}",
+                account_type=AccountType.GROCERY,
+                city="Tampa",
+                latitude=27.95,
+                longitude=-82.45,
+                rep=rep,
+            )
+        )
+    db_session.add(
+        Prospect(
+            name="Publix Super Markets Inc #0777",
+            account_type=AccountType.GROCERY,
+            city="Lakeland",
+            latitude=28.04,
+            longitude=-81.95,
+        )
+    )
+    db_session.add(
+        Prospect(
+            name="Aldi #41",
+            account_type=AccountType.GROCERY,
+            city="Plant City",
+            latitude=28.02,
+            longitude=-82.12,
+        )
+    )
+    db_session.commit()
+
+    results = {r["name"]: r for r in score_prospects(db_session, as_of=TODAY)}
+
+    publix = results["Publix Super Markets Inc #0777"]
+    assert publix["tier"] == "high_potential"
+    assert publix["chain"] == "Publix"
+    assert "already in 2 other Publix stores" in publix["reason"]
+    aldi = results["Aldi #41"]
+    assert aldi["tier"] == "low_signal"
+    assert "buyer" in aldi["reason"]

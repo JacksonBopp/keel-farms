@@ -38,16 +38,13 @@ from app.services.distance import (
 )
 from app.services.grading import grade_all_accounts, resolve_visit_interval_days
 from app.services.recommendation import recommend_daily_assignments
+from app.services.rep_schedule import DEFAULT_SCHEDULE, WEEKDAY_NAMES, RepSchedule, rep_schedules
 
 # Real Mobisoft history: reps regularly run day trips out to ~75 miles
 # (Sarasota, Venice, Sebring), but every account beyond ~80 miles
 # (Jacksonville, Gainesville, Tallahassee, Estero...) was visited only once
 # or twice -- a one-off trip or a phoned-in order, not a standing route.
 SERVICE_RADIUS_MILES = 80.0
-# Reps' real days: median 4-10 stops, p90 9-14. Used only to decide how
-# many days a rep's stops are spread over, never to drop stops.
-TARGET_STOPS_PER_DAY = 12
-WORKDAYS_PER_WEEK = 5
 # A Sarasota day trip is ~130 straight-line miles round trip; past ~160
 # a day's stops are in different parts of the state and should be split.
 MAX_DAY_LOOP_MILES = 160.0
@@ -59,7 +56,7 @@ def _bearing_from_home(stop: dict) -> float:
     return math.atan2(dlon, dlat) % (2 * math.pi)
 
 
-def _split_into_days(stops: list[dict], days: int) -> list[list[dict]]:
+def _split_into_days(stops: list[dict], days: int, stops_per_day: int) -> list[list[dict]]:
     """Sweep heuristic: sort stops by compass direction from the home
     base and cut that circle into `days` slices, so each day is one
     out-and-back trip in one direction (the Sarasota day, the Lakeland
@@ -83,7 +80,7 @@ def _split_into_days(stops: list[dict], days: int) -> list[list[dict]]:
     bearings = bearings[start:] + [b + 2 * math.pi for b in bearings[:start]]
 
     days = min(days, n)
-    cap = max(TARGET_STOPS_PER_DAY, math.ceil(n / days))
+    cap = max(stops_per_day, math.ceil(n / days))
     inf = float("inf")
     # best[d][j]: min total spread covering the first j stops with d days.
     best = [[inf] * (n + 1) for _ in range(days + 1)]
@@ -119,24 +116,25 @@ def _loop_miles(day_stops: list[dict]) -> float:
     return total + haversine_miles(lat, lon, HOME_BASE_LAT, HOME_BASE_LON)
 
 
-def _plan_days(stops: list[dict], planning_days: int) -> list[list[dict]]:
-    """Fewest days that keep each day to a normal stop count *and* a
-    drivable loop -- a handful of stops in opposite corners of the
+def _plan_days(stops: list[dict], workdays: int, stops_per_day: int) -> list[list[dict]]:
+    """Fewest days that keep each day to the rep's normal stop count *and*
+    a drivable loop -- a handful of stops in opposite corners of the
     territory (Kissimmee and Sarasota) is still two days, not one."""
-    workdays = max(1, round(planning_days * WORKDAYS_PER_WEEK / 7))
-    days = max(1, min(workdays, math.ceil(len(stops) / TARGET_STOPS_PER_DAY)))
-    chunks = _split_into_days(stops, days)
+    if not stops:
+        return []
+    days = max(1, min(workdays, math.ceil(len(stops) / stops_per_day)))
+    chunks = _split_into_days(stops, days, stops_per_day)
     while days < min(workdays, len(stops)) and max(_loop_miles(c) for c in chunks) > MAX_DAY_LOOP_MILES:
         days += 1
-        chunks = _split_into_days(stops, days)
-    return _merge_short_days(chunks)
+        chunks = _split_into_days(stops, days, stops_per_day)
+    return _merge_short_days(chunks, stops_per_day)
 
 
-def _merge_short_days(chunks: list[list[dict]]) -> list[list[dict]]:
+def _merge_short_days(chunks: list[list[dict]], stops_per_day: int) -> list[list[dict]]:
     """Fold neighboring days (in sweep order) together while the combined
     day still fits -- e.g. a lone stop near home rides along with the
     next day instead of becoming its own trip."""
-    cap = max(TARGET_STOPS_PER_DAY, max(len(c) for c in chunks))
+    cap = max(stops_per_day, max(len(c) for c in chunks))
     while len(chunks) > 1:
         best = None
         for i in range(len(chunks) - 1):
@@ -198,20 +196,50 @@ def _nearest_neighbor_order(
     return ordered
 
 
+# Which due stops make the cut when a rep can't fit them all: the
+# sponsor's best accounts first, then brand-new accounts (always due),
+# then the monthly C accounts; most overdue first within each.
+_PRIORITY = {"A": 0, "B": 1, None: 2, "C": 3, "D": 4}
+
+
+def _work_dates(as_of: date, planning_days: int, schedule: RepSchedule) -> list[date]:
+    window = [as_of + timedelta(days=i) for i in range(planning_days)]
+    dates = [d for d in window if d.weekday() in schedule.weekdays]
+    return dates or window[:1]
+
+
 def _build_rep_route(
-    stops: list[dict], use_osrm: bool, client: httpx.Client | None, planning_days: int = 7
+    stops: list[dict],
+    use_osrm: bool,
+    client: httpx.Client | None,
+    as_of: date,
+    planning_days: int = 7,
+    schedule: RepSchedule = DEFAULT_SCHEDULE,
 ) -> dict:
-    """Split a rep's due stops into days (see _split_into_days), order
-    each day from the home base, then (when OSRM is available) fetch the
-    actual road-following path for the map -- see get_route_geometry's
-    docstring for why that's a separate, best-effort call.
+    """Fit a rep's due stops to their own work days (see rep_schedule.py),
+    split them into geographic days (see _split_into_days), order each
+    day from the home base, then (when OSRM is available) fetch the actual
+    road-following path for the map -- see get_route_geometry's docstring
+    for why that's a separate, best-effort call.
+
+    Stops beyond what the rep's days can hold come back as `overflow`
+    rather than being crammed into 20-stop days.
     """
+    dates = _work_dates(as_of, planning_days, schedule)
+    capacity = len(dates) * schedule.stops_per_day
+    by_priority = sorted(stops, key=lambda s: (_PRIORITY.get(s["grade"], 3), s["due_date"]))
+    scheduled, overflow = by_priority[:capacity], by_priority[capacity:]
+
     ordered: list[dict] = []
     waypoints = [(HOME_BASE_LAT, HOME_BASE_LON)]
-    for day, day_stops in enumerate(_plan_days(stops, planning_days), start=1):
+    days = _plan_days(scheduled, len(dates), schedule.stops_per_day)
+    for day, day_stops in enumerate(days, start=1):
         day_ordered = _nearest_neighbor_order(day_stops, use_osrm, client, number_stops=False)
+        work_date = dates[day - 1]
         for stop in day_ordered:
             stop["day"] = day
+            stop["day_date"] = work_date.isoformat()
+            stop["day_label"] = f"{WEEKDAY_NAMES[work_date.weekday()]} {work_date.strftime('%b')} {work_date.day}"
         ordered.extend(day_ordered)
         waypoints += [(s["latitude"], s["longitude"]) for s in day_ordered] + [(HOME_BASE_LAT, HOME_BASE_LON)]
     for i, stop in enumerate(ordered, start=1):
@@ -223,7 +251,15 @@ def _build_rep_route(
         if geometry is not None:
             route_geometry = [[lat, lon] for lat, lon in geometry]
 
-    return {"stops": ordered, "route_geometry": route_geometry}
+    for stop in ordered + overflow:
+        stop["due_date"] = stop["due_date"].isoformat()
+    return {
+        "stops": ordered,
+        "route_geometry": route_geometry,
+        "overflow": overflow,
+        "schedule": schedule.describe(),
+        "capacity": capacity,
+    }
 
 
 def generate_routes(
@@ -257,6 +293,8 @@ def generate_routes(
     # Checked once per request, not once per pairwise comparison -- see
     # is_osrm_available's docstring.
     use_osrm = is_osrm_available()
+    schedules = rep_schedules(db)
+    schedule_by_rep: dict[str, RepSchedule] = {}
 
     routes: dict[str, list[dict]] = {}
 
@@ -304,6 +342,7 @@ def generate_routes(
                 f"due every {interval_days} days)."
             )
 
+        schedule_by_rep[account.rep.name] = schedules.get(account.rep_id, DEFAULT_SCHEDULE)
         routes.setdefault(account.rep.name, []).append(
             {
                 "account_id": account.id,
@@ -317,6 +356,7 @@ def generate_routes(
                 "grade": grade.grade,
                 "grade_action": grade.action,
                 "reason": reason,
+                "due_date": due_date,
                 "effective_interval_days": interval_days,
                 "override_weekday": account.override_weekday,
                 "override_weekday_enforced": False,
@@ -325,7 +365,9 @@ def generate_routes(
 
     if not use_osrm:
         return {
-            rep_name: _build_rep_route(stops, use_osrm, client=None, planning_days=planning_days)
+            rep_name: _build_rep_route(
+                stops, use_osrm, None, as_of, planning_days, schedule_by_rep[rep_name]
+            )
             for rep_name, stops in routes.items()
         }
 
@@ -334,6 +376,8 @@ def generate_routes(
     # per OSRM call -- see get_travel_distances_miles_batch's docstring.
     with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as client:
         return {
-            rep_name: _build_rep_route(stops, use_osrm, client=client, planning_days=planning_days)
+            rep_name: _build_rep_route(
+                stops, use_osrm, client, as_of, planning_days, schedule_by_rep[rep_name]
+            )
             for rep_name, stops in routes.items()
         }

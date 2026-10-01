@@ -88,3 +88,13 @@ def test_no_match_when_nothing_is_close():
     match = index.match("Datz")
 
     assert (match.name, match.method) == (None, "none")
+
+
+def test_chain_store_agrees_across_spellings():
+    from app.services.account_matching import chain_store
+
+    assert chain_store("Publix Super Markets Inc #0834") == ("publix", "834")
+    assert chain_store("Publix #0834") == ("publix", "834")
+    assert chain_store("WAL MART SUPERCENTER #1245") == chain_store("Walmart #1245")
+    assert chain_store("Publix Super Markets Inc 0879") == ("publix", "879")
+    assert chain_store("Joe's Bar") is None

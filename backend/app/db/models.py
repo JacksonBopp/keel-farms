@@ -96,6 +96,12 @@ class Prospect(Base):
     city: Mapped[str] = mapped_column(String, nullable=False)
     latitude: Mapped[float] = mapped_column(Float, nullable=False)
     longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    # Real prospects come from Florida's public alcohol license file (see
+    # import_prospects.py); the synthetic demo seed leaves these null.
+    street_address: Mapped[str | None] = mapped_column(String, nullable=True)
+    zip_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    license_number: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
+    license_series: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class Visit(Base):

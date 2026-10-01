@@ -58,6 +58,62 @@ def store_key(name: str) -> str | None:
     return f"{match_key(found.group(1))}#{found.group(2)}"
 
 
+# Chains whose stores are told apart by number. Keys are matched against
+# the start of a name with spaces/punctuation removed, so "Wal-Mart
+# Supercenter #1245", "WAL MART #1245" and "Walmart #1245" agree.
+CHAINS: dict[str, str] = {
+    "publix": "Publix",
+    "walmart": "Walmart",
+    "winndixie": "Winn-Dixie",
+    "totalwine": "Total Wine",
+    "abcfine": "ABC Fine Wine & Spirits",
+    "aldi": "Aldi",
+    "savealot": "Save A Lot",
+    "sams": "Sam's Club",
+    "target": "Target",
+    "costco": "Costco",
+    "bjs": "BJ's",
+    "traderjoe": "Trader Joe's",
+    "sprouts": "Sprouts",
+    "wholefoods": "Whole Foods",
+    "thefreshmarket": "The Fresh Market",
+    "firstwatch": "First Watch",
+    "longhorn": "LongHorn Steakhouse",
+    "olivegarden": "Olive Garden",
+    "carrabba": "Carrabba's",
+    "bobevans": "Bob Evans",
+    "redlobster": "Red Lobster",
+    "outback": "Outback",
+    "bahamabreeze": "Bahama Breeze",
+    "cheddar": "Cheddar's",
+    "denny": "Denny's",
+    "chili": "Chili's",
+    "applebee": "Applebee's",
+    "texasroadhouse": "Texas Roadhouse",
+    "bonefish": "Bonefish Grill",
+    "crackerbarrel": "Cracker Barrel",
+    "buffalowild": "Buffalo Wild Wings",
+    "amc": "AMC Theatres",
+}
+_CHAIN_NUMBER_RE = re.compile(r"#\s*0*(\d+[a-z]?)|\b0*(\d{2,5}[a-z]?)\b")
+
+
+def chain_of(name: str) -> str | None:
+    """'WAL MART SUPERCENTER #1245' -> 'walmart'; None if not a known chain."""
+    squashed = _exact_key(match_key(name))
+    return next((key for key in CHAINS if squashed.startswith(key)), None)
+
+
+def chain_store(name: str) -> tuple[str, str] | None:
+    """('publix', '834') for 'Publix Super Markets Inc #0834' and 'Publix
+    #0834' alike -- the same store whichever system spelled it."""
+    chain = chain_of(name)
+    found = _CHAIN_NUMBER_RE.search((name or "").lower())
+    if not chain or not found:
+        return None
+    return chain, found.group(1) or found.group(2)
+
+
 def _numbers(key: str) -> set[str]:
     return set(_NUMBER_RE.findall(key))
 
