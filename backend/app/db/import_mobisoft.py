@@ -25,7 +25,7 @@ import re
 import time
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -117,17 +117,17 @@ CENSUS_DELAY_SECONDS = 0.2
 # the chain+store-number accounts that can be cross-referenced against the
 # Piñata address book. Leading zeros are stripped so "#0793" and "793"
 # compare equal.
-STORE_NUMBER_RE = re.compile(r"^(Publix|ABC|Walmart|Total Wine)\s*#?\s*0*(\d+)", re.I)
+STORE_NUMBER_RE = re.compile(r"^(Publix|ABC|Walmart|Total Wine)\s*#?\s*0*(\d+)", re.IGNORECASE)
 
 # Best-effort keyword classifier, checked in order -- first match wins.
 # Anything that doesn't match falls back to AccountType.OTHER rather than
 # forcing a wrong guess (event venues, ambiguous names, etc.).
 ACCOUNT_TYPE_RULES: list[tuple[re.Pattern, AccountType]] = [
-    (re.compile(r"liquor|spirits|package store|bottle shop|total wine|\babc\b", re.I), AccountType.LIQUOR_STORE),
-    (re.compile(r"\bpub\b|tavern|\btap\b|brewery|brewing|\bbar\b|saloon|billiards|beerbusters", re.I), AccountType.BAR),
-    (re.compile(r"restaurant|\bgrill\b|bistro|eatery|\bcafe\b|kitchen|pizzeria|diner|oyster bar", re.I), AccountType.RESTAURANT),
+    (re.compile(r"liquor|spirits|package store|bottle shop|total wine|\babc\b", re.IGNORECASE), AccountType.LIQUOR_STORE),
+    (re.compile(r"\bpub\b|tavern|\btap\b|brewery|brewing|\bbar\b|saloon|billiards|beerbusters", re.IGNORECASE), AccountType.BAR),
+    (re.compile(r"restaurant|\bgrill\b|bistro|eatery|\bcafe\b|kitchen|pizzeria|diner|oyster bar", re.IGNORECASE), AccountType.RESTAURANT),
     (
-        re.compile(r"market|grocery|supermarket|publix|walmart|winn.?dixie|7-eleven|wawa|costco|target", re.I),
+        re.compile(r"market|grocery|supermarket|publix|walmart|winn.?dixie|7-eleven|wawa|costco|target", re.IGNORECASE),
         AccountType.GROCERY,
     ),
 ]
@@ -322,7 +322,8 @@ def parse_mobisoft_date(raw: str) -> date | None:
     if len(raw) != 8 or not raw.isdigit():
         return None
     try:
-        return datetime.strptime(raw, "%m%d%Y").date()
+        # MMDDYYYY, a calendar date with no time zone to speak of.
+        return date(int(raw[4:]), int(raw[:2]), int(raw[2:4]))
     except ValueError:
         return None
 
