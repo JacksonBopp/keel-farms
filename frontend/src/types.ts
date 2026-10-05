@@ -174,6 +174,24 @@ export type ActivationCandidate = {
   reason: string
 }
 
+export type DataSourceKind = 'florida_abt' | 'csv_upload'
+
+export type DataSource = {
+  id: number
+  name: string
+  kind: DataSourceKind
+  enabled: boolean
+  has_uploaded_file: boolean
+  last_refreshed_at: string | null
+  last_refresh_status: 'success' | 'error' | null
+  last_refresh_message: string | null
+}
+
+export type DataSourceRefreshResult = {
+  source: DataSource
+  stats: { created: number; skipped: number; errors: string[] }
+}
+
 export type ChatSummaryResponse = {
   question: string
   answer: string

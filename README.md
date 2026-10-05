@@ -39,6 +39,13 @@ patterns) -- it is not real Keel Farms data. See
 [docs/requirements.md](docs/requirements.md#discovery-findings-kickoff-meeting-2026-09-03)
 for why we're developing against synthetic data.
 
+**There are no database migrations in this prototype.** If you already have
+a running local Postgres from before and pull changes that touch
+`app/db/models.py`, you'll hit `relation "..." does not exist` errors until
+you re-run `python -m app.db.seed` -- it drops and recreates every table,
+so this is expected, not a bug (and fine, since it's all synthetic data
+anyway).
+
 ### Frontend
 
 ```

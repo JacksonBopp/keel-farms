@@ -1,0 +1,147 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  createDataSource,
+  deleteDataSource,
+  fetchDataSources,
+  refreshDataSource,
+  setDataSourceEnabled,
+  uploadDataSourceCsv,
+} from '../api'
+import type { DataSource } from '../types'
+import { DataSourcesView } from './DataSourcesView'
+
+vi.mock('../api')
+
+const mockedFetch = vi.mocked(fetchDataSources)
+const mockedCreate = vi.mocked(createDataSource)
+const mockedDelete = vi.mocked(deleteDataSource)
+const mockedSetEnabled = vi.mocked(setDataSourceEnabled)
+const mockedUpload = vi.mocked(uploadDataSourceCsv)
+const mockedRefresh = vi.mocked(refreshDataSource)
+
+function source(overrides: Partial<DataSource> = {}): DataSource {
+  return {
+    id: 1,
+    name: 'Florida ABT Feed',
+    kind: 'florida_abt',
+    enabled: true,
+    has_uploaded_file: false,
+    last_refreshed_at: null,
+    last_refresh_status: null,
+    last_refresh_message: null,
+    ...overrides,
+  }
+}
+
+afterEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('DataSourcesView', () => {
+  it('renders configured sources', async () => {
+    mockedFetch.mockResolvedValue([source({})])
+    render(<DataSourcesView />)
+    expect(await screen.findByText('Florida ABT Feed')).toBeInTheDocument()
+    expect(screen.getByText('Florida ABT Public License Feed', { selector: '.route-stop-city' })).toBeInTheDocument()
+  })
+
+  it('shows an error message when the fetch fails', async () => {
+    mockedFetch.mockRejectedValue(new Error('Failed to load data sources (500)'))
+    render(<DataSourcesView />)
+    expect(await screen.findByText(/failed to load data sources/i)).toBeInTheDocument()
+  })
+
+  it('shows a hint when there are no sources yet', async () => {
+    mockedFetch.mockResolvedValue([])
+    render(<DataSourcesView />)
+    expect(await screen.findByText(/no data sources configured yet/i)).toBeInTheDocument()
+  })
+
+  it('adds a new source with the chosen name and kind', async () => {
+    mockedFetch.mockResolvedValue([])
+    mockedCreate.mockResolvedValue(source({ id: 2, name: 'Keel Export', kind: 'csv_upload' }))
+    render(<DataSourcesView />)
+    await screen.findByText(/no data sources configured yet/i)
+
+    await userEvent.type(screen.getByPlaceholderText(/source name/i), 'Keel Export')
+    await userEvent.selectOptions(screen.getByRole('combobox'), 'csv_upload')
+    await userEvent.click(screen.getByRole('button', { name: /add source/i }))
+
+    expect(mockedCreate).toHaveBeenCalledWith('Keel Export', 'csv_upload')
+  })
+
+  it('disables "Refresh now" for a CSV source with no file uploaded yet', async () => {
+    mockedFetch.mockResolvedValue([source({ kind: 'csv_upload', has_uploaded_file: false })])
+    render(<DataSourcesView />)
+    await screen.findByText('Florida ABT Feed')
+    expect(screen.getByRole('button', { name: /refresh now/i })).toBeDisabled()
+  })
+
+  it('enables "Refresh now" for the Florida ABT source without needing a file', async () => {
+    mockedFetch.mockResolvedValue([source({ kind: 'florida_abt' })])
+    render(<DataSourcesView />)
+    await screen.findByText('Florida ABT Feed')
+    expect(screen.getByRole('button', { name: /refresh now/i })).toBeEnabled()
+  })
+
+  it('refreshes a source and shows the resulting stats', async () => {
+    mockedFetch.mockResolvedValue([source({})])
+    mockedRefresh.mockResolvedValue({
+      source: source({ last_refresh_status: 'success' }),
+      stats: { created: 3, skipped: 2, errors: [] },
+    })
+    render(<DataSourcesView />)
+    await screen.findByText('Florida ABT Feed')
+
+    await userEvent.click(screen.getByRole('button', { name: /refresh now/i }))
+
+    expect(await screen.findByText(/added 3, skipped 2/i)).toBeInTheDocument()
+  })
+
+  it('toggles enabled/disabled', async () => {
+    mockedFetch.mockResolvedValue([source({ enabled: true })])
+    mockedSetEnabled.mockResolvedValue(source({ enabled: false }))
+    render(<DataSourcesView />)
+    await screen.findByText('Florida ABT Feed')
+
+    await userEvent.click(screen.getByRole('button', { name: /^disable$/i }))
+
+    expect(mockedSetEnabled).toHaveBeenCalledWith(1, false)
+  })
+
+  it('removes a source', async () => {
+    mockedFetch.mockResolvedValue([source({})])
+    mockedDelete.mockResolvedValue(undefined)
+    render(<DataSourcesView />)
+    await screen.findByText('Florida ABT Feed')
+
+    await userEvent.click(screen.getByRole('button', { name: /remove/i }))
+
+    await waitFor(() => expect(mockedDelete).toHaveBeenCalledWith(1))
+  })
+
+  it('shows the last refresh error message when a refresh previously failed', async () => {
+    mockedFetch.mockResolvedValue([
+      source({ last_refresh_status: 'error', last_refresh_message: 'Could not reach the feed.' }),
+    ])
+    render(<DataSourcesView />)
+    expect(await screen.findByText(/could not reach the feed/i)).toBeInTheDocument()
+  })
+
+  it('uploads a chosen CSV file for a csv_upload source', async () => {
+    mockedFetch.mockResolvedValue([source({ kind: 'csv_upload', has_uploaded_file: false })])
+    mockedUpload.mockResolvedValue(source({ kind: 'csv_upload', has_uploaded_file: true }))
+    render(<DataSourcesView />)
+    await screen.findByText('Florida ABT Feed')
+
+    const file = new File(['name,account_type,city,latitude,longitude\n'], 'export.csv', { type: 'text/csv' })
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    await userEvent.upload(input, file)
+
+    await waitFor(() =>
+      expect(mockedUpload).toHaveBeenCalledWith(1, 'name,account_type,city,latitude,longitude\n'),
+    )
+  })
+})

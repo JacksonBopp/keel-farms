@@ -3,6 +3,7 @@ import { fetchHealth } from './api'
 import { ActivationsView } from './components/ActivationsView'
 import { ChatSummary } from './components/ChatSummary'
 import { Dashboard } from './components/Dashboard'
+import { DataSourcesView } from './components/DataSourcesView'
 import { MapView } from './components/MapView'
 import { PlanView } from './components/PlanView'
 import { ProspectsView } from './components/ProspectsView'
@@ -10,7 +11,16 @@ import { RepPerformanceView } from './components/RepPerformanceView'
 import { RoutesView } from './components/RoutesView'
 import { Icon, type IconName } from './components/ui/Icon'
 
-type Tab = 'accounts' | 'routes' | 'plan' | 'prospects' | 'map' | 'performance' | 'activations' | 'assistant'
+type Tab =
+  | 'accounts'
+  | 'routes'
+  | 'plan'
+  | 'prospects'
+  | 'map'
+  | 'performance'
+  | 'activations'
+  | 'data-sources'
+  | 'assistant'
 
 const ALL_TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
@@ -20,6 +30,7 @@ const ALL_TABS: { key: Tab; label: string }[] = [
   { key: 'map', label: 'Map' },
   { key: 'performance', label: 'Performance' },
   { key: 'activations', label: 'Activations' },
+  { key: 'data-sources', label: 'Data Sources' },
   { key: 'assistant', label: 'Assistant' },
 ]
 
@@ -50,6 +61,7 @@ const NAV_GROUPS: { label: string; tabs: { key: Tab; icon: IconName }[] }[] = [
     tabs: [
       { key: 'prospects', icon: 'trending-up' },
       { key: 'activations', icon: 'zap' },
+      { key: 'data-sources', icon: 'search' },
     ],
   },
   {
@@ -174,6 +186,7 @@ function App() {
               {tab === 'map' && <MapView />}
               {tab === 'performance' && <RepPerformanceView />}
               {tab === 'activations' && <ActivationsView />}
+              {tab === 'data-sources' && <DataSourcesView />}
               {tab === 'assistant' && <ChatSummary />}
             </>
           ) : apiStatus === 'checking' ? (

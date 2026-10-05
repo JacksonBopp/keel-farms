@@ -190,6 +190,78 @@ def test_chat_summary_endpoint_rejects_out_of_range_lookback_days(client, lookba
     assert res.status_code == 422
 
 
+def test_data_sources_crud_lifecycle(client):
+    create_res = client.post("/api/data-sources", json={"name": "Florida ABT Feed", "kind": "florida_abt"})
+    assert create_res.status_code == 201
+    source = create_res.json()
+    assert source["enabled"] is True
+    assert source["last_refreshed_at"] is None
+
+    list_res = client.get("/api/data-sources")
+    assert list_res.status_code == 200
+    assert len(list_res.json()) == 1
+
+    disable_res = client.patch(f"/api/data-sources/{source['id']}", json={"enabled": False})
+    assert disable_res.status_code == 200
+    assert disable_res.json()["enabled"] is False
+
+    delete_res = client.delete(f"/api/data-sources/{source['id']}")
+    assert delete_res.status_code == 204
+    assert client.get("/api/data-sources").json() == []
+
+
+def test_data_sources_rejects_invalid_kind(client):
+    res = client.post("/api/data-sources", json={"name": "Mystery Source", "kind": "not_a_real_kind"})
+    assert res.status_code == 422
+
+
+def test_data_sources_404_on_unknown_id(client):
+    assert client.delete("/api/data-sources/999").status_code == 404
+    assert client.patch("/api/data-sources/999", json={"enabled": False}).status_code == 404
+    assert client.post("/api/data-sources/999/refresh").status_code == 404
+    assert client.post("/api/data-sources/999/upload", json={"content": "a,b\n1,2"}).status_code == 404
+
+
+def test_data_sources_refresh_rejects_a_disabled_source(client):
+    create_res = client.post("/api/data-sources", json={"name": "CSV Import", "kind": "csv_upload"})
+    source_id = create_res.json()["id"]
+    client.patch(f"/api/data-sources/{source_id}", json={"enabled": False})
+
+    res = client.post(f"/api/data-sources/{source_id}/refresh")
+
+    assert res.status_code == 400
+
+
+def test_data_sources_upload_then_refresh_csv(client):
+    create_res = client.post("/api/data-sources", json={"name": "CSV Import", "kind": "csv_upload"})
+    source_id = create_res.json()["id"]
+
+    upload_res = client.post(
+        f"/api/data-sources/{source_id}/upload",
+        json={"content": "name,account_type,city,latitude,longitude\nTest Store,liquor_store,Dover,28.05,-82.15\n"},
+    )
+    assert upload_res.status_code == 200
+    assert upload_res.json()["has_uploaded_file"] is True
+
+    refresh_res = client.post(f"/api/data-sources/{source_id}/refresh")
+    assert refresh_res.status_code == 200
+    body = refresh_res.json()
+    assert body["stats"]["created"] == 1
+    assert body["source"]["last_refresh_status"] == "success"
+
+    prospects_res = client.get("/api/prospects")
+    assert any(p["name"] == "Test Store" for p in prospects_res.json())
+
+
+def test_data_sources_upload_rejects_wrong_kind(client):
+    create_res = client.post("/api/data-sources", json={"name": "Florida ABT Feed", "kind": "florida_abt"})
+    source_id = create_res.json()["id"]
+
+    res = client.post(f"/api/data-sources/{source_id}/upload", json={"content": "a,b\n1,2"})
+
+    assert res.status_code == 400
+
+
 def test_accounts_override_endpoint_updates_and_is_reflected_in_recommendations(client):
     account_id = client.get("/api/recommendations/accounts").json()[0]["account_id"]
 

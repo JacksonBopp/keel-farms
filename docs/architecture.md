@@ -144,11 +144,54 @@ existing high-performing accounts of the same type are nearby (signal
 that type of business does well in the area), plus distance to the
 nearest existing stop. Deliberately rules-based/explainable rather than
 predictive, since there's no labeled outcome data for accounts never
-sold to (cold-start problem). **Runs on synthetic placeholder prospect
-data, not Florida's real ~25k-account universe** -- see requirements.md
-discovery findings for the open question on a real data source (e.g.
-the state's ABT license database). Exposed via `GET /api/prospects`.
-Dashboard: `ProspectsView.tsx`.
+sold to (cold-start problem). Scores whatever's in the `prospects` table
+-- by default that's still the synthetic seed data (app/db/seed.py), but
+see "Prospect data sources" below for pulling in real ones. Exposed via
+`GET /api/prospects`. Dashboard: `ProspectsView.tsx`.
+
+## Prospect data sources (v1, implemented)
+
+`backend/app/services/data_sources.py` -- addresses requirements.md's
+open question on a real source for Florida's ~25k-account universe,
+*and* lets the team add/remove where prospect candidates come from
+without a code change, since QuickBooks/Mobisoft API access is still
+unresolved and the realistic near-term path is Keel handing over a file
+rather than live credentials. A `DataSource` row + an importer per
+`kind`, managed from the new Data Sources tab (`DataSourcesView.tsx`):
+
+- **florida_abt**: the state's public "Retail Alcoholic Beverage
+  Licenses" extract -- confirmed real, free, ~50k rows statewide,
+  updated daily (`www2.myfloridalicense.com/sto/file_download/extracts/
+  bd4006lic.csv`). Filtered to counties within the sponsor's ~50mi
+  radius and to license series relevant to Keel Farms' market (package
+  stores -> liquor_store/grocery, on-premises consumption -> bar/
+  restaurant) before geocoding anything, since geocoding all ~50k rows
+  would be wasteful -- county numbers and license series codes are
+  Florida's own official references (Dept. of Revenue's county number
+  map; the ABT's license-types PDF), not a guess. On-premises codes
+  (*COP) cover both restaurants and bars indiscriminately in the file
+  itself, so those default to "restaurant" -- a known simplification.
+  Verified end-to-end against the live feed: real license records (e.g.
+  "WILD TURKEY SALOON," "HAO WAH RESTAURANT") geocoded correctly into
+  the 50mi radius and persisted alongside the synthetic seed prospects.
+- **csv_upload**: a fixed, documented schema (name/account_type/city +
+  either latitude+longitude or an address to geocode) for whatever list
+  the team has on hand -- reshaping a real Keel export to fit, or a
+  one-off list. Not a general column-mapping importer; that's a bigger
+  feature than this prototype needs yet.
+
+Both dedup on `external_ref` (the state license number, or a hash of the
+row for a CSV upload) so refreshing a source updates/skips already-seen
+records instead of duplicating them. Refresh is manual (a button per
+source), matching the sponsor's own periodic, not real-time, workflow --
+no scheduler needed. New in `app/services/geocoding.py`: the first
+in-app geocoding (the home base address was geocoded once, manually,
+outside the app) -- OpenStreetMap Nominatim, rate-limited to ~1 req/sec
+per its usage policy, which is also why one refresh caps at 25 new
+records (`MAX_NEW_RECORDS_PER_REFRESH`) rather than geocoding an entire
+backlog in one request; click Refresh again for more. Sends only a
+public street address to a public geocoding service, never Keel Farms
+account/sales data.
 
 ## Activation candidates (v1, implemented)
 
@@ -218,22 +261,24 @@ different privacy question than the OSRM/Ollama self-hosting decisions
 
 `frontend/src/components/Dashboard.tsx`, `RoutesView.tsx`,
 `ProspectsView.tsx`, `MapView.tsx`, `RepPerformanceView.tsx`,
-`ActivationsView.tsx`, `ChatSummary.tsx` -- seven tabs. Accounts: summary
-cards, filters (search, rep, recommendation type, time window), a
-sortable table with each account's recommendation, dwell time,
-recommended visit interval/next due date, and reasoning, plus CSV export
-of whatever's currently filtered/sorted. Sorting supports a primary +
-secondary ("then by") field; the Status column is a 4-way cycle (pin any
-one of the four categories to the front) rather than a plain ascending/
-descending toggle, since a binary toggle can't represent "put this
-specific category first" for more than 2 of the 4. Routes: per-rep
-ordered stop lists with distance and reasoning, each rep's tenure, a rep
-filter, a route map, and CSV export. Prospects: tiered candidate list
-with reasoning, sorting, and CSV export. Map: see above. Performance:
-individual driver performance (see above), sortable, CSV export.
-Activations: ranked activation candidates (see above), CSV export.
-Assistant: local-LLM plain-language summaries, scoped by rep/planning
-window/performance window. Matches the sponsor's stated dashboard
+`ActivationsView.tsx`, `DataSourcesView.tsx`, `ChatSummary.tsx` -- eight
+tabs. Accounts: summary cards, filters (search, rep, recommendation
+type, time window), a sortable table with each account's recommendation,
+dwell time, recommended visit interval/next due date, and reasoning,
+plus CSV export of whatever's currently filtered/sorted. Sorting
+supports a primary + secondary ("then by") field; the Status column is a
+4-way cycle (pin any one of the four categories to the front) rather
+than a plain ascending/descending toggle, since a binary toggle can't
+represent "put this specific category first" for more than 2 of the 4.
+Routes: per-rep ordered stop lists with distance and reasoning, each
+rep's tenure, a rep filter, a route map, and CSV export. Prospects:
+tiered candidate list with reasoning, sorting, and CSV export. Map: see
+above. Performance: individual driver performance (see above), sortable,
+CSV export. Activations: ranked activation candidates (see above), CSV
+export. Data Sources: add/remove/enable/refresh prospect data sources
+(see above). Assistant: local-LLM plain-language summaries, scoped by
+rep/planning window/performance window. Matches the sponsor's stated
+dashboard
 requirements except two: seasonality (Florida snowbird season, local
 events like the Strawberry Festival) is still unaddressed -- the data
 source was never confirmed (see requirements.md's open discovery

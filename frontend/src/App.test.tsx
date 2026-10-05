@@ -41,7 +41,7 @@ describe('App demo mode', () => {
     vi.stubEnv('VITE_DEMO_MODE', 'true')
     const { default: App } = await import('./App')
     render(<App />)
-    for (const label of ['Accounts', 'Routes', 'Prospects', 'Map', 'Performance', 'Activations']) {
+    for (const label of ['Accounts', 'Routes', 'Prospects', 'Map', 'Performance', 'Activations', 'Data Sources']) {
       expect(await screen.findByRole('button', { name: label })).toBeInTheDocument()
     }
   })

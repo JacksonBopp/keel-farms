@@ -865,6 +865,43 @@ th.sortable:hover {
   padding: 16px;
 }
 
+.data-source-add-form {
+  align-items: center;
+}
+
+.data-source-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.data-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.data-source-error {
+  color: var(--danger, #dc2626);
+}
+
+/* Visually hidden but still keyboard/screen-reader accessible -- the
+   <label> styled as a button (matching every other action button here)
+   is what's actually shown; native file inputs can't be restyled
+   directly. */
+.data-source-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .chat-summary .filters input {
   min-width: 320px;
 }

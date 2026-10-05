@@ -5,6 +5,7 @@ from app.api.routes import (
     accounts,
     activations,
     chat,
+    data_sources,
     health,
     plans,
     prospects,
@@ -31,5 +32,6 @@ app.include_router(prospects.router, prefix="/api")
 app.include_router(reps.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(activations.router, prefix="/api")
+app.include_router(data_sources.router, prefix="/api")
 app.include_router(accounts.router, prefix="/api")
 app.include_router(plans.router, prefix="/api")
