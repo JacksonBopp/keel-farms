@@ -1,13 +1,16 @@
 """Recommendation engine for daily sales/delivery routing and assignment.
 
-Rules-based v1: ranks accounts by recent sales performance against the
-sponsor's $120/stop target, and flags accounts trending toward zero-sale
-stops so managers can see the reasoning behind each recommendation, not
-just a bare ranking.
+Two layers per account:
 
-This intentionally starts rules-based rather than ML-based -- there isn't
-enough labeled history yet to train a model, and a manager needs to be
-able to trust and explain the "why" behind each suggestion.
+- The grade (grading.py) -- A/B/C/D in the sponsor's own terms, which
+  decides how often the account is visited and whether it gets a route
+  stop at all.
+- The status below -- a per-stop performance diagnosis against the
+  sponsor's $120/stop target (on target, below target, mostly zero-sale
+  stops...), which explains *why* an account is where it is.
+
+Rules-based rather than ML-based on purpose -- a manager needs to be able
+to trust and explain the "why" behind each suggestion.
 """
 
 from datetime import date, datetime, timedelta, timezone
@@ -16,25 +19,24 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import Account
+from app.services.grading import (
+    grade_account,
+    resolve_visit_interval_days,
+    sales_by_account_for_year,
+)
 
+# Confirmed with the sponsor at the 2026-09-17 meeting: this is a baseline
+# goal, not necessarily what every current rep already averages -- a
+# long-tenured rep like Carlos naturally runs well above it, and it's
+# meant to matter most as a bar for any new reps the company brings on.
 TARGET_SALE_PER_STOP = 120.0
 LOOKBACK_DAYS = 90
 CHRONIC_ZERO_RATE = 0.4
-
-# How often an account should be visited, in days, based on its current
-# recommendation category -- the sponsor's "recommend/decide how often an
-# account should be visited, based on data" dashboard requirement.
-# Accounts flagged for review are deprioritized (visited less) rather
-# than dropped outright -- a manager should decide whether to actually
-# cut them. Shared with routing.py (which uses it to build the actual
-# route due-dates) so the two can't drift out of sync with each other.
-VISIT_INTERVAL_DAYS = {
-    "increase_frequency": 7,
-    "maintain": 14,
-    "below_target": 14,
-    "review": 30,
-}
-DEFAULT_INTERVAL_DAYS = 14  # accounts with no recent recommendation data
+# Stricter than CHRONIC_ZERO_RATE -- every single recent visit sold zero,
+# not just most of them. Matches Specification 3.2.1's "on-demand" cadence:
+# these accounts aren't worth a standing schedule at all, only a visit if
+# the customer specifically asks for one.
+ON_DEMAND_MIN_VISITS = 2
 
 
 def recommend_daily_assignments(
@@ -47,6 +49,7 @@ def recommend_daily_assignments(
     cutoff = as_of - timedelta(days=lookback_days)
 
     accounts = db.execute(select(Account)).scalars().all()
+    last_year_sales = sales_by_account_for_year(db, as_of.year - 1)
     results = []
 
     for account in accounts:
@@ -58,13 +61,23 @@ def recommend_daily_assignments(
         avg_sale = sum(sale_amounts) / len(sale_amounts)
         zero_count = sum(1 for s in sale_amounts if s == 0)
         zero_rate = zero_count / len(sale_amounts)
-        avg_dwell_minutes = sum(v.dwell_minutes for v in recent_visits) / len(recent_visits)
+        # Some real (Mobisoft-imported) visits have no dwell time at all --
+        # average only over the ones that do, rather than treating missing
+        # as zero.
+        known_dwells = [v.dwell_minutes for v in recent_visits if v.dwell_minutes is not None]
+        avg_dwell_minutes = sum(known_dwells) / len(known_dwells) if known_dwells else None
 
         recent_sorted = sorted(recent_visits, key=lambda v: v.visit_date)
         last_two = recent_sorted[-2:]
         chronic_zero = len(last_two) == 2 and all(v.sale_amount == 0 for v in last_two)
 
-        if chronic_zero or zero_rate >= CHRONIC_ZERO_RATE:
+        if zero_count == len(recent_visits) and len(recent_visits) >= ON_DEMAND_MIN_VISITS:
+            recommendation = "on_demand"
+            reason = (
+                f"All {len(recent_visits)} stops in the last {lookback_days} days sold zero -- "
+                "not worth a standing schedule. Visit only if the customer specifically asks."
+            )
+        elif chronic_zero or zero_rate >= CHRONIC_ZERO_RATE:
             recommendation = "review"
             reason = (
                 f"{zero_count} of last {len(recent_visits)} stops sold zero "
@@ -97,25 +110,46 @@ def recommend_daily_assignments(
         # `cutoff` is already included above, so the latest one in this
         # list is the true last visit date, not just the latest-in-window.
         last_visit_date = max(v.visit_date for v in recent_visits)
-        interval_days = VISIT_INTERVAL_DAYS.get(recommendation, DEFAULT_INTERVAL_DAYS)
-        next_visit_due = last_visit_date + timedelta(days=interval_days)
+        # The grade decides the cadence. Call Only / Drop accounts have no
+        # standing schedule and so no "next due" date -- unless a manager
+        # pinned an interval anyway (see resolve_visit_interval_days).
+        grade = grade_account(account, as_of, last_year_sales.get(account.id))
+        interval_days = resolve_visit_interval_days(account, grade)
+        next_visit_due = None if interval_days is None else last_visit_date + timedelta(days=interval_days)
 
         results.append(
             {
                 "account_id": account.id,
                 "account_name": account.name,
                 "city": account.city,
+                "street_address": account.street_address,
                 "latitude": account.latitude,
                 "longitude": account.longitude,
                 "rep_name": account.rep.name,
+                # Null when the account has no QuickBooks history for last
+                # year (new account, or not matched to a QuickBooks customer).
+                "last_year_sales": last_year_sales.get(account.id),
                 "avg_sale_per_stop": round(avg_sale, 2),
                 "zero_sale_rate": round(zero_rate, 2),
-                "avg_dwell_minutes": round(avg_dwell_minutes, 1),
+                "avg_dwell_minutes": round(avg_dwell_minutes, 1) if avg_dwell_minutes is not None else None,
                 "visits_in_window": len(recent_visits),
+                "grade": grade.grade,
+                "grade_action": grade.action,
+                "service_frequency": grade.service_frequency,
+                "monthly_sales": grade.monthly_sales,
+                "grade_reason": grade.reason,
                 "recommendation": recommendation,
                 "reason": reason,
                 "recommended_visit_interval_days": interval_days,
-                "next_visit_due": next_visit_due.isoformat(),
+                "next_visit_due": next_visit_due.isoformat() if next_visit_due else None,
+                # Specification 3.2.2 -- raw override fields plus the
+                # resolved value actually used, so a manager/frontend can't
+                # mistake "stored" for "acted on" (override_weekday isn't
+                # enforced by generate_routes() -- see its docstring).
+                "override_interval_days": account.override_interval_days,
+                "override_weekday": account.override_weekday,
+                "effective_interval_days": interval_days,
+                "override_weekday_enforced": False,
             }
         )
 

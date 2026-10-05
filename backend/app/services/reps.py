@@ -36,11 +36,12 @@ def list_reps(db: Session, as_of: date | None = None) -> list[dict]:
 
     return [
         {
+            "id": rep.id,
             "name": rep.name,
             "role": rep.role.value,
-            "hire_date": rep.hire_date.isoformat(),
-            "tenure_days": (as_of - rep.hire_date).days,
-            "tenure_label": tenure_label(rep.hire_date, as_of),
+            "hire_date": rep.hire_date.isoformat() if rep.hire_date else None,
+            "tenure_days": (as_of - rep.hire_date).days if rep.hire_date else None,
+            "tenure_label": tenure_label(rep.hire_date, as_of) if rep.hire_date else None,
         }
         for rep in reps
     ]

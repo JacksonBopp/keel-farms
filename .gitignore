@@ -27,7 +27,14 @@ dist/
 .env.local
 !.env.example
 
-# Docs (kept local, not committed)
+# Raw sales data (client-confidential, never committed)
+backend/data/raw/
+
+# Docs
 *.pdf
 *.doc
 *.docx
+local docs/
+*.xlsx
+*.xls
+*.csv

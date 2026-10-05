@@ -3,6 +3,7 @@ import 'leaflet/dist/leaflet.css'
 import { useEffect, useRef, useState } from 'react'
 import { fetchAccountRecommendations, fetchProspects } from '../api'
 import type { AccountRecommendation, Prospect, ProspectTier, RecommendationAction } from '../types'
+import { EmptyState } from './ui/EmptyState'
 
 // Confirmed real Keel Farms address (see backend/app/core/constants.py) --
 // used here only to center the map, not re-geocoded independently.
@@ -13,6 +14,7 @@ const HOME_BASE_LON = -82.1561432
 // .badge-review etc.) -- deliberately kept in sync so "red on the map"
 // means the same thing as "red badge in the table."
 const STATUS_COLORS: Record<RecommendationAction, string> = {
+  on_demand: '#57534e',
   review: '#dc2626',
   below_target: '#b45309',
   maintain: '#2563eb',
@@ -20,6 +22,7 @@ const STATUS_COLORS: Record<RecommendationAction, string> = {
 }
 
 const STATUS_LABELS: Record<RecommendationAction, string> = {
+  on_demand: 'On-Demand Only',
   review: 'Needs Review',
   below_target: 'Below Target',
   maintain: 'On Target',
@@ -39,6 +42,13 @@ const TIER_LABELS: Record<ProspectTier, string> = {
   low_signal: 'Low Signal',
 }
 
+function toggleInSet<T>(set: Set<T>, value: T): Set<T> {
+  const next = new Set(set)
+  if (next.has(value)) next.delete(value)
+  else next.add(value)
+  return next
+}
+
 function escapeHtml(text: string): string {
   const div = document.createElement('div')
   div.textContent = text
@@ -53,6 +63,11 @@ export function MapView() {
   const [error, setError] = useState<string | null>(null)
   const [showAccounts, setShowAccounts] = useState(true)
   const [showProspects, setShowProspects] = useState(true)
+  // Legend entries double as filters: click one to hide that category.
+  const [hiddenStatuses, setHiddenStatuses] = useState<Set<RecommendationAction>>(new Set())
+  // Thousands of real prospects are mostly low-signal -- start with those
+  // hidden so the map shows the leads worth acting on.
+  const [hiddenTiers, setHiddenTiers] = useState<Set<ProspectTier>>(new Set(['low_signal']))
 
   useEffect(() => {
     Promise.all([fetchAccountRecommendations(), fetchProspects()])
@@ -66,7 +81,9 @@ export function MapView() {
   // Map instance: created once, never re-created on data refresh.
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
-    const map = L.map(containerRef.current).setView([HOME_BASE_LAT, HOME_BASE_LON], 10)
+    // Canvas instead of one SVG element per marker: thousands of
+    // prospects stay smooth to pan and zoom.
+    const map = L.map(containerRef.current, { preferCanvas: true }).setView([HOME_BASE_LAT, HOME_BASE_LON], 10)
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 18,
@@ -96,7 +113,12 @@ export function MapView() {
       .addTo(layerGroup)
 
     if (showAccounts && accounts) {
+      // Real accounts imported without a resolved address yet (see
+      // backend/app/db/import_mobisoft.py) have no coordinates -- they
+      // still appear in the Accounts/Performance tables, just not here.
       for (const account of accounts) {
+        if (account.latitude == null || account.longitude == null) continue
+        if (hiddenStatuses.has(account.recommendation)) continue
         L.circleMarker([account.latitude, account.longitude], {
           radius: 6,
           color: STATUS_COLORS[account.recommendation],
@@ -116,6 +138,7 @@ export function MapView() {
 
     if (showProspects && prospects) {
       for (const prospect of prospects) {
+        if (hiddenTiers.has(prospect.tier)) continue
         L.circleMarker([prospect.latitude, prospect.longitude], {
           radius: 5,
           color: TIER_COLORS[prospect.tier],
@@ -126,6 +149,7 @@ export function MapView() {
         })
           .bindPopup(
             `<strong>${escapeHtml(prospect.name)}</strong> (prospect)<br/>` +
+              (prospect.street_address ? `${escapeHtml(prospect.street_address)}<br/>` : '') +
               `${escapeHtml(prospect.city)} &middot; ${TIER_LABELS[prospect.tier]}<br/>` +
               `<em>${escapeHtml(prospect.reason)}</em>`,
           )
@@ -136,7 +160,7 @@ export function MapView() {
     return () => {
       layerGroup.remove()
     }
-  }, [accounts, prospects, showAccounts, showProspects])
+  }, [accounts, prospects, showAccounts, showProspects, hiddenStatuses, hiddenTiers])
 
   // Fit to the actual data once it's loaded, rather than a fixed zoom --
   // separate from the marker effect above so toggling a layer on/off
@@ -144,9 +168,13 @@ export function MapView() {
   useEffect(() => {
     const map = mapRef.current
     if (!map || !accounts || !prospects) return
+    const geocodedAccounts = accounts.filter(
+      (a): a is typeof a & { latitude: number; longitude: number } =>
+        a.latitude != null && a.longitude != null,
+    )
     const points: [number, number][] = [
       [HOME_BASE_LAT, HOME_BASE_LON],
-      ...accounts.map((a): [number, number] => [a.latitude, a.longitude]),
+      ...geocodedAccounts.map((a): [number, number] => [a.latitude, a.longitude]),
       ...prospects.map((p): [number, number] => [p.latitude, p.longitude]),
     ]
     if (points.length > 1) {
@@ -158,11 +186,7 @@ export function MapView() {
   }, [accounts, prospects])
 
   if (error) {
-    return (
-      <div className="dashboard-empty">
-        <p>Could not load map data: {error}</p>
-      </div>
-    )
+    return <EmptyState tone="error" title={`Could not load map data: ${error}`} />
   }
 
   return (
@@ -188,23 +212,34 @@ export function MapView() {
       </div>
 
       <div className="map-legend">
-        {Object.entries(STATUS_LABELS).map(([key, label]) => (
-          <span key={key} className="map-legend-item">
-            <span
-              className="map-legend-dot"
-              style={{ background: STATUS_COLORS[key as RecommendationAction] }}
-            />
-            {label}
-          </span>
+        {(Object.keys(STATUS_LABELS) as RecommendationAction[]).map((key) => (
+          <button
+            key={key}
+            type="button"
+            className="map-legend-item"
+            aria-pressed={!hiddenStatuses.has(key)}
+            disabled={!showAccounts}
+            onClick={() => setHiddenStatuses((prev) => toggleInSet(prev, key))}
+          >
+            <span className="map-legend-dot" style={{ background: STATUS_COLORS[key] }} />
+            {STATUS_LABELS[key]}
+          </button>
         ))}
-        {Object.entries(TIER_LABELS).map(([key, label]) => (
-          <span key={key} className="map-legend-item">
+        {(Object.keys(TIER_LABELS) as ProspectTier[]).map((key) => (
+          <button
+            key={key}
+            type="button"
+            className="map-legend-item"
+            aria-pressed={!hiddenTiers.has(key)}
+            disabled={!showProspects}
+            onClick={() => setHiddenTiers((prev) => toggleInSet(prev, key))}
+          >
             <span
               className="map-legend-dot map-legend-dot-outline"
-              style={{ borderColor: TIER_COLORS[key as ProspectTier] }}
+              style={{ borderColor: TIER_COLORS[key] }}
             />
-            {label} (prospect)
-          </span>
+            {TIER_LABELS[key]} (prospect)
+          </button>
         ))}
       </div>
 

@@ -8,6 +8,7 @@ import type {
   Prospect,
   RepInfo,
   RepPerformance,
+  RoutePlanDetail,
   RoutesByRep,
 } from './types'
 
@@ -140,6 +141,34 @@ export async function uploadDataSourceCsv(id: number, content: string): Promise<
   return res.json()
 }
 
+export async function updateAccountOverride(
+  accountId: number,
+  body: { override_interval_days: number | null; override_weekday: number | null },
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/accounts/${accountId}/override`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => null)
+    throw new Error(errorBody?.detail ?? `Failed to update override (${res.status})`)
+  }
+}
+
+async function planRequest(url: string, method: string, body?: unknown): Promise<RoutePlanDetail> {
+  const res = await fetch(url, {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => null)
+    throw new Error(errorBody?.detail ?? `Plan request failed (${res.status})`)
+  }
+  return res.json()
+}
+
 export async function refreshDataSource(id: number): Promise<DataSourceRefreshResult> {
   const res = await fetch(`${API_BASE_URL}/api/data-sources/${id}/refresh`, { method: 'POST' })
   if (!res.ok) {
@@ -147,6 +176,41 @@ export async function refreshDataSource(id: number): Promise<DataSourceRefreshRe
     throw new Error(body?.detail ?? `Failed to refresh data source (${res.status})`)
   }
   return res.json()
+}
+
+export function createRoutePlan(asOf?: string, planningDays: number = 7): Promise<RoutePlanDetail> {
+  return planRequest(`${API_BASE_URL}/api/plans`, 'POST', { as_of: asOf ?? null, planning_days: planningDays })
+}
+
+export function fetchRoutePlan(planId: number): Promise<RoutePlanDetail> {
+  return planRequest(`${API_BASE_URL}/api/plans/${planId}`, 'GET')
+}
+
+export function addPlanStop(
+  planId: number,
+  body: { rep_id: number; account_id: number; position?: number },
+): Promise<RoutePlanDetail> {
+  return planRequest(`${API_BASE_URL}/api/plans/${planId}/stops`, 'POST', body)
+}
+
+export function updatePlanStop(
+  planId: number,
+  stopId: number,
+  body: { locked?: boolean; position?: number },
+): Promise<RoutePlanDetail> {
+  return planRequest(`${API_BASE_URL}/api/plans/${planId}/stops/${stopId}`, 'PATCH', body)
+}
+
+export function removePlanStop(planId: number, stopId: number): Promise<RoutePlanDetail> {
+  return planRequest(`${API_BASE_URL}/api/plans/${planId}/stops/${stopId}`, 'DELETE')
+}
+
+export function reoptimizePlan(planId: number): Promise<RoutePlanDetail> {
+  return planRequest(`${API_BASE_URL}/api/plans/${planId}/reoptimize`, 'POST')
+}
+
+export function approvePlan(planId: number): Promise<RoutePlanDetail> {
+  return planRequest(`${API_BASE_URL}/api/plans/${planId}/approve`, 'POST')
 }
 
 export type ChatSummaryVariables = {

@@ -260,3 +260,107 @@ def test_data_sources_upload_rejects_wrong_kind(client):
     res = client.post(f"/api/data-sources/{source_id}/upload", json={"content": "a,b\n1,2"})
 
     assert res.status_code == 400
+
+
+def test_accounts_override_endpoint_updates_and_is_reflected_in_recommendations(client):
+    account_id = client.get("/api/recommendations/accounts").json()[0]["account_id"]
+
+    res = client.patch(
+        f"/api/accounts/{account_id}/override",
+        json={"override_interval_days": 21, "override_weekday": 2},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["override_interval_days"] == 21
+    assert body["override_weekday"] == 2
+    # Never implied as load-bearing on route ordering -- see
+    # resolve_visit_interval_days's docstring.
+    assert body["override_weekday_enforced"] is False
+
+    updated = client.get("/api/recommendations/accounts").json()[0]
+    assert updated["effective_interval_days"] == 21
+    assert updated["recommended_visit_interval_days"] == 21
+
+
+def test_accounts_override_endpoint_404s_for_a_missing_account(client):
+    res = client.patch("/api/accounts/999/override", json={"override_interval_days": 10})
+    assert res.status_code == 404
+
+
+@pytest.mark.parametrize("body", [{"override_weekday": 7}, {"override_interval_days": 0}])
+def test_accounts_override_endpoint_rejects_invalid_values(client, body):
+    account_id = client.get("/api/recommendations/accounts").json()[0]["account_id"]
+    res = client.patch(f"/api/accounts/{account_id}/override", json=body)
+    assert res.status_code == 422
+
+
+def test_plans_full_lifecycle(client):
+    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
+    assert create_res.status_code == 200
+    plan = create_res.json()
+    assert plan["status"] == "draft"
+    stop = plan["routes"]["Test Rep"][0]
+
+    get_res = client.get(f"/api/plans/{plan['id']}")
+    assert get_res.status_code == 200
+
+    lock_res = client.patch(f"/api/plans/{plan['id']}/stops/{stop['stop_id']}", json={"locked": True})
+    assert lock_res.status_code == 200
+    assert lock_res.json()["routes"]["Test Rep"][0]["locked"] is True
+
+    reoptimize_res = client.post(f"/api/plans/{plan['id']}/reoptimize")
+    assert reoptimize_res.status_code == 200
+
+    approve_res = client.post(f"/api/plans/{plan['id']}/approve")
+    assert approve_res.status_code == 200
+    assert approve_res.json()["status"] == "approved"
+
+    blocked_res = client.post(f"/api/plans/{plan['id']}/reoptimize")
+    assert blocked_res.status_code == 409
+
+
+def test_plans_endpoint_404s_for_a_missing_plan(client):
+    res = client.get("/api/plans/999")
+    assert res.status_code == 404
+
+
+@pytest.mark.parametrize("planning_days", [0])
+def test_plans_create_rejects_non_positive_planning_days(client, planning_days):
+    res = client.post("/api/plans", json={"planning_days": planning_days})
+    assert res.status_code == 422
+
+
+def test_plans_add_stop(client):
+    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
+    plan = create_res.json()
+
+    add_res = client.post(f"/api/plans/{plan['id']}/stops", json={"rep_id": 1, "account_id": 1, "position": 1})
+    assert add_res.status_code == 200
+    stops = add_res.json()["routes"]["Test Rep"]
+    assert any(s["manually_added"] for s in stops)
+
+
+def test_plans_add_stop_404s_for_an_unknown_rep(client):
+    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
+    plan = create_res.json()
+
+    res = client.post(f"/api/plans/{plan['id']}/stops", json={"rep_id": 999, "account_id": 1})
+    assert res.status_code == 422
+
+
+def test_plans_remove_stop(client):
+    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
+    plan = create_res.json()
+    stop_id = plan["routes"]["Test Rep"][0]["stop_id"]
+
+    remove_res = client.delete(f"/api/plans/{plan['id']}/stops/{stop_id}")
+    assert remove_res.status_code == 200
+    assert "Test Rep" not in remove_res.json()["routes"]
+
+
+def test_plans_remove_stop_404s_for_an_unknown_stop(client):
+    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
+    plan = create_res.json()
+
+    res = client.delete(f"/api/plans/{plan['id']}/stops/999")
+    assert res.status_code == 404

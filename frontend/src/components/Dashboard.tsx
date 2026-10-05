@@ -1,23 +1,107 @@
 import { useEffect, useMemo, useState } from 'react'
-import { fetchAccountRecommendations } from '../api'
+import { fetchAccountRecommendations, updateAccountOverride } from '../api'
 import { downloadCsv } from '../csv'
 import { ACTION_ORDER, compareByKey, type SortKey } from '../sortUtils'
 import type { AccountRecommendation, RecommendationAction } from '../types'
+import { GradeBadge } from './ui/GradeBadge'
+import { Button } from './ui/Button'
+import { EmptyState } from './ui/EmptyState'
+import { sortRepNames } from '../repOrder'
 
 const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
   { key: 'account_name', header: 'Account' },
+  { key: 'grade', header: 'Grade' },
+  { key: 'grade_action', header: 'Action' },
+  { key: 'monthly_sales', header: 'Monthly Sales (5 mo avg)' },
+  { key: 'street_address', header: 'Address' },
   { key: 'city', header: 'City' },
   { key: 'rep_name', header: 'Rep' },
   { key: 'avg_sale_per_stop', header: 'Avg $/Stop' },
+  { key: 'last_year_sales', header: 'Last Year Sales' },
   { key: 'zero_sale_rate', header: 'Zero-Sale Rate' },
   { key: 'avg_dwell_minutes', header: 'Avg Dwell (min)' },
   { key: 'visits_in_window', header: 'Visits' },
   { key: 'recommendation', header: 'Status' },
   { key: 'next_visit_due', header: 'Next Due' },
+  { key: 'override_interval_days', header: 'Pinned Interval (days)' },
   { key: 'reason', header: 'Why' },
 ]
 
+// Specification 3.2.2's weekday pin -- 0=Monday..6=Sunday, matching
+// Python's date.weekday(). Stored/returned only; not enforced by route
+// generation yet (see AccountRecommendation.override_weekday_enforced).
+const WEEKDAY_OPTIONS = [
+  { value: '', label: 'No day pin' },
+  { value: '0', label: 'Monday' },
+  { value: '1', label: 'Tuesday' },
+  { value: '2', label: 'Wednesday' },
+  { value: '3', label: 'Thursday' },
+  { value: '4', label: 'Friday' },
+  { value: '5', label: 'Saturday' },
+  { value: '6', label: 'Sunday' },
+]
+
+function OverrideCell({
+  row,
+  onSaved,
+}: {
+  row: AccountRecommendation
+  onSaved: (accountId: number, overrideIntervalDays: number | null, overrideWeekday: number | null) => void
+}) {
+  const [days, setDays] = useState(row.override_interval_days !== null ? String(row.override_interval_days) : '')
+  const [weekday, setWeekday] = useState(row.override_weekday !== null ? String(row.override_weekday) : '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function save() {
+    setSaving(true)
+    setError(null)
+    const overrideIntervalDays = days.trim() ? Number(days) : null
+    const overrideWeekday = weekday.trim() ? Number(weekday) : null
+    try {
+      await updateAccountOverride(row.account_id, {
+        override_interval_days: overrideIntervalDays,
+        override_weekday: overrideWeekday,
+      })
+      onSaved(row.account_id, overrideIntervalDays, overrideWeekday)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="override-cell">
+      <input
+        type="number"
+        min={1}
+        placeholder="days"
+        value={days}
+        onChange={(e) => setDays(e.target.value)}
+        aria-label={`Pinned interval days for ${row.account_name}`}
+      />
+      <select
+        value={weekday}
+        onChange={(e) => setWeekday(e.target.value)}
+        aria-label={`Pinned weekday for ${row.account_name}`}
+      >
+        {WEEKDAY_OPTIONS.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+      <Button variant="primary" onClick={save} disabled={saving}>
+        {saving ? 'Saving...' : 'Pin'}
+      </Button>
+      {error && <span className="override-error">{error}</span>}
+    </div>
+  )
+}
+
 const ACTION_LABELS: Record<RecommendationAction, string> = {
+  on_demand: 'On-Demand Only',
   review: 'Needs Review',
   increase_frequency: 'Increase Frequency',
   maintain: 'On Target',
@@ -26,9 +110,11 @@ const ACTION_LABELS: Record<RecommendationAction, string> = {
 
 const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: string }[] = [
   { key: 'recommendation', label: 'Status', ascLabel: 'Needs Review First', descLabel: 'On Target First' },
+  { key: 'grade', label: 'Grade', ascLabel: 'A First', descLabel: 'D First' },
   { key: 'account_name', label: 'Account Name', ascLabel: 'A to Z', descLabel: 'Z to A' },
   { key: 'rep_name', label: 'Rep', ascLabel: 'A to Z', descLabel: 'Z to A' },
   { key: 'avg_sale_per_stop', label: 'Avg $ / Stop', ascLabel: 'Low to High', descLabel: 'High to Low' },
+  { key: 'last_year_sales', label: 'Last Year Sales', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'zero_sale_rate', label: 'Zero-Sale Rate', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'avg_dwell_minutes', label: 'Avg Dwell Time', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'visits_in_window', label: 'Visits', ascLabel: 'Low to High', descLabel: 'High to Low' },
@@ -43,7 +129,7 @@ function sortOptionFor(key: SortKey) {
 // (matches the initial dashboard view); everything else defaults to
 // highest/most-relevant first.
 function defaultDirectionFor(key: SortKey): boolean {
-  return key === 'recommendation' || key === 'next_visit_due'
+  return key === 'recommendation' || key === 'next_visit_due' || key === 'grade'
 }
 
 function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
@@ -54,7 +140,10 @@ function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
 // Appending a local midnight time avoids the classic off-by-one-day bug
 // where `new Date('2026-09-15')` parses as UTC midnight and displays as
 // the previous day in negative UTC offsets.
-function formatDate(iso: string): string {
+function formatDate(iso: string | null): string {
+  // Null for Call Only / Drop accounts -- no standing schedule, so there
+  // is no next-due date to show.
+  if (!iso) return 'No route stop'
   return new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
@@ -69,12 +158,21 @@ function Badge({ action }: { action: RecommendationAction }) {
   return <span className={`badge badge-${action}`}>{ACTION_LABELS[action]}</span>
 }
 
+const GRADE_FILTER_OPTIONS = [
+  { value: 'all', label: 'All Grades' },
+  { value: 'A', label: 'A · Grow (weekly)' },
+  { value: 'B', label: 'B · Maintain (bi-weekly)' },
+  { value: 'C', label: 'C · Monitor (monthly)' },
+  { value: 'D', label: 'D · Call Only / Drop' },
+]
+
 export function Dashboard() {
   const [data, setData] = useState<AccountRecommendation[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [repFilter, setRepFilter] = useState<string>('all')
   const [actionFilter, setActionFilter] = useState<string>('all')
+  const [gradeFilter, setGradeFilter] = useState<string>('all')
   const [lookbackDays, setLookbackDays] = useState(90)
   // Default: worst-off accounts first (Needs Review, then Below Target...)
   // so a manager sees what needs attention without scrolling past 100+
@@ -135,14 +233,13 @@ export function Dashboard() {
 
   const reps = useMemo(() => {
     if (!data) return []
-    return Array.from(new Set(data.map((r) => r.rep_name))).sort()
+    return sortRepNames(Array.from(new Set(data.map((r) => r.rep_name))))
   }, [data])
 
   const summary = useMemo(() => {
     if (!data || data.length === 0) return null
     const totalAccounts = data.length
     const avgSale = data.reduce((sum, r) => sum + r.avg_sale_per_stop, 0) / totalAccounts
-    const avgDwell = data.reduce((sum, r) => sum + r.avg_dwell_minutes, 0) / totalAccounts
     const counts = ACTION_ORDER.reduce(
       (acc, action) => {
         acc[action] = data.filter((r) => r.recommendation === action).length
@@ -150,7 +247,9 @@ export function Dashboard() {
       },
       {} as Record<RecommendationAction, number>,
     )
-    return { totalAccounts, avgSale, avgDwell, counts }
+    const onRoutes = data.filter((r) => r.grade && r.grade !== 'D').length
+    const offRoutes = data.filter((r) => r.grade === 'D').length
+    return { totalAccounts, avgSale, counts, onRoutes, offRoutes }
   }, [data])
 
   const filtered = useMemo(() => {
@@ -158,6 +257,7 @@ export function Dashboard() {
     let rows = data
     if (repFilter !== 'all') rows = rows.filter((r) => r.rep_name === repFilter)
     if (actionFilter !== 'all') rows = rows.filter((r) => r.recommendation === actionFilter)
+    if (gradeFilter !== 'all') rows = rows.filter((r) => r.grade === gradeFilter)
     if (search.trim()) {
       const q = search.trim().toLowerCase()
       rows = rows.filter(
@@ -174,6 +274,7 @@ export function Dashboard() {
     data,
     repFilter,
     actionFilter,
+    gradeFilter,
     search,
     sortKey,
     sortAsc,
@@ -191,20 +292,44 @@ export function Dashboard() {
     }
   }
 
+  function handleOverrideSaved(
+    accountId: number,
+    overrideIntervalDays: number | null,
+    overrideWeekday: number | null,
+  ) {
+    setData(
+      (prev) =>
+        prev?.map((r) =>
+          r.account_id === accountId
+            ? {
+                ...r,
+                override_interval_days: overrideIntervalDays,
+                override_weekday: overrideWeekday,
+                effective_interval_days: overrideIntervalDays ?? r.effective_interval_days,
+                recommended_visit_interval_days: overrideIntervalDays ?? r.recommended_visit_interval_days,
+              }
+            : r,
+        ) ?? null,
+    )
+  }
+
   if (error) {
     return (
-      <div className="dashboard-empty">
-        <p>Could not load recommendations: {error}</p>
-        <p className="dashboard-hint">
-          Is the backend running and seeded? See README for <code>docker compose up</code> and{' '}
-          <code>python -m app.db.seed</code>.
-        </p>
-      </div>
+      <EmptyState
+        tone="error"
+        title={`Could not load recommendations: ${error}`}
+        hint={
+          <>
+            Is the backend running and seeded? See README for <code>docker compose up</code> and{' '}
+            <code>python -m app.db.seed</code>.
+          </>
+        }
+      />
     )
   }
 
   if (!data) {
-    return <div className="dashboard-empty">Loading recommendations...</div>
+    return <EmptyState icon="list" title="Loading recommendations..." />
   }
 
   return (
@@ -219,17 +344,17 @@ export function Dashboard() {
             <span className="card-value">${summary.avgSale.toFixed(0)}</span>
             <span className="card-label">Avg $ / Stop (target $120)</span>
           </div>
-          <div className="card">
-            <span className="card-value">{summary.avgDwell.toFixed(0)}m</span>
-            <span className="card-label">Avg Dwell Time</span>
+          <div className="card card-good">
+            <span className="card-value">{summary.onRoutes}</span>
+            <span className="card-label">On routes (grades A-C)</span>
           </div>
           <div className="card card-alert">
-            <span className="card-value">{summary.counts.review}</span>
-            <span className="card-label">Need Review</span>
+            <span className="card-value">{summary.offRoutes}</span>
+            <span className="card-label">Call Only / Drop (grade D)</span>
           </div>
-          <div className="card card-good">
-            <span className="card-value">{summary.counts.increase_frequency}</span>
-            <span className="card-label">Increase Frequency</span>
+          <div className="card">
+            <span className="card-value">{summary.counts.review}</span>
+            <span className="card-label">Mostly zero-sale stops</span>
           </div>
         </div>
       )}
@@ -259,6 +384,13 @@ export function Dashboard() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        <select value={gradeFilter} onChange={(e) => setGradeFilter(e.target.value)} aria-label="Filter by grade">
+          {GRADE_FILTER_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
         <select value={actionFilter} onChange={(e) => setActionFilter(e.target.value)}>
           <option value="all">All Recommendations</option>
           {ACTION_ORDER.map((action) => (
@@ -274,13 +406,13 @@ export function Dashboard() {
             </option>
           ))}
         </select>
-        <button
+        <Button
           className="export-button"
           onClick={() => downloadCsv('keel-farms-accounts.csv', filtered, CSV_COLUMNS)}
           disabled={filtered.length === 0}
         >
           Export CSV
-        </button>
+        </Button>
       </div>
 
       <div className="sort-controls">
@@ -297,13 +429,13 @@ export function Dashboard() {
               </option>
             ))}
           </select>
-          <button className="sort-direction-toggle" onClick={cyclePrimaryDirection}>
+          <Button variant="ghost" onClick={cyclePrimaryDirection}>
             {sortKey === 'recommendation'
               ? `${ACTION_LABELS[ACTION_ORDER[statusPinIndex]]} First`
               : sortAsc
                 ? sortOptionFor(sortKey).ascLabel
                 : sortOptionFor(sortKey).descLabel}
-          </button>
+          </Button>
         </div>
         <div className="sort-row">
           <label htmlFor="sort-then-by">Then by</label>
@@ -320,13 +452,13 @@ export function Dashboard() {
             ))}
           </select>
           {secondaryKey !== 'none' && (
-            <button className="sort-direction-toggle" onClick={cycleSecondaryDirection}>
+            <Button variant="ghost" onClick={cycleSecondaryDirection}>
               {secondaryKey === 'recommendation'
                 ? `${ACTION_LABELS[ACTION_ORDER[secondaryStatusPinIndex]]} First`
                 : secondaryAsc
                   ? sortOptionFor(secondaryKey).ascLabel
                   : sortOptionFor(secondaryKey).descLabel}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -339,6 +471,10 @@ export function Dashboard() {
                 Account
                 <SortArrow active={sortKey === 'account_name'} asc={sortAsc} />
               </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('grade')}>
+                Grade
+                <SortArrow active={sortKey === 'grade'} asc={sortAsc} />
+              </th>
               <th className="nowrap">City</th>
               <th className="sortable nowrap" onClick={() => toggleSort('rep_name')}>
                 Rep
@@ -347,6 +483,10 @@ export function Dashboard() {
               <th className="sortable nowrap" onClick={() => toggleSort('avg_sale_per_stop')}>
                 Avg $/Stop
                 <SortArrow active={sortKey === 'avg_sale_per_stop'} asc={sortAsc} />
+              </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('last_year_sales')}>
+                Last Year
+                <SortArrow active={sortKey === 'last_year_sales'} asc={sortAsc} />
               </th>
               <th className="sortable nowrap" onClick={() => toggleSort('zero_sale_rate')}>
                 Zero-Sale
@@ -368,6 +508,7 @@ export function Dashboard() {
                 Next Due
                 <SortArrow active={sortKey === 'next_visit_due'} asc={sortAsc} />
               </th>
+              <th className="nowrap">Pin Cadence</th>
               <th>Why</th>
             </tr>
           </thead>
@@ -375,17 +516,29 @@ export function Dashboard() {
             {filtered.map((row) => (
               <tr key={row.account_id}>
                 <td>{row.account_name}</td>
+                <td className="nowrap">
+                  <GradeBadge grade={row.grade} action={row.grade_action} />
+                </td>
                 <td className="nowrap">{row.city}</td>
                 <td className="nowrap">{row.rep_name}</td>
                 <td className="nowrap">${row.avg_sale_per_stop.toFixed(0)}</td>
+                <td className="nowrap">
+                  {row.last_year_sales !== null ? `$${Math.round(row.last_year_sales).toLocaleString()}` : '--'}
+                </td>
                 <td className="nowrap">{(row.zero_sale_rate * 100).toFixed(0)}%</td>
-                <td className="nowrap">{row.avg_dwell_minutes.toFixed(0)}</td>
+                <td className="nowrap">{row.avg_dwell_minutes !== null ? row.avg_dwell_minutes.toFixed(0) : '--'}</td>
                 <td className="nowrap">{row.visits_in_window}</td>
                 <td className="nowrap">
                   <Badge action={row.recommendation} />
                 </td>
                 <td className="nowrap">{formatDate(row.next_visit_due)}</td>
-                <td className="reason-cell">{row.reason}</td>
+                <td className="nowrap">
+                  <OverrideCell row={row} onSaved={handleOverrideSaved} />
+                </td>
+                <td className="reason-cell">
+                  <div>{row.grade_reason}</div>
+                  <div className="reason-detail">{row.reason}</div>
+                </td>
               </tr>
             ))}
           </tbody>

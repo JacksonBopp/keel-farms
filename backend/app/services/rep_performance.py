@@ -46,6 +46,7 @@ def rep_performance(db: Session, as_of: date | None = None, lookback_days: int =
                     "zero_sale_rate": None,
                     "avg_dwell_minutes": None,
                     "total_revenue": 0.0,
+                    "new_pods_count": 0,
                 }
             )
             continue
@@ -53,7 +54,8 @@ def rep_performance(db: Session, as_of: date | None = None, lookback_days: int =
         sale_amounts = [v.sale_amount for v in recent_visits]
         avg_sale = sum(sale_amounts) / len(sale_amounts)
         zero_rate = sum(1 for s in sale_amounts if s == 0) / len(sale_amounts)
-        avg_dwell = sum(v.dwell_minutes for v in recent_visits) / len(recent_visits)
+        known_dwells = [v.dwell_minutes for v in recent_visits if v.dwell_minutes is not None]
+        avg_dwell = sum(known_dwells) / len(known_dwells) if known_dwells else None
 
         results.append(
             {
@@ -63,8 +65,12 @@ def rep_performance(db: Session, as_of: date | None = None, lookback_days: int =
                 "accounts_visited": len({v.account_id for v in recent_visits}),
                 "avg_sale_per_stop": round(avg_sale, 2),
                 "zero_sale_rate": round(zero_rate, 2),
-                "avg_dwell_minutes": round(avg_dwell, 1),
+                "avg_dwell_minutes": round(avg_dwell, 1) if avg_dwell is not None else None,
                 "total_revenue": round(sum(sale_amounts), 2),
+                # Specification 2.3.1 -- counted over the same lookback
+                # window as the rest of this rep's numbers, not broken out
+                # by week yet (that's a fast-follow, not built here).
+                "new_pods_count": sum(1 for v in recent_visits if v.is_new_pod),
             }
         )
 

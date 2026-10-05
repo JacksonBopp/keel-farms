@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { fetchRepPerformance } from '../api'
 import { downloadCsv } from '../csv'
 import type { RepPerformance } from '../types'
+import { Button } from './ui/Button'
+import { EmptyState } from './ui/EmptyState'
 
 const TIME_WINDOW_OPTIONS = [
   { label: 'Last 30 days', value: 30 },
@@ -23,10 +25,12 @@ type SortKey =
   | 'zero_sale_rate'
   | 'avg_dwell_minutes'
   | 'total_revenue'
+  | 'new_pods_count'
 
 const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: string }[] = [
   { key: 'avg_sale_per_stop', label: 'Avg $ / Stop', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'total_revenue', label: 'Total Revenue', ascLabel: 'Low to High', descLabel: 'High to Low' },
+  { key: 'new_pods_count', label: 'New PODs', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'accounts_visited', label: 'Accounts Visited', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'visits_in_window', label: 'Visits', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'zero_sale_rate', label: 'Zero-Sale Rate', ascLabel: 'Low to High', descLabel: 'High to Low' },
@@ -70,6 +74,7 @@ const CSV_COLUMNS: { key: keyof RepPerformance; header: string }[] = [
   { key: 'zero_sale_rate', header: 'Zero-Sale Rate' },
   { key: 'avg_dwell_minutes', header: 'Avg Dwell (min)' },
   { key: 'total_revenue', header: 'Total Revenue' },
+  { key: 'new_pods_count', header: 'New PODs' },
 ]
 
 export function RepPerformanceView() {
@@ -114,15 +119,11 @@ export function RepPerformanceView() {
   }, [data, sortKey, sortAsc])
 
   if (error) {
-    return (
-      <div className="dashboard-empty">
-        <p>Could not load rep performance: {error}</p>
-      </div>
-    )
+    return <EmptyState tone="error" title={`Could not load rep performance: ${error}`} />
   }
 
   if (!data) {
-    return <div className="dashboard-empty">Loading rep performance...</div>
+    return <EmptyState icon="bar-chart" title="Loading rep performance..." />
   }
 
   return (
@@ -141,13 +142,13 @@ export function RepPerformanceView() {
             </option>
           ))}
         </select>
-        <button
+        <Button
           className="export-button"
           onClick={() => downloadCsv('keel-farms-rep-performance.csv', sorted, CSV_COLUMNS)}
           disabled={sorted.length === 0}
         >
           Export CSV
-        </button>
+        </Button>
       </div>
 
       <div className="sort-controls">
@@ -164,9 +165,9 @@ export function RepPerformanceView() {
               </option>
             ))}
           </select>
-          <button className="sort-direction-toggle" onClick={() => setSortAsc((prev) => !prev)}>
+          <Button variant="ghost" onClick={() => setSortAsc((prev) => !prev)}>
             {sortAsc ? sortOptionFor(sortKey).ascLabel : sortOptionFor(sortKey).descLabel}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -203,6 +204,10 @@ export function RepPerformanceView() {
                 Total Revenue
                 <SortArrow active={sortKey === 'total_revenue'} asc={sortAsc} />
               </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('new_pods_count')}>
+                New PODs
+                <SortArrow active={sortKey === 'new_pods_count'} asc={sortAsc} />
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -222,6 +227,7 @@ export function RepPerformanceView() {
                   {rep.avg_dwell_minutes !== null ? rep.avg_dwell_minutes.toFixed(0) : '--'}
                 </td>
                 <td className="nowrap">${rep.total_revenue.toFixed(0)}</td>
+                <td className="nowrap">{rep.new_pods_count}</td>
               </tr>
             ))}
           </tbody>

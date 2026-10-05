@@ -5,13 +5,16 @@ import { ChatSummary } from './components/ChatSummary'
 import { Dashboard } from './components/Dashboard'
 import { DataSourcesView } from './components/DataSourcesView'
 import { MapView } from './components/MapView'
+import { PlanView } from './components/PlanView'
 import { ProspectsView } from './components/ProspectsView'
 import { RepPerformanceView } from './components/RepPerformanceView'
 import { RoutesView } from './components/RoutesView'
+import { Icon, type IconName } from './components/ui/Icon'
 
 type Tab =
   | 'accounts'
   | 'routes'
+  | 'plan'
   | 'prospects'
   | 'map'
   | 'performance'
@@ -22,6 +25,7 @@ type Tab =
 const ALL_TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
   { key: 'routes', label: 'Routes' },
+  { key: 'plan', label: 'Plan' },
   { key: 'prospects', label: 'Prospects' },
   { key: 'map', label: 'Map' },
   { key: 'performance', label: 'Performance' },
@@ -39,6 +43,40 @@ const ALL_TABS: { key: Tab; label: string }[] = [
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
 const TABS = DEMO_MODE ? ALL_TABS.filter((t) => t.key !== 'assistant') : ALL_TABS
 
+// Grouped to match the actual business narrative (accounts -> routes ->
+// a manager-editable plan, then growth and insight views) instead of one
+// flat, undifferentiated row of 8 tabs. Filtered against TABS below so
+// demo mode still hides Assistant exactly as before.
+const NAV_GROUPS: { label: string; tabs: { key: Tab; icon: IconName }[] }[] = [
+  {
+    label: 'Operate',
+    tabs: [
+      { key: 'accounts', icon: 'list' },
+      { key: 'routes', icon: 'route' },
+      { key: 'plan', icon: 'clipboard' },
+    ],
+  },
+  {
+    label: 'Grow',
+    tabs: [
+      { key: 'prospects', icon: 'trending-up' },
+      { key: 'activations', icon: 'zap' },
+      { key: 'data-sources', icon: 'search' },
+    ],
+  },
+  {
+    label: 'Insights',
+    tabs: [
+      { key: 'map', icon: 'map-pin' },
+      { key: 'performance', icon: 'bar-chart' },
+    ],
+  },
+  {
+    label: 'Assistant',
+    tabs: [{ key: 'assistant', icon: 'message-circle' }],
+  },
+]
+
 // Free-tier hosts (Render) spin the backend down after idling and take
 // up to ~50s to wake it back up on the next request -- retrying here
 // means a client opening a cold demo link sees "waking up," not a dead
@@ -52,6 +90,7 @@ const HEALTH_CHECK_INTERVAL_MS = 4000
 function App() {
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking')
   const [tab, setTab] = useState<Tab>('accounts')
+  const [sidebarOpen, setSidebarOpen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -77,59 +116,101 @@ function App() {
     }
   }, [])
 
+  const visibleGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    tabs: group.tabs.filter((t) => TABS.some((visible) => visible.key === t.key)),
+  })).filter((group) => group.tabs.length > 0)
+
+  const labelFor = (key: Tab) => TABS.find((t) => t.key === key)?.label ?? key
+
   return (
-    <main>
-      <header className="app-header">
-        <div className="brand">
-          <span className="brand-logo-wrap">
-            <img src="/keel-farms-logo.webp" alt="Keel Farms" className="brand-logo" />
-          </span>
-          <h1>Keel Farms: Sales &amp; Delivery Routing Assistant</h1>
-        </div>
-        <span className={`status-pill status-${apiStatus}`}>Backend: {apiStatus}</span>
-      </header>
-      {apiStatus === 'online' ? (
+    <div className="app-shell">
+      {apiStatus === 'online' && (
         <>
-          <nav className="tabs">
-            {TABS.map((t) => (
-              <button
-                key={t.key}
-                className={tab === t.key ? 'tab-active' : ''}
-                onClick={() => setTab(t.key)}
-              >
-                {t.label}
-              </button>
+          <button
+            className="sidebar-toggle"
+            onClick={() => setSidebarOpen((open) => !open)}
+            aria-label={sidebarOpen ? 'Close navigation' : 'Open navigation'}
+            aria-expanded={sidebarOpen}
+          >
+            <Icon name={sidebarOpen ? 'x' : 'menu'} />
+          </button>
+          <div
+            className={`sidebar-scrim${sidebarOpen ? ' sidebar-scrim-open' : ''}`}
+            onClick={() => setSidebarOpen(false)}
+          />
+          <nav className={`sidebar${sidebarOpen ? ' sidebar-open' : ''}`}>
+            {visibleGroups.map((group) => (
+              <div className="nav-group" key={group.label}>
+                <div className="nav-group-label">{group.label}</div>
+                {group.tabs.map((t) => (
+                  <button
+                    key={t.key}
+                    className={tab === t.key ? 'nav-item nav-item-active' : 'nav-item'}
+                    onClick={() => {
+                      setTab(t.key)
+                      setSidebarOpen(false)
+                    }}
+                  >
+                    <Icon name={t.icon} />
+                    {labelFor(t.key)}
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
-          {tab === 'accounts' && <Dashboard />}
-          {tab === 'routes' && <RoutesView />}
-          {tab === 'prospects' && <ProspectsView />}
-          {tab === 'map' && <MapView />}
-          {tab === 'performance' && <RepPerformanceView />}
-          {tab === 'activations' && <ActivationsView />}
-          {tab === 'data-sources' && <DataSourcesView />}
-          {tab === 'assistant' && <ChatSummary />}
         </>
-      ) : apiStatus === 'checking' ? (
-        <div className="dashboard-empty">
-          <p>{DEMO_MODE ? 'Waking up the demo server...' : 'Connecting to backend...'}</p>
-          {DEMO_MODE && (
-            <p className="dashboard-hint">
-              This can take up to a minute after the demo has been idle -- thanks for your patience.
-            </p>
-          )}
-        </div>
-      ) : (
-        <div className="dashboard-empty">
-          <p>Backend API is offline.</p>
-          <p className="dashboard-hint">
-            {DEMO_MODE
-              ? 'The demo server did not respond in time. Try refreshing the page in a minute.'
-              : 'Start it with `uvicorn app.main:app --reload` in `backend/`.'}
-          </p>
-        </div>
       )}
-    </main>
+
+      <div className="app-content">
+        <header className="app-header">
+          <div className="brand">
+            <span className="brand-logo-wrap">
+              <img src="/keel-farms-logo.webp" alt="Keel Farms" className="brand-logo" />
+            </span>
+            <div className="brand-title">
+              <h1>Keel Farms: Sales &amp; Delivery Routing Assistant</h1>
+              <span className="beta-badge">BETA</span>
+            </div>
+          </div>
+          <span className={`status-pill status-${apiStatus}`}>Backend: {apiStatus}</span>
+        </header>
+
+        <main className="app-main">
+          {apiStatus === 'online' ? (
+            <>
+              {tab === 'accounts' && <Dashboard />}
+              {tab === 'routes' && <RoutesView />}
+              {tab === 'plan' && <PlanView />}
+              {tab === 'prospects' && <ProspectsView />}
+              {tab === 'map' && <MapView />}
+              {tab === 'performance' && <RepPerformanceView />}
+              {tab === 'activations' && <ActivationsView />}
+              {tab === 'data-sources' && <DataSourcesView />}
+              {tab === 'assistant' && <ChatSummary />}
+            </>
+          ) : apiStatus === 'checking' ? (
+            <div className="dashboard-empty">
+              <p>{DEMO_MODE ? 'Waking up the demo server...' : 'Connecting to backend...'}</p>
+              {DEMO_MODE && (
+                <p className="dashboard-hint">
+                  This can take up to a minute after the demo has been idle -- thanks for your patience.
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="dashboard-empty">
+              <p>Backend API is offline.</p>
+              <p className="dashboard-hint">
+                {DEMO_MODE
+                  ? 'The demo server did not respond in time. Try refreshing the page in a minute.'
+                  : 'Start it with `uvicorn app.main:app --reload` in `backend/`.'}
+              </p>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
   )
 }
 

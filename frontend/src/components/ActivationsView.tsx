@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { fetchActivationCandidates } from '../api'
 import { downloadCsv } from '../csv'
 import type { ActivationCandidate } from '../types'
+import { Button } from './ui/Button'
+import { EmptyState } from './ui/EmptyState'
 
 const TIME_WINDOW_OPTIONS = [
   { label: 'Last 30 days', value: 30 },
@@ -42,15 +44,11 @@ export function ActivationsView() {
   }, [lookbackDays])
 
   if (error) {
-    return (
-      <div className="dashboard-empty">
-        <p>Could not load activation candidates: {error}</p>
-      </div>
-    )
+    return <EmptyState tone="error" title={`Could not load activation candidates: ${error}`} />
   }
 
   if (!data) {
-    return <div className="dashboard-empty">Loading activation candidates...</div>
+    return <EmptyState icon="zap" title="Loading activation candidates..." />
   }
 
   return (
@@ -71,19 +69,21 @@ export function ActivationsView() {
             </option>
           ))}
         </select>
-        <button
+        <Button
           className="export-button"
           onClick={() => downloadCsv('keel-farms-activation-candidates.csv', data, CSV_COLUMNS)}
           disabled={data.length === 0}
         >
           Export CSV
-        </button>
+        </Button>
       </div>
 
       {data.length === 0 ? (
-        <p className="dashboard-hint">
-          No cluster of accounts currently meets the minimum size for an activation candidate.
-        </p>
+        <EmptyState
+          icon="zap"
+          title="No activation candidates yet"
+          hint="No cluster of accounts currently meets the minimum size for an activation candidate."
+        />
       ) : (
         <ol className="route-list activation-list">
           {data.map((candidate, i) => (

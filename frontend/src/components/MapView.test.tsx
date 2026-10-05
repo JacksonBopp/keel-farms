@@ -28,6 +28,17 @@ function account(overrides: Partial<AccountRecommendation>): AccountRecommendati
     reason: 'Needs review.',
     recommended_visit_interval_days: 30,
     next_visit_due: '2026-10-01',
+    override_interval_days: null,
+    override_weekday: null,
+    effective_interval_days: 30,
+    override_weekday_enforced: false,
+    street_address: null,
+    last_year_sales: null,
+    grade: 'C',
+    grade_action: 'Monitor',
+    service_frequency: 'Monthly',
+    monthly_sales: 100,
+    grade_reason: 'Grade C: $100/month.',
     ...overrides,
   }
 }
@@ -40,6 +51,10 @@ function prospect(overrides: Partial<Prospect>): Prospect {
     city: 'Dover',
     latitude: 28.2,
     longitude: -82.3,
+    street_address: null,
+    license_series: null,
+    chain: null,
+    miles_from_home: 20,
     nearby_high_performer_count: 2,
     nearest_existing_stop_miles: 3,
     tier: 'high_potential',
@@ -88,6 +103,43 @@ describe('MapView', () => {
 
     // Redrawn with just the home base marker.
     await waitFor(() => expect(leafletMock.circleMarkerCalls.length).toBe(1))
+  })
+
+  it('toggles a status category off and back on from its legend entry', async () => {
+    mockedFetchAccounts.mockResolvedValue([
+      account({ account_id: 1, recommendation: 'review' }),
+      account({ account_id: 2, recommendation: 'below_target' }),
+    ])
+    mockedFetchProspects.mockResolvedValue([])
+    render(<MapView />)
+    await waitFor(() => expect(leafletMock.circleMarkerCalls.length).toBeGreaterThanOrEqual(3))
+    leafletMock.reset()
+
+    const needsReview = screen.getByRole('button', { name: /needs review/i })
+    expect(needsReview).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(needsReview)
+
+    // Home base + the below-target account; the review account is hidden.
+    await waitFor(() => expect(leafletMock.circleMarkerCalls.length).toBe(2))
+    expect(needsReview).toHaveAttribute('aria-pressed', 'false')
+    expect(leafletMock.circleMarkerCalls.some((c) => c.opts.color === '#dc2626')).toBe(false)
+
+    leafletMock.reset()
+    await userEvent.click(needsReview)
+    await waitFor(() => expect(leafletMock.circleMarkerCalls.some((c) => c.opts.color === '#dc2626')).toBe(true))
+  })
+
+  it('starts with low-signal prospects hidden', async () => {
+    mockedFetchAccounts.mockResolvedValue([])
+    mockedFetchProspects.mockResolvedValue([prospect({ tier: 'low_signal' })])
+    render(<MapView />)
+
+    const lowSignal = await screen.findByRole('button', { name: /low signal/i })
+    expect(lowSignal).toHaveAttribute('aria-pressed', 'false')
+    expect(leafletMock.circleMarkerCalls.some((c) => c.opts.dashArray)).toBe(false)
+
+    await userEvent.click(lowSignal)
+    await waitFor(() => expect(leafletMock.circleMarkerCalls.some((c) => c.opts.dashArray)).toBe(true))
   })
 
   it('shows an error message when the data fails to load', async () => {

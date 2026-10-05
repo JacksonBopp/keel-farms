@@ -18,26 +18,39 @@ function account(overrides: Partial<AccountRecommendation>): AccountRecommendati
     reason: '',
     recommended_visit_interval_days: 14,
     next_visit_due: '2026-09-10',
+    override_interval_days: null,
+    override_weekday: null,
+    effective_interval_days: 14,
+    override_weekday_enforced: false,
+    street_address: null,
+    last_year_sales: null,
+    grade: 'C',
+    grade_action: 'Monitor',
+    service_frequency: 'Monthly',
+    monthly_sales: 100,
+    grade_reason: 'Grade C: $100/month.',
     ...overrides,
   }
 }
 
 describe('statusRank', () => {
-  it('ranks in severity order (review worst) when nothing is pinned', () => {
+  it('ranks in severity order (on_demand worst) when nothing is pinned', () => {
     const ranks = ACTION_ORDER.map((action) => statusRank(action, 0))
-    expect(ranks).toEqual([0, 1, 2, 3])
+    expect(ranks).toEqual(ACTION_ORDER.map((_, i) => i))
   })
 
   it('pinning a category moves it to rank 0 and wraps the rest in order', () => {
-    // Pin 'maintain' (index 2) to the front.
+    // Pin 'maintain' to the front; the rest keep their normal severity
+    // order, wrapping around after increase_frequency.
     const pinIndex = ACTION_ORDER.indexOf('maintain')
     const ranked = [...ACTION_ORDER].sort(
       (a, b) => statusRank(a, pinIndex) - statusRank(b, pinIndex),
     )
-    expect(ranked).toEqual(['maintain', 'increase_frequency', 'review', 'below_target'])
+    const rotated = [...ACTION_ORDER.slice(pinIndex), ...ACTION_ORDER.slice(0, pinIndex)]
+    expect(ranked).toEqual(rotated)
   })
 
-  it('cycling through all 4 pin indices covers every category as the front', () => {
+  it('cycling through all pin indices covers every category as the front', () => {
     const fronts = ACTION_ORDER.map((_, pinIndex) => {
       const sorted = [...ACTION_ORDER].sort(
         (a, b) => statusRank(a, pinIndex) - statusRank(b, pinIndex),
@@ -82,7 +95,7 @@ describe('compareByKey', () => {
 
   it('full sort matches severity order for every recommendation category', () => {
     const rows: AccountRecommendation[] = (
-      ['maintain', 'review', 'increase_frequency', 'below_target'] as RecommendationAction[]
+      ['maintain', 'review', 'increase_frequency', 'below_target', 'on_demand'] as RecommendationAction[]
     ).map((recommendation) => account({ recommendation }))
     const sorted = [...rows].sort((a, b) => compareByKey(a, b, 'recommendation', true, 0))
     expect(sorted.map((r) => r.recommendation)).toEqual(ACTION_ORDER)

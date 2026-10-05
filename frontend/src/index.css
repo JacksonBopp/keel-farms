@@ -18,6 +18,22 @@
   --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, Consolas, monospace;
 
+  /* Spacing/radius/elevation scale -- shared by every component below
+     instead of one-off pixel values per view. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --shadow-sm: rgba(43, 32, 24, 0.08) 0 1px 2px;
+  --shadow-md: rgba(43, 32, 24, 0.12) 0 8px 24px -6px;
+  --focus-ring: 0 0 0 3px rgba(201, 138, 31, 0.35);
+  --sidebar-width: 232px;
+
   font: 15px/145% var(--sans);
   letter-spacing: 0.1px;
   color-scheme: light dark;
@@ -42,6 +58,9 @@
     --social-bg: rgba(47, 48, 58, 0.5);
     --shadow:
       rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
+    --shadow-sm: rgba(0, 0, 0, 0.3) 0 1px 2px;
+    --shadow-md: rgba(0, 0, 0, 0.4) 0 8px 24px -6px;
+    --focus-ring: 0 0 0 3px rgba(242, 193, 78, 0.35);
   }
 
   #social .button-icon {
@@ -49,25 +68,180 @@
   }
 }
 
+/* Zero custom focus styling existed before this pass -- every
+   interactive element now gets a visible, on-brand ring instead of
+   relying on (or losing) the browser default. :focus-visible only, so
+   a mouse click doesn't show a ring, matching modern browser defaults. */
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
+}
+
+/* Visually hidden but still announced by screen readers -- used to give
+   icon-adjacent state (e.g. the lock icon on a Plan stop) a text
+   equivalent without cluttering the visible layout. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 #root {
-  width: 1280px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: left;
-  border-inline: 1px solid var(--border);
   min-height: 100svh;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
 }
 
-main {
-  padding: 20px 32px 48px;
+/* App shell: a fixed sidebar + content column, replacing the inherited
+   Vite-starter "framed 1280px document" look with something that reads
+   like a real product. Collapses to a top drawer under 900px. */
+.app-shell {
+  display: flex;
+  min-height: 100svh;
+  width: 100%;
+}
+
+.app-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-main {
+  flex: 1;
+  padding: var(--space-5) var(--space-6) var(--space-6);
+  max-width: 1400px;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 @media (max-width: 640px) {
-  main {
-    padding: 16px 16px 32px;
+  .app-main {
+    padding: var(--space-4) var(--space-4) var(--space-5);
+  }
+}
+
+.sidebar {
+  width: var(--sidebar-width);
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+  padding: var(--space-4) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow-y: auto;
+}
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-group-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+  opacity: 0.6;
+  padding: 0 var(--space-2);
+  margin-bottom: 2px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  padding: 8px var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.nav-item:hover {
+  background: var(--code-bg);
+  color: var(--text-h);
+}
+
+.nav-item.nav-item-active {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.nav-item svg {
+  flex-shrink: 0;
+}
+
+.sidebar-toggle {
+  display: none;
+  position: fixed;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 20;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text-h);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.sidebar-scrim {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .sidebar-toggle {
+    display: inline-flex;
+  }
+
+  .sidebar {
+    position: fixed;
+    z-index: 20;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    background: var(--bg);
+    box-shadow: var(--shadow-md);
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    padding-top: var(--space-6);
+  }
+
+  .sidebar.sidebar-open {
+    transform: translateX(0);
+  }
+
+  .sidebar-scrim.sidebar-scrim-open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.35);
+    z-index: 15;
+  }
+
+  .app-main {
+    padding-top: var(--space-6);
   }
 }
 
@@ -77,6 +251,18 @@ main {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  z-index: 10;
+}
+
+@media (max-width: 640px) {
+  .app-header {
+    padding: var(--space-3) var(--space-4);
+  }
 }
 
 .brand {
@@ -85,8 +271,27 @@ main {
   gap: 12px;
 }
 
+.brand-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
 .app-header h1 {
-  margin: 12px 0;
+  margin: 0;
+}
+
+.beta-badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  white-space: nowrap;
 }
 
 .brand-logo-wrap {
@@ -136,6 +341,105 @@ main {
   color: var(--text);
   opacity: 0.75;
   margin-top: 4px;
+}
+
+/* Shared action-button system (components/ui/Button.tsx) -- replaces
+   the export-button/ask-button/sort-direction-toggle classes each view
+   used to define separately with one consistent set of variants. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  white-space: nowrap;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #1e1912;
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn-secondary {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text-h);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  padding: 6px 10px;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--code-bg);
+  color: var(--text-h);
+}
+
+.btn-danger {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.4);
+  color: #dc2626;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.18);
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-2);
+  color: var(--text);
+}
+
+.empty-state-icon {
+  color: var(--accent);
+  opacity: 0.8;
+}
+
+.empty-state-error .empty-state-icon {
+  color: #dc2626;
+}
+
+.empty-state-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-h);
+  margin: 0;
+}
+
+.empty-state-hint {
+  font-size: 14px;
+  color: var(--text);
+  opacity: 0.8;
+  max-width: 520px;
 }
 
 .summary-cards {
@@ -222,21 +526,9 @@ main {
   min-width: 200px;
 }
 
+/* Layout-only now -- visual styling comes from .btn/.btn-* (Button.tsx). */
 .export-button {
-  font: inherit;
-  font-size: 13px;
-  padding: 6px 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text-h);
-  cursor: pointer;
   margin-left: auto;
-}
-
-.export-button:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .sort-controls {
@@ -275,17 +567,6 @@ main {
   border-radius: 6px;
   background: var(--bg);
   color: var(--text-h);
-}
-
-.sort-direction-toggle {
-  font: inherit;
-  font-size: 13px;
-  padding: 6px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text-h);
-  cursor: pointer;
 }
 
 .sort-arrow {
@@ -341,6 +622,33 @@ th.sortable:hover {
   color: var(--accent);
 }
 
+.plan-stop-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.plan-add-stop {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.override-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.override-cell input[type='number'] {
+  width: 56px;
+}
+
+.override-error {
+  color: #b91c1c;
+  font-size: 12px;
+}
+
 .badge {
   display: inline-block;
   font-size: 12px;
@@ -348,6 +656,12 @@ th.sortable:hover {
   border-radius: 999px;
   white-space: nowrap;
   border: 1px solid transparent;
+}
+
+.badge-on_demand {
+  background: rgba(87, 83, 78, 0.12);
+  color: #57534e;
+  border-color: rgba(87, 83, 78, 0.3);
 }
 
 .badge-review {
@@ -372,6 +686,45 @@ th.sortable:hover {
   background: rgba(34, 197, 94, 0.12);
   color: #16a34a;
   border-color: rgba(34, 197, 94, 0.3);
+}
+
+/* Sponsor A/B/C/D grades (components/ui/GradeBadge.tsx). A-C get route
+   stops; D (Call Only / Drop) doesn't, so it reads as muted. */
+.badge-grade-A {
+  background: rgba(34, 197, 94, 0.14);
+  color: #15803d;
+  border-color: rgba(34, 197, 94, 0.35);
+  font-weight: 600;
+}
+
+.badge-grade-B {
+  background: rgba(59, 130, 246, 0.12);
+  color: #2563eb;
+  border-color: rgba(59, 130, 246, 0.3);
+}
+
+.badge-grade-C {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.badge-grade-D {
+  background: rgba(87, 83, 78, 0.1);
+  color: #57534e;
+  border-color: rgba(87, 83, 78, 0.25);
+}
+
+.badge-grade-new {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.reason-detail {
+  font-size: 12px;
+  opacity: 0.75;
+  margin-top: 2px;
 }
 
 .tabs {
@@ -452,6 +805,17 @@ th.sortable:hover {
   color: var(--text-h);
 }
 
+.route-stop-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.route-stop-name svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
 .route-stop-distance {
   font-family: var(--mono);
   font-size: 12px;
@@ -527,22 +891,6 @@ th.sortable:hover {
 
 .chat-summary .filters input {
   min-width: 320px;
-}
-
-.ask-button {
-  font: inherit;
-  font-size: 14px;
-  padding: 6px 16px;
-  border: 1px solid var(--accent-border);
-  border-radius: 6px;
-  background: var(--accent-bg);
-  color: var(--accent);
-  cursor: pointer;
-}
-
-.ask-button:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 .chat-answer {
@@ -641,6 +989,51 @@ code {
   gap: 6px;
 }
 
+.route-overflow {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  font-size: 13px;
+}
+
+.route-overflow summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.route-overflow ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.route-day-heading {
+  font-weight: 600;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  margin: 4px 0 6px;
+}
+
+button.map-legend-item {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+button.map-legend-item:hover {
+  border-color: var(--accent);
+}
+
+button.map-legend-item[aria-pressed='false'] {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
 .map-legend-dot {
   display: inline-block;
   width: 10px;
@@ -654,6 +1047,11 @@ code {
 }
 
 .map-container {
+  /* Leaflet's panes/controls use z-index 400-1000; contain them so the
+     map can't paint over the sticky header or the mobile sidebar drawer. */
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
   height: 65vh;
   min-height: 420px;
   width: 100%;

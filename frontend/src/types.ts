@@ -1,20 +1,76 @@
-export type RecommendationAction = 'review' | 'increase_frequency' | 'maintain' | 'below_target'
+export type RecommendationAction = 'review' | 'increase_frequency' | 'maintain' | 'below_target' | 'on_demand'
+
+export type AccountGrade = 'A' | 'B' | 'C' | 'D'
 
 export type AccountRecommendation = {
   account_id: number
   account_name: string
   city: string
-  latitude: number
-  longitude: number
+  street_address: string | null
+  // Null for real accounts imported without a resolved address yet (see
+  // backend/app/db/import_mobisoft.py) -- still shown in every
+  // table/performance view, just not plotted on the map.
+  latitude: number | null
+  longitude: number | null
   rep_name: string
+  // Prior calendar year's QuickBooks revenue; null with no QuickBooks history.
+  last_year_sales: number | null
   avg_sale_per_stop: number
   zero_sale_rate: number
-  avg_dwell_minutes: number
+  // Null when none of the account's recent visits have dwell data (real
+  // Mobisoft-imported visits don't carry it).
+  avg_dwell_minutes: number | null
   visits_in_window: number
+  // The sponsor's own A/B/C/D grading (backend/app/services/grading.py) --
+  // decides visit cadence and whether the account gets a route stop.
+  // Null only for a brand-new account with no visits.
+  grade: AccountGrade | null
+  grade_action: string
+  service_frequency: string
+  monthly_sales: number
+  grade_reason: string
   recommendation: RecommendationAction
   reason: string
-  recommended_visit_interval_days: number
-  next_visit_due: string
+  // Null for on_demand accounts -- no standing schedule, visited only if
+  // the customer specifically asks.
+  recommended_visit_interval_days: number | null
+  next_visit_due: string | null
+  // Specification 3.2.2 -- a manager's pinned override, if any.
+  // effective_interval_days is what actually determined
+  // recommended_visit_interval_days/next_visit_due above; override_weekday
+  // is stored but NOT enforced by route generation (see
+  // override_weekday_enforced, always false today).
+  override_interval_days: number | null
+  override_weekday: number | null
+  effective_interval_days: number | null
+  override_weekday_enforced: boolean
+}
+
+export type PlanStatus = 'draft' | 'approved'
+
+export type RoutePlanStop = {
+  stop_id: number
+  account_id: number
+  account_name: string
+  city: string
+  street_address: string | null
+  latitude: number | null
+  longitude: number | null
+  stop_order: number
+  locked: boolean
+  manually_added: boolean
+}
+
+export type RoutePlanByRep = Record<string, RoutePlanStop[]>
+
+export type RoutePlanDetail = {
+  id: number
+  as_of: string
+  planning_days: number
+  status: PlanStatus
+  created_at: string
+  approved_at: string | null
+  routes: RoutePlanByRep
 }
 
 export type RepPerformance = {
@@ -26,19 +82,33 @@ export type RepPerformance = {
   zero_sale_rate: number | null
   avg_dwell_minutes: number | null
   total_revenue: number
+  // Specification 2.3.1 -- counted over the same lookback window as the
+  // rest of this rep's numbers, not broken out by week yet.
+  new_pods_count: number
 }
 
 export type RouteStop = {
   account_id: number
   account_name: string
   city: string
+  street_address: string | null
   latitude: number
   longitude: number
   days_since_last_visit: number | null
   recommendation: string
+  grade: AccountGrade | null
+  grade_action: string
   reason: string
   distance_from_previous_miles: number
   stop_order: number
+  // Which work day of the planning window (1-based) -- each day is one
+  // out-and-back trip from Keel Farms. Absent on manager plan stops.
+  day?: number
+  day_label?: string // "Thu Oct 1"
+  day_date?: string
+  effective_interval_days: number | null
+  override_weekday: number | null
+  override_weekday_enforced: boolean
 }
 
 export type RepRoute = {
@@ -48,16 +118,26 @@ export type RepRoute = {
   // couldn't be found, in which case the map falls back to straight
   // lines between stops.
   route_geometry: [number, number][] | null
+  // Due stops beyond what the rep's usual work days can hold, lowest
+  // priority first out (see backend/app/services/routing.py).
+  overflow?: RouteStop[]
+  // The rep's schedule as inferred from their check-ins, in plain words.
+  schedule?: string
+  capacity?: number
 }
 
 export type RoutesByRep = Record<string, RepRoute>
 
 export type RepInfo = {
+  id: number
   name: string
   role: string
-  hire_date: string
-  tenure_days: number
-  tenure_label: string
+  // Null for real reps imported without a known hire date (see
+  // backend/app/db/import_mobisoft.py) -- e.g. a confirmed long-tenured
+  // rep whose exact start date isn't known yet.
+  hire_date: string | null
+  tenure_days: number | null
+  tenure_label: string | null
 }
 
 export type ProspectTier = 'high_potential' | 'some_potential' | 'low_signal'
@@ -69,6 +149,12 @@ export type Prospect = {
   city: string
   latitude: number
   longitude: number
+  // From Florida's alcohol license file -- null for the synthetic demo seed.
+  street_address: string | null
+  license_series: string | null
+  // Set when the prospect is a store of a known chain (Publix, Aldi...).
+  chain: string | null
+  miles_from_home: number
   nearby_high_performer_count: number
   nearest_existing_stop_miles: number | null
   tier: ProspectTier

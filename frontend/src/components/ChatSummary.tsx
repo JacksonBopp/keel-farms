@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fetchChatSummary, fetchReps } from '../api'
+import { Button } from './ui/Button'
+import { EmptyState } from './ui/EmptyState'
 
 const DEFAULT_QUESTION = "Summarize what needs the manager's attention this week, in plain language."
 
@@ -98,16 +100,12 @@ export function ChatSummary() {
           onChange={(e) => setQuestion(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && ask()}
         />
-        <button className="ask-button" onClick={ask} disabled={loading}>
+        <Button variant="primary" onClick={ask} disabled={loading}>
           {loading ? 'Thinking...' : 'Ask'}
-        </button>
+        </Button>
       </div>
 
-      {error && (
-        <div className="dashboard-empty">
-          <p>{error}</p>
-        </div>
-      )}
+      {error && <EmptyState tone="error" title={error} />}
 
       {answer && !error && <div className="chat-answer">{answer}</div>}
     </div>

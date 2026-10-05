@@ -1,6 +1,7 @@
 import type { AccountRecommendation, RecommendationAction } from './types'
 
 export const ACTION_ORDER: RecommendationAction[] = [
+  'on_demand',
   'review',
   'below_target',
   'maintain',
@@ -16,11 +17,13 @@ export type SortKey =
   | 'rep_name'
   | 'recommendation'
   | 'next_visit_due'
+  | 'last_year_sales'
+  | 'grade'
 
-// Status doesn't get an ascending/descending toggle -- with 4 categories,
-// "reverse the order" only gives 2 of the 4 possible "put this one first"
+// Status doesn't get an ascending/descending toggle -- with 5 categories,
+// "reverse the order" only gives 2 of the 5 possible "put this one first"
 // views. Instead it cycles through pinning each category to the front in
-// turn (4 clicks = all 4 options), wrapping around the others in their
+// turn (5 clicks = all 5 options), wrapping around the others in their
 // normal severity order.
 export function statusRank(action: RecommendationAction, pinIndex: number): number {
   const base = ACTION_ORDER.indexOf(action)
@@ -39,6 +42,12 @@ export function compareByKey(
   }
   const av = a[key]
   const bv = b[key]
+  // Accounts with no dwell data (real Mobisoft-imported visits, see
+  // backend/app/db/import_mobisoft.py) always sort last regardless of
+  // direction, matching RepPerformanceView's same treatment of nulls.
+  if (av === null && bv === null) return 0
+  if (av === null) return 1
+  if (bv === null) return -1
   const diff = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : (av as number) - (bv as number)
   return asc ? diff : -diff
 }

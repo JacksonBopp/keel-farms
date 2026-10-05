@@ -17,6 +17,10 @@ function prospect(overrides: Partial<Prospect>): Prospect {
     city: 'Plant City',
     latitude: 28.0,
     longitude: -82.1,
+    street_address: null,
+    license_series: null,
+    chain: null,
+    miles_from_home: 4.2,
     nearby_high_performer_count: 3,
     nearest_existing_stop_miles: 2.5,
     tier: 'high_potential',
@@ -34,6 +38,35 @@ describe('ProspectsView', () => {
     mockedFetch.mockResolvedValue([prospect({})])
     render(<ProspectsView />)
     expect(await screen.findByText('Alpha Restaurant')).toBeInTheDocument()
+  })
+
+  it('searches by name, city, or address', async () => {
+    mockedFetch.mockResolvedValue([
+      prospect({ prospect_id: 1, name: 'Alpha Restaurant', city: 'Plant City' }),
+      prospect({ prospect_id: 2, name: 'Beta Tavern', city: 'Lakeland', street_address: '9 Lake Shore Dr' }),
+    ])
+    render(<ProspectsView />)
+    await screen.findByText('Alpha Restaurant')
+
+    await userEvent.type(screen.getByLabelText('Search prospects'), 'lake shore')
+
+    expect(screen.queryByText('Alpha Restaurant')).not.toBeInTheDocument()
+    expect(screen.getByText('Beta Tavern')).toBeInTheDocument()
+  })
+
+  it('pages through large prospect lists', async () => {
+    mockedFetch.mockResolvedValue(
+      Array.from({ length: 250 }, (_, i) =>
+        prospect({ prospect_id: i, name: `Prospect ${String(i).padStart(3, '0')}`, license_series: '4COP' }),
+      ),
+    )
+    render(<ProspectsView />)
+    await screen.findByText(/250 prospects/)
+    expect(screen.getByText('Showing 200 of 250')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show 50 more' }))
+
+    expect(screen.queryByText(/Showing/)).not.toBeInTheDocument()
   })
 
   it('shows an error message when the fetch fails', async () => {
