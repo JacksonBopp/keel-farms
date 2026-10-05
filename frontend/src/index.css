@@ -193,7 +193,7 @@
   position: fixed;
   top: var(--space-3);
   left: var(--space-3);
-  z-index: 20;
+  z-index: 25; /* above the open sidebar, so its close button stays visible */
   align-items: center;
   justify-content: center;
   width: 40px;
@@ -262,6 +262,19 @@
 @media (max-width: 640px) {
   .app-header {
     padding: var(--space-3) var(--space-4);
+  }
+}
+
+/* The fixed menu button (.sidebar-toggle) sits in the top-left corner on
+   narrow screens -- leave room for it so it never covers the logo or the
+   first nav group. */
+@media (max-width: 900px) {
+  .app-header {
+    padding-left: calc(var(--space-3) * 2 + 40px);
+  }
+
+  .sidebar {
+    padding-top: calc(var(--space-3) * 2 + 40px);
   }
 }
 
