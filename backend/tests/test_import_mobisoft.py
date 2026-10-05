@@ -366,3 +366,101 @@ def test_inactive_rep_accounts_move_to_the_rep_the_sponsor_sheet_names(import_en
     with open(import_env["tmp_path"] / "rep_assignment_review.csv", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert [(r["account_name"], r["sponsor_sheet_rep"]) for r in rows] == [("Unsure Bar", "Carlos??")]
+
+
+def test_pinata_address_is_tried_when_the_quickbooks_address_cannot_be_placed(import_env, monkeypatch):
+    _write_mobisoft_csv(
+        import_mobisoft.MOBISOFT_CSV,
+        [
+            {
+                "CustName": "Publix #0006",
+                "ActiveAgent": "0001",
+                "DocDate": "01152026",
+                "InvocieAmount": "100.00",
+                "Incentive": "",
+            }
+        ],
+    )
+    pinata_query = "1920 SR 581, Wesley Chapel, FL 33544, USA"
+    with open(import_mobisoft.PINATA_CSV, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows([["LOCATION_NAME", "ADDRESS"], ["Publix #0006", pinata_query]])
+    customer = import_mobisoft.QuickBooksCustomer(
+        name="Publix #0006",
+        street="1920 County Road 581",
+        city="Wesley Chapel",
+        state="FL",
+        zip_code="33544",
+        customer_type="Publix DSD",
+    )
+    _fake_quickbooks(monkeypatch, customer)
+    # Both geocoders already know the QuickBooks spelling is a miss; the
+    # Piñata spelling is a hit. Nothing reaches a real geocoder.
+    qb_query = import_mobisoft.address_queries("1920 County Road 581", "Wesley Chapel", "FL", "33544")[0]
+    with open(import_env["tmp_path"] / "geocode_cache.csv", "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(
+            [
+                ["query", "lat", "lon"],
+                [qb_query, "", ""],
+                ["census|" + qb_query, "", ""],
+                [pinata_query, "28.19", "-82.35"],
+            ]
+        )
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        account = db.query(Account).one()
+        assert (account.latitude, account.longitude) == (28.19, -82.35)
+        assert account.street_address == "1920 County Road 581"  # QuickBooks address still shown
+    finally:
+        db.close()
+
+
+def test_openstreetmap_road_or_town_results_are_not_used_as_pins(tmp_path):
+    road = [{"lat": "27.83", "lon": "-82.76", "category": "highway", "type": "primary"}]
+    census = [{"coordinates": {"x": -82.70, "y": 27.84}}]
+    client, calls = _fake_geocoders(road, census)
+    cache = import_mobisoft.GeocodeCache(tmp_path / "cache.csv")
+
+    coords = cache.geocode("7333 Park Blvd N, Pinellas Park, FL 33781", client)
+
+    assert coords == (27.84, -82.70)  # Census's house-level answer, not the road
+    assert len(calls) == 2
+
+
+def test_accounts_stacked_on_the_same_point_are_flagged():
+    point = {"latitude": 27.8392956, "longitude": -82.7631141}
+    accounts = [
+        Account(name="Publix #0111", account_type=AccountType.GROCERY, city="X", rep_id=1, **point),
+        Account(name="Publix #1344", account_type=AccountType.GROCERY, city="X", rep_id=1, **point),
+        Account(name="Elsewhere", account_type=AccountType.BAR, city="X", rep_id=1, latitude=28.0, longitude=-82.0),
+        Account(name="Unplaced", account_type=AccountType.BAR, city="X", rep_id=1),
+    ]
+    assert import_mobisoft.shared_map_points(accounts) == [["Publix #0111", "Publix #1344"]]
+
+
+def test_business_query_drops_store_numbers_and_keeps_the_street():
+    query = import_mobisoft.business_query("Publix #1245", "7838 Gall Blvd, Suite 2", "Zephyrhills", "FL", "33541")
+    assert query == "Publix, 7838 Gall Blvd, Zephyrhills, FL 33541"
+
+
+def test_business_name_drops_store_numbers_and_company_suffixes():
+    assert import_mobisoft.business_name("Publix #1245") == "Publix"
+    assert import_mobisoft.business_name("Big Top Brewing Co") == "Big Top Brewing"
+    assert import_mobisoft.business_name("Abe Liquor Store LLC") == "Abe Liquor Store"
+
+
+def test_business_search_result_must_be_tied_to_this_exact_store():
+    pick = import_mobisoft.pick_business_result
+    other_branch = {"lat": "1", "lon": "1", "category": "shop", "display_name": "Publix, 500, Main St, Dade City, 33525"}
+    this_store = {"lat": "2", "lon": "2", "category": "shop", "display_name": "Publix, 11830, Clinton Ave, Dade City, 33525"}
+    road = {"lat": "3", "lon": "3", "category": "highway", "display_name": "11830, US 301, Dade City, 33525"}
+
+    # Same house number wins even when OpenStreetMap files it on a side street.
+    assert pick([road, other_branch, this_store], "11830 US 301", "33525") is this_store
+    # Several branches and no house-number match: don't guess.
+    assert pick([other_branch, {**other_branch, "display_name": "Publix, 9, Elm St, 33525"}], "11830 US 301", "33525") is None
+    # A single place in our ZIP is accepted; one elsewhere is not.
+    assert pick([other_branch], "1 Nowhere Rd", "33525") is other_branch
+    assert pick([other_branch], "1 Nowhere Rd", "34240") is None

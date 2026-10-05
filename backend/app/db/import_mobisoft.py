@@ -106,6 +106,10 @@ QUICKBOOKS_TYPE_TO_ACCOUNT_TYPE: dict[str, AccountType] = {
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 NOMINATIM_DELAY_SECONDS = 1.1
 NOMINATIM_USER_AGENT = "keel-farms-senior-project-import/1.0"
+# When OpenStreetMap can't find a house number it falls back to the road
+# (a point somewhere along Park Blvd, miles from the store), or to the
+# town/ZIP area. Those are treated as misses, never used as a pin.
+NOT_A_LOCATION = {"highway", "place", "boundary"}
 
 # US Census Bureau geocoder -- free, no key, built from the Census street
 # database. OpenStreetMap's US house-number coverage is patchy (it missed
@@ -216,7 +220,7 @@ class GeocodeCache:
         try:
             resp = client.get(
                 NOMINATIM_URL,
-                params={"q": query, "format": "json", "limit": 1, "countrycodes": "us"},
+                params={"q": query, "format": "jsonv2", "limit": 1, "countrycodes": "us"},
                 headers={"User-Agent": NOMINATIM_USER_AGENT},
                 timeout=10,
             )
@@ -224,7 +228,35 @@ class GeocodeCache:
             results = resp.json()
         except httpx.HTTPError:
             return _NETWORK_ERROR
-        return (float(results[0]["lat"]), float(results[0]["lon"])) if results else None
+        if not results or results[0].get("category") in NOT_A_LOCATION:
+            return None
+        return (float(results[0]["lat"]), float(results[0]["lon"]))
+
+    def geocode_business(
+        self, name: str, street: str, city: str, state: str, zip_code: str, client: httpx.Client
+    ) -> tuple[float, float] | None:
+        """Last resort when no address lookup lands: search OpenStreetMap
+        for the business by name in its city, and accept only a result
+        that pick_business_result can tie to this exact store."""
+        query = f"{business_name(name)}, {city}, {state}"
+        key = f"osmname|{query}|{street}|{zip_code}"
+        if key not in self._cache:
+            time.sleep(NOMINATIM_DELAY_SECONDS)
+            self.lookups += 1
+            try:
+                resp = client.get(
+                    NOMINATIM_URL,
+                    params={"q": query, "format": "jsonv2", "limit": 5, "countrycodes": "us"},
+                    headers={"User-Agent": NOMINATIM_USER_AGENT},
+                    timeout=10,
+                )
+                resp.raise_for_status()
+                results = resp.json()
+            except httpx.HTTPError:
+                return None  # not cached: a network failure isn't evidence
+            best = pick_business_result(results, street, zip_code)
+            self._cache[key] = (float(best["lat"]), float(best["lon"])) if best else None
+        return self._cache[key]
 
     def _census(self, query: str, client: httpx.Client):
         time.sleep(CENSUS_DELAY_SECONDS)
@@ -250,6 +282,41 @@ _NETWORK_ERROR = object()
 
 _UNIT_RE = re.compile(r"\s*(?:#|suite|ste\.?|unit|apt\.?)\s*[\w-]+\s*$", re.IGNORECASE)
 _BUILDING_SUFFIX_RE = re.compile(r"^(\d+)-\w+\b")
+
+
+_STORE_NUMBER_IN_NAME_RE = re.compile(r"#\s*\w+")
+_COMPANY_SUFFIX_RE = re.compile(r"\b(?:llc|inc|co|company|corp)\b\.?", re.IGNORECASE)
+_HOUSE_NUMBER_RE = re.compile(r"^\s*(\d+)")
+
+
+def business_name(name: str) -> str:
+    """'Publix #1245' -> 'Publix'; 'Big Top Brewing Co' -> 'Big Top Brewing'."""
+    plain = _COMPANY_SUFFIX_RE.sub("", _STORE_NUMBER_IN_NAME_RE.sub("", name))
+    return _WHITESPACE_RE.sub(" ", plain).strip()
+
+
+def business_query(name: str, street: str, city: str, state: str, zip_code: str) -> str:
+    """'Publix #1245' at '7838 Gall Blvd' -> 'Publix, 7838 Gall Blvd, Zephyrhills, FL 33541'.
+    OpenStreetMap often maps the store itself even when it can't place the
+    house number; the street keeps it from matching another branch."""
+    first_line = street.split(",")[0].strip()
+    return f"{business_name(name)}, {first_line}, {city}, {state} {zip_code}".strip()
+
+
+def pick_business_result(results: list[dict], street: str, zip_code: str) -> dict | None:
+    """From a name-and-city search, the result that is verifiably this
+    store: its address has our house number (OpenStreetMap sometimes files
+    a store under the plaza's side street, so the street name can differ),
+    or it's the only real place found and it's in our ZIP code."""
+    places = [r for r in results if r.get("category") not in NOT_A_LOCATION]
+    house = _HOUSE_NUMBER_RE.match(street or "")
+    if house:
+        for r in places:
+            if re.search(rf"(?:^|, ){house.group(1)},", r.get("display_name", "")):
+                return r
+    if len(places) == 1 and zip_code and zip_code in places[0].get("display_name", ""):
+        return places[0]
+    return None
 
 
 def address_queries(street: str, city: str, state: str, zip_code: str) -> list[str]:
@@ -478,6 +545,16 @@ def _review_note(match: NameMatch) -> str:
     return "no QuickBooks customer found -- add the address manually or correct the name"
 
 
+def shared_map_points(accounts) -> list[list[str]]:
+    """Groups of different accounts pinned to the exact same point -- at
+    least one of each group is a fallback location, not the store."""
+    by_point: dict[tuple[float, float], list[str]] = {}
+    for a in accounts:
+        if a.latitude is not None:
+            by_point.setdefault((round(a.latitude, 6), round(a.longitude, 6)), []).append(a.name)
+    return sorted(sorted(names) for names in by_point.values() if len(names) > 1)
+
+
 def import_data() -> None:
     """Idempotent: safe to re-run against a database that already has this
     (or earlier) data loaded -- Specification 1.1.2's measure is "import
@@ -551,12 +628,17 @@ def import_data() -> None:
                 queries: list[str] = []
                 if customer and customer.street:
                     queries = address_queries(customer.street, customer.city, customer.state, customer.zip_code)
-                else:
-                    store = parse_store_key(account.name)
-                    if store in pinata_book:
-                        queries = [pinata_book[store]]
-                        if account.city == "Unknown":
-                            account.city = city_from_address(pinata_book[store])
+                    queries.append(
+                        business_query(account.name, customer.street, customer.city, customer.state, customer.zip_code)
+                    )
+                # The Piñata address is a fallback even when QuickBooks has
+                # one: neither geocoder can place some QuickBooks spellings
+                # ("1920 County Road 581") that Piñata's form does place.
+                store = parse_store_key(account.name)
+                if store in pinata_book:
+                    queries.append(pinata_book[store])
+                    if account.city == "Unknown":
+                        account.city = city_from_address(pinata_book[store])
                 for query in queries:
                     coords = geocoder.geocode(query, client)
                     if coords:
@@ -564,7 +646,15 @@ def import_data() -> None:
                         newly_placed += 1
                         break
                 else:
-                    if queries:
+                    coords = None
+                    if customer and customer.street:
+                        coords = geocoder.geocode_business(
+                            account.name, customer.street, customer.city, customer.state, customer.zip_code, client
+                        )
+                    if coords:
+                        account.latitude, account.longitude = coords
+                        newly_placed += 1
+                    elif queries:
                         geocode_misses[account.name] = queries[0]
         geocoder.save()
         unresolved_reps = reassign_inactive_rep_accounts(accounts_by_name.values(), reps_by_code, SPONSOR_ROUTE_SHEET)
@@ -620,6 +710,11 @@ def import_data() -> None:
                     writer.writerow([account.name, geocode_misses[account.name], note])
                 else:
                     writer.writerow([account.name, "", "no address on file -- see account_matching_review.csv"])
+            stacked = shared_map_points(all_accounts)
+            for names in stacked:
+                for name in names:
+                    others = ", ".join(n for n in names if n != name)
+                    writer.writerow([name, "", f"on the exact same map point as {others} -- fine if they share a building, otherwise check the address"])
 
         # Specification 1.2.2 -- everything not matched with certainty, for a
         # person to confirm or fix. Exact and store-number matches aren't listed.
@@ -659,7 +754,8 @@ def import_data() -> None:
             f"({dict(methods)}); {len(needs_review)} listed in {MATCHING_REVIEW_CSV_OUT}.\n"
             f"Placed on the map this run: {newly_placed} ({geocoder.lookups} new geocoder lookups). "
             f"On the map now: {len(all_accounts) - len(unresolved)}; still unplaced: "
-            f"{len(unresolved)} (see {REVIEW_CSV_OUT}).\n"
+            f"{len(unresolved)}; stacked on another account's point: "
+            f"{sum(len(names) for names in stacked)} (see {REVIEW_CSV_OUT}).\n"
             f"Possible duplicate account names: {len(duplicate_pairs)} (see {DUPLICATE_REVIEW_CSV_OUT}).\n"
             f"Accounts still owned by an inactive rep: {len(unresolved_reps)} (see {REP_REVIEW_CSV_OUT})."
         )

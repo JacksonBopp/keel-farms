@@ -59,6 +59,22 @@ provided via Docker:
 docker compose up -d
 ```
 
+There are no migrations: every table can be recreated, so after a model
+change just rebuild.
+
+- **Synthetic data:** `python -m app.db.seed` drops and recreates the tables.
+- **Real data** (only if you have the raw exports in `backend/data/raw/`,
+  which are never committed):
+
+  ```
+  python -m app.db.rebuild_local
+  ```
+
+  This drops the tables and re-runs the Mobisoft, QuickBooks, and prospect
+  imports in one step. Managers' visit-interval overrides are kept; route
+  plans are not (regenerate them from the Plan tab). It refuses to run
+  against anything but a local database.
+
 ### Local LLM (Assistant tab)
 
 The dashboard's "Assistant" tab generates plain-language summaries using a
