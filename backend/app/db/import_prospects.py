@@ -44,7 +44,7 @@ from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import SessionLocal
 from app.db.import_mobisoft import QUICKBOOKS_CUSTOMERS_XLS, load_quickbooks_customers
 from app.db.models import Account, AccountType, Prospect
-from app.services.account_matching import chain_store, match_key, store_key
+from app.services.account_matching import chain_of, chain_store, match_key, store_key
 from app.services.distance import haversine_miles
 from app.services.grading import grade_all_accounts
 
@@ -60,6 +60,10 @@ CENSUS_BATCH_SIZE = 1000
 PROSPECT_RADIUS_MILES = 50.0
 SERVICE_RADIUS_MILES = 80.0  # matches routing.SERVICE_RADIUS_MILES
 NEAR_ROUTE_MILES = 5.0
+# A prospect this close to an existing account with the same first word in
+# its name is that account under a different spelling ("Kennys Liquor" vs
+# "Kennys Liquors Lithia"), not a new business next door.
+SAME_SPOT_MILES = 0.1
 # Slack on the ZIP-centroid pre-filter: a big rural ZIP's centroid can sit
 # several miles from addresses inside it.
 ZIP_PREFILTER_SLACK_MILES = 8.0
@@ -135,6 +139,25 @@ def address_key(street: str, zip_code: str) -> str | None:
     if not words:
         return None
     return f"{match.group(1)} {words[0]}|{zip3}"
+
+
+def first_word(name: str) -> str:
+    key = match_key(name)
+    return key.split()[0] if key else ""
+
+
+def same_spot_account(name: str, coords: tuple[float, float], placed_independents: list[tuple]) -> str | None:
+    """The existing independent account this prospect really is, if any:
+    practically the same location and the same first word in the name.
+    Chains are skipped -- they're matched by store number, and a chain's
+    liquor store next to its supermarket is a separate store."""
+    if chain_of(name) is not None:
+        return None
+    word = first_word(name)
+    for lat, lon, account_word, account_name in placed_independents:
+        if account_word == word and haversine_miles(*coords, lat, lon) <= SAME_SPOT_MILES:
+            return account_name
+    return None
 
 
 def classify(lic: License) -> AccountType | None:
@@ -343,13 +366,23 @@ def import_prospects() -> None:
         with httpx.Client() as client:
             cache.geocode_all([lic for lic, _ in candidates], client)
 
+        placed_independents = [
+            (a.latitude, a.longitude, first_word(a.name), a.name)
+            for a in accounts
+            if a.latitude is not None and chain_of(a.name) is None
+        ]
         prospects = []
-        unplaced = beyond = 0
+        unplaced = beyond = same_spot = 0
         for lic, account_type in candidates:
             coords = cache.get(lic)
             if coords is None:
                 unplaced += 1
                 review.append((lic.number, lic.name, lic.city, "address not found by geocoder"))
+                continue
+            twin = same_spot_account(lic.name, coords, placed_independents)
+            if twin:
+                same_spot += 1
+                review.append((lic.number, lic.name, lic.city, f"already a customer (same spot as {twin})"))
                 continue
             miles = haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, *coords)
             if miles > PROSPECT_RADIUS_MILES:
@@ -386,6 +419,7 @@ def import_prospects() -> None:
 
     print(
         f"Loaded {len(prospects)} prospects ({beyond} outside the radius, "
+        f"{same_spot} existing customers under another spelling, "
         f"{unplaced} addresses the geocoder couldn't place -- see {REVIEW_CSV_OUT.name})"
     )
 

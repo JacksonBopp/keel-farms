@@ -1034,3 +1034,19 @@ button.map-legend-item[aria-pressed='false'] {
   border-radius: 8px;
   border: 1px solid var(--border);
 }
+
+.next-step {
+  margin-top: 6px;
+}
+
+.prospect-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.prospect-links a {
+  color: var(--accent);
+}

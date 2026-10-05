@@ -69,6 +69,17 @@ describe('ProspectsView', () => {
     expect(screen.queryByText(/Showing/)).not.toBeInTheDocument()
   })
 
+  it('shows the next step and links to act on a prospect', async () => {
+    mockedFetch.mockResolvedValue([
+      prospect({ next_step: 'Carlos already stops at Bottles Pub, 0.4 mi away -- drop in with samples.' }),
+    ])
+    render(<ProspectsView />)
+
+    expect(await screen.findByText(/carlos already stops at bottles pub/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Directions' })).toHaveAttribute('target', '_blank')
+    expect(screen.getByRole('link', { name: 'Map' }).getAttribute('href')).toContain('google.com/maps')
+  })
+
   it('shows an error message when the fetch fails', async () => {
     mockedFetch.mockRejectedValue(new Error('Failed to load prospects (500)'))
     render(<ProspectsView />)

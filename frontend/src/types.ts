@@ -159,6 +159,9 @@ export type Prospect = {
   nearest_existing_stop_miles: number | null
   tier: ProspectTier
   reason: string
+  // One concrete action, e.g. which rep already stops nearby (optional so
+  // older API responses and test fixtures still type-check).
+  next_step?: string
 }
 
 export type ActivationCandidate = {

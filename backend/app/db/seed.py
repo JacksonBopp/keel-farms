@@ -93,7 +93,7 @@ CITY_WEIGHTS = [1.0 / (distance + 5) for _, distance in CITIES_BY_DISTANCE]
 
 def make_accounts() -> list[Account]:
     accounts = []
-    account_types = list(AccountType)
+    account_types = list(NAME_TEMPLATES)
     for i in range(TOTAL_ACCOUNTS):
         city = random.choices(CITY_NAMES, weights=CITY_WEIGHTS, k=1)[0]
         lat, lon = random_point_within_radius(CENTER_LAT, CENTER_LON, RADIUS_MILES)
@@ -123,7 +123,7 @@ def make_prospects() -> list[Prospect]:
     confirms a real data source (e.g. the state ABT license database).
     """
     prospects = []
-    account_types = list(AccountType)
+    account_types = list(NAME_TEMPLATES)
     for i in range(TOTAL_PROSPECTS):
         city = random.choices(CITY_NAMES, weights=CITY_WEIGHTS, k=1)[0]
         lat, lon = random_point_within_radius(CENTER_LAT, CENTER_LON, RADIUS_MILES)
