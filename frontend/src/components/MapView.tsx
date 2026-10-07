@@ -161,6 +161,11 @@ export function MapView() {
       ...prospects.map((p): [number, number] => [p.latitude, p.longitude]),
     ]
     if (points.length > 1) {
+      // See RouteMap.tsx's identical fix: the sidebar layout can still be
+      // settling this container's final pixel size on first mount, and
+      // fitBounds against a stale size produces a wildly wrong zoom even
+      // though the coordinates themselves are correct.
+      map.invalidateSize()
       map.fitBounds(L.latLngBounds(points), { padding: [30, 30] })
     }
     // Intentionally only re-runs when the data itself changes, not on

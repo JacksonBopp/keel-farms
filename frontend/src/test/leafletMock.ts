@@ -28,6 +28,7 @@ function chainable() {
 export const map = {
   setView: () => map,
   fitBounds: () => map,
+  invalidateSize: () => map,
   remove: () => {},
 }
 
