@@ -21,8 +21,8 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.db.base import Base, SessionLocal, engine
-from app.db.models import Account, Rep, RepRole, RouteSnapshot
 from app.db.import_mobisoft import classify_account_type
+from app.db.models import Account, Rep, RepRole, RouteSnapshot
 from app.services.account_matching import NameIndex
 
 REQUIRED_COLUMNS = {

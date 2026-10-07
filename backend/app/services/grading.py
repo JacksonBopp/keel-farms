@@ -106,7 +106,7 @@ def grade_account(account: Account, as_of: date, last_year_sales: float | None) 
             interval = 28
         else:
             interval = None
-        if lowered.startswith("call only") or lowered.startswith("drop"):
+        if lowered.startswith(("call only", "drop")):
             interval = None
         monthly = round(snapshot.sales_frequency_per_month, 2)
         reason = (
