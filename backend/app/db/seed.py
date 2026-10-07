@@ -49,6 +49,13 @@ NAME_TEMPLATES = {
     AccountType.BAR: ["{city} Tap House", "{city} Pub", "The {city} Tavern"],
 }
 
+# AccountType.OTHER is a real-import-only bucket (see its docstring in
+# models.py) for accounts that don't cleanly match a keyword rule --
+# there's no name template or plausible weight for it here, so the
+# synthetic generator below never produces one.
+SYNTHETIC_ACCOUNT_TYPES = list(NAME_TEMPLATES.keys())
+SYNTHETIC_ACCOUNT_TYPE_WEIGHTS = [0.35, 0.3, 0.2, 0.15]
+
 REPS = [
     {"name": "Sales Rep 1 (Upsell)", "role": RepRole.SALES_UPSELL, "hire_date": date(2023, 3, 15)},
     {"name": "Route Rep 1 (Pedal)", "role": RepRole.ROUTE_PEDAL, "hire_date": date(2021, 6, 1)},
@@ -93,12 +100,12 @@ CITY_WEIGHTS = [1.0 / (distance + 5) for _, distance in CITIES_BY_DISTANCE]
 
 def make_accounts() -> list[Account]:
     accounts = []
-    account_types = list(AccountType)
+    account_types = SYNTHETIC_ACCOUNT_TYPES
     for i in range(TOTAL_ACCOUNTS):
         city = random.choices(CITY_NAMES, weights=CITY_WEIGHTS, k=1)[0]
         lat, lon = random_point_within_radius(CENTER_LAT, CENTER_LON, RADIUS_MILES)
         account_type = random.choices(
-            account_types, weights=[0.35, 0.3, 0.2, 0.15], k=1
+            account_types, weights=SYNTHETIC_ACCOUNT_TYPE_WEIGHTS, k=1
         )[0]
         template = random.choice(NAME_TEMPLATES[account_type])
         name = template.format(city=city) + f" #{i + 1}"
@@ -123,11 +130,11 @@ def make_prospects() -> list[Prospect]:
     confirms a real data source (e.g. the state ABT license database).
     """
     prospects = []
-    account_types = list(AccountType)
+    account_types = SYNTHETIC_ACCOUNT_TYPES
     for i in range(TOTAL_PROSPECTS):
         city = random.choices(CITY_NAMES, weights=CITY_WEIGHTS, k=1)[0]
         lat, lon = random_point_within_radius(CENTER_LAT, CENTER_LON, RADIUS_MILES)
-        account_type = random.choices(account_types, weights=[0.35, 0.3, 0.2, 0.15], k=1)[0]
+        account_type = random.choices(account_types, weights=SYNTHETIC_ACCOUNT_TYPE_WEIGHTS, k=1)[0]
         template = random.choice(NAME_TEMPLATES[account_type])
         name = template.format(city=city) + f" (Prospect #{i + 1})"
         prospects.append(
