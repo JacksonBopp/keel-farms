@@ -190,15 +190,23 @@ class RoutePlan(Base):
     generate_routes() (recomputed fresh every request), this is what lets
     a manager add/remove/move/lock stops and approve a final version.
     Feature 5, Manager Control.
+
+    One plan per calendar week (Monday-Sunday), identified by week_start --
+    opening any day of a week resolves to that week's plan, created from
+    the suggested route the first time (see manager_control.open_week).
     """
 
     __tablename__ = "route_plans"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Always a Monday. Unique: a week never has two competing plans.
+    week_start: Mapped[date] = mapped_column(Date, nullable=False, unique=True, index=True)
+    # The date the suggested route was calculated from -- the week_start
+    # today, kept separate so that can change without a schema change.
     as_of: Mapped[date] = mapped_column(Date, nullable=False)
-    planning_days: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[PlanStatus] = mapped_column(SAEnum(PlanStatus), nullable=False, default=PlanStatus.DRAFT)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     stops: Mapped[list["RoutePlanStop"]] = relationship(
@@ -219,6 +227,14 @@ class RoutePlanStop(Base):
     # from the original generate_routes() snapshot (Story 5.1/5.2).
     locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     manually_added: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Removing a stop hides it rather than deleting the row, so the plan
+    # remembers the manager's decision: a removed stop can be restored,
+    # and is never re-suggested into the same plan as if it were new.
+    removed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The stop's position in the original suggestion (None for stops a
+    # manager added) -- lets the plan report what changed without
+    # recomputing a suggestion that may itself have moved since.
+    original_stop_order: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     plan: Mapped["RoutePlan"] = relationship(back_populates="stops")
     rep: Mapped["Rep"] = relationship()

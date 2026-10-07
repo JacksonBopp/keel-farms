@@ -36,7 +36,7 @@ from app.services.distance import (
     haversine_miles,
     is_osrm_available,
 )
-from app.services.grading import grade_all_accounts, resolve_visit_interval_days
+from app.services.grading import AccountGrade, grade_all_accounts, resolve_visit_interval_days
 from app.services.recommendation import recommend_daily_assignments
 from app.services.rep_schedule import DEFAULT_SCHEDULE, WEEKDAY_NAMES, RepSchedule, rep_schedules
 
@@ -262,20 +262,98 @@ def _build_rep_route(
     }
 
 
-def generate_routes(
-    db: Session, as_of: date | None = None, planning_days: int = 7
-) -> dict[str, dict]:
-    """Accounts whose next scheduled visit falls within the upcoming
-    planning window (default 7 days), matching the sponsor's "generate
-    routes for the next 1-2 weeks" workflow -- not just accounts that are
-    already overdue as of today.
+def _due_stop(
+    account: Account,
+    recommendation_key: str | None,
+    grade: AccountGrade,
+    as_of: date,
+    planned_visit: date | None,
+) -> dict | None:
+    """When `account` is next due and why, as a route-stop dict -- or None
+    if it has no standing schedule at all.
+
+    `planned_visit` is for planning a future week: a stop already planned
+    in an earlier week's plan counts as a visit on that week's Monday, so
+    a weekly account comes due again the following week and a 14-day one
+    isn't planned twice. A real visit newer than the planned one wins.
     """
-    if planning_days <= 0:
-        raise ValueError("planning_days must be positive")
+    # Call Only / Drop accounts (grade D) get no standing route stop --
+    # the sponsor's own sheet keeps them off routes the same way. A
+    # manager's pinned interval (Specification 3.2.2) overrides that --
+    # see resolve_visit_interval_days's docstring.
+    interval_days = resolve_visit_interval_days(account, grade)
+    if interval_days is None and account.visits:
+        return None
+    # Outside the area reps actually drive -- handled by phone/shipping.
+    # A manager's pinned interval still forces it onto a route.
+    if (
+        account.override_interval_days is None
+        and haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, account.latitude, account.longitude)
+        > SERVICE_RADIUS_MILES
+    ):
+        return None
 
-    as_of = as_of or datetime.now(tz=timezone.utc).date()
-    planning_end = as_of + timedelta(days=planning_days)
+    last_visit_date = max((v.visit_date for v in account.visits), default=None)
+    counts_planned_visit = planned_visit is not None and (last_visit_date is None or planned_visit > last_visit_date)
+    if counts_planned_visit:
+        last_visit_date = planned_visit
 
+    if last_visit_date is not None:
+        days_since = (as_of - last_visit_date).days
+        due_date = last_visit_date + timedelta(days=interval_days)
+    else:
+        days_since = None  # never visited -- always due
+        due_date = as_of
+
+    overdue_days = (as_of - due_date).days
+    if counts_planned_visit:
+        reason = (
+            f"Planned for the week of {planned_visit:%b %d}; due again every {interval_days} days."
+        )
+    elif days_since is None:
+        reason = "Never visited -- add to route."
+    elif overdue_days > 0:
+        reason = (
+            f"Overdue by {overdue_days} days (last visited {days_since} days ago, "
+            f"due every {interval_days} days)."
+        )
+    else:
+        reason = (
+            f"Coming due in {-overdue_days} days (last visited {days_since} days ago, "
+            f"due every {interval_days} days)."
+        )
+
+    return {
+        "account_id": account.id,
+        "account_name": account.name,
+        "city": account.city,
+        "street_address": account.street_address,
+        "latitude": account.latitude,
+        "longitude": account.longitude,
+        "rep_name": account.rep.name,
+        "rep_id": account.rep_id,
+        "days_since_last_visit": days_since,
+        "due_date": due_date,
+        "recommendation": recommendation_key or "no_recent_data",
+        "grade": grade.grade,
+        "grade_action": grade.action,
+        "reason": reason,
+        "effective_interval_days": interval_days,
+        "override_weekday": account.override_weekday,
+        "override_weekday_enforced": False,
+    }
+
+
+def due_stops_by_account(
+    db: Session, as_of: date, planned_visits: dict[int, date] | None = None
+) -> dict[int, dict]:
+    """Due information for every routable account with a standing
+    schedule, keyed by account id -- whether or not it falls inside any
+    particular window. generate_routes() filters this to a window; a
+    saved route plan (manager_control.py) also uses it to label its stops
+    and flag accounts that have come due since the plan was made.
+    """
+    planned_visits = planned_visits or {}
     # Recommendation categories are computed from the trailing 90-day
     # window; accounts with no visits in that window won't appear here,
     # but may still be "due" below based on their full visit history --
@@ -290,6 +368,37 @@ def generate_routes(
     # they still show up in the Accounts/Performance tables, just not here.
     accounts = [a for a in db.execute(select(Account)).scalars().all() if a.latitude is not None and a.longitude is not None]
 
+    result: dict[int, dict] = {}
+    for account in accounts:
+        rec = recommendations.get(account.id)
+        stop = _due_stop(
+            account, rec["recommendation"] if rec else None, grades[account.id], as_of, planned_visits.get(account.id)
+        )
+        if stop is not None:
+            result[account.id] = stop
+    return result
+
+
+def generate_routes(
+    db: Session,
+    as_of: date | None = None,
+    planning_days: int = 7,
+    planned_visits: dict[int, date] | None = None,
+) -> dict[str, dict]:
+    """Accounts whose next scheduled visit falls within the upcoming
+    planning window (default 7 days), matching the sponsor's "generate
+    routes for the next 1-2 weeks" workflow -- not just accounts that are
+    already overdue as of today.
+
+    `planned_visits` (account id -> date) counts stops already planned in
+    earlier weeks as visits -- see _due_stop.
+    """
+    if planning_days <= 0:
+        raise ValueError("planning_days must be positive")
+
+    as_of = as_of or datetime.now(tz=timezone.utc).date()
+    planning_end = as_of + timedelta(days=planning_days)
+
     # Checked once per request, not once per pairwise comparison -- see
     # is_osrm_available's docstring.
     use_osrm = is_osrm_available()
@@ -297,71 +406,13 @@ def generate_routes(
     schedule_by_rep: dict[str, RepSchedule] = {}
 
     routes: dict[str, list[dict]] = {}
-
-    for account in accounts:
-        rec = recommendations.get(account.id)
-        recommendation_key = rec["recommendation"] if rec else None
-        grade = grades[account.id]
-        # Call Only / Drop accounts (grade D) get no standing route stop --
-        # the sponsor's own sheet keeps them off routes the same way. A
-        # manager's pinned interval (Specification 3.2.2) overrides that.
-        interval_days = resolve_visit_interval_days(account, grade)
-        if interval_days is None and account.visits:
+    for stop in due_stops_by_account(db, as_of, planned_visits).values():
+        if stop["due_date"] > planning_end:
             continue
-        # Outside the area reps actually drive -- handled by phone/shipping.
-        # A manager's pinned interval still forces it onto a route.
-        if (
-            account.override_interval_days is None
-            and haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, account.latitude, account.longitude)
-            > SERVICE_RADIUS_MILES
-        ):
-            continue
-
-        if account.visits:
-            last_visit_date = max(v.visit_date for v in account.visits)
-            days_since = (as_of - last_visit_date).days
-            due_date = last_visit_date + timedelta(days=interval_days)
-        else:
-            days_since = None  # never visited -- always due
-            due_date = as_of
-
-        if due_date > planning_end:
-            continue
-
-        overdue_days = (as_of - due_date).days
-        if days_since is None:
-            reason = "Never visited -- add to route."
-        elif overdue_days > 0:
-            reason = (
-                f"Overdue by {overdue_days} days (last visited {days_since} days ago, "
-                f"due every {interval_days} days)."
-            )
-        else:
-            reason = (
-                f"Coming due in {-overdue_days} days (last visited {days_since} days ago, "
-                f"due every {interval_days} days)."
-            )
-
-        schedule_by_rep[account.rep.name] = schedules.get(account.rep_id, DEFAULT_SCHEDULE)
-        routes.setdefault(account.rep.name, []).append(
-            {
-                "account_id": account.id,
-                "account_name": account.name,
-                "city": account.city,
-                "street_address": account.street_address,
-                "latitude": account.latitude,
-                "longitude": account.longitude,
-                "days_since_last_visit": days_since,
-                "recommendation": recommendation_key or "no_recent_data",
-                "grade": grade.grade,
-                "grade_action": grade.action,
-                "reason": reason,
-                "due_date": due_date,
-                "effective_interval_days": interval_days,
-                "override_weekday": account.override_weekday,
-                "override_weekday_enforced": False,
-            }
-        )
+        rep_name = stop.pop("rep_name")
+        rep_id = stop.pop("rep_id")
+        schedule_by_rep[rep_name] = schedules.get(rep_id, DEFAULT_SCHEDULE)
+        routes.setdefault(rep_name, []).append(stop)
 
     if not use_osrm:
         return {

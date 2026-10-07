@@ -2,32 +2,43 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import Base
-from app.db.models import Account, AccountType, PlanStatus, Rep, RepRole, Visit
+from app.db.models import Account, AccountType, PlanStatus, Rep, RepRole, RoutePlan, Visit
+from app.services import manager_control
 from app.services.manager_control import (
+    PastWeekError,
     PlanApprovedError,
     PlanNotFoundError,
     StopNotFoundError,
+    WeekOutOfRangeError,
     add_stop,
     approve_plan,
-    create_plan,
     get_plan,
+    list_weeks,
+    open_week,
     remove_stop,
+    reopen_plan,
     reoptimize_plan,
+    reset_plan,
+    restore_stop,
     serialize_plan,
+    suggest_week,
     update_stop,
 )
 
-TODAY = date(2026, 9, 3)
+TODAY = date(2026, 9, 3)  # a Thursday
+WEEK_START = date(2026, 8, 31)  # its Monday
+NEXT_WEEK = WEEK_START + timedelta(weeks=1)
 
 
 @pytest.fixture(autouse=True)
-def _force_haversine_fallback():
+def _pin_today_and_force_haversine():
     with (
+        patch.object(manager_control, "_today", return_value=TODAY),
         patch("app.services.routing.is_osrm_available", return_value=False),
         patch("app.services.manager_control.is_osrm_available", return_value=False),
     ):
@@ -43,34 +54,140 @@ def db_session():
     session.close()
 
 
-def _make_due_account(db, rep, name, lat, lon):
-    account = Account(
-        name=name, account_type=AccountType.LIQUOR_STORE, city="Plant City", latitude=lat, longitude=lon, rep=rep
-    )
+@pytest.fixture()
+def rep(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    return rep
+
+
+def _make_account(
+    db, rep, name, lat=HOME_BASE_LAT, lon=HOME_BASE_LON, sale=130.0, days_ago: int | None = 30, history_sale=1200.0
+):
+    """days_ago=30 makes it well past due. `history_sale` backs an older
+    visit (120 days ago -- inside grading's 150-day window but outside
+    recommendation's 90-day one, so it raises the account's grade without
+    touching avg_sale_per_stop) that by default lands it on Grade B's
+    14-day "maintain" cadence; pass a bigger value for a Grade A/weekly
+    account. Skipped along with the recent visit when days_ago is None
+    (a never-visited account).
+    """
+    account = Account(name=name, account_type=AccountType.LIQUOR_STORE, city="Plant City", latitude=lat, longitude=lon, rep=rep)
     db.add(account)
     db.flush()
-    # $2,500 in the grading window -> about $500/month, grade A (weekly);
-    # last visited 30 days ago -> well past due for any planning window.
-    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=30), sale_amount=2500.0))
+    if days_ago is not None:
+        db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=days_ago), sale_amount=sale))
+        db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=120), sale_amount=history_sale))
     db.commit()
     return account
 
 
-def test_create_plan_persists_generated_routes(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
-    db_session.add(rep)
-    db_session.flush()
-    _make_due_account(db_session, rep, "Account A", HOME_BASE_LAT, HOME_BASE_LON)
+def _active(plan):
+    return sorted((s for s in plan.stops if not s.removed), key=lambda s: s.stop_order)
 
-    plan = create_plan(db_session, as_of=TODAY, planning_days=7)
 
+# --- Opening weeks ---------------------------------------------------------
+
+
+def test_open_week_creates_a_draft_for_the_current_week_from_the_suggestion(db_session, rep):
+    account = _make_account(db_session, rep, "Account A")
+
+    plan = open_week(db_session)
+
+    assert plan.week_start == WEEK_START
     assert plan.status == PlanStatus.DRAFT
-    assert plan.id is not None
-    stops = [s for s in plan.stops if s.rep.name == "Test Rep"]
-    assert len(stops) == 1
-    assert stops[0].locked is False
+    assert plan.created_at is not None and plan.updated_at is not None
+    stops = _active(plan)
+    assert [s.account_id for s in stops] == [account.id]
     assert stops[0].manually_added is False
-    assert stops[0].stop_order == 1
+    assert stops[0].original_stop_order == 1
+
+
+def test_every_day_of_a_week_opens_the_same_plan(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+
+    plan = open_week(db_session)
+    sunday = open_week(db_session, WEEK_START + timedelta(days=6))
+    monday = open_week(db_session, WEEK_START)
+
+    assert sunday.id == plan.id == monday.id
+    assert db_session.scalar(select(func.count()).select_from(RoutePlan)) == 1
+
+
+def test_a_past_week_with_no_plan_is_not_created(db_session, rep):
+    with pytest.raises(PlanNotFoundError):
+        open_week(db_session, WEEK_START - timedelta(days=1))
+
+
+def test_weeks_can_be_planned_up_to_two_ahead_but_no_further(db_session, rep):
+    two_ahead = open_week(db_session, WEEK_START + timedelta(weeks=2))
+    assert two_ahead.week_start == WEEK_START + timedelta(weeks=2)
+
+    with pytest.raises(WeekOutOfRangeError):
+        open_week(db_session, WEEK_START + timedelta(weeks=3))
+
+
+def test_next_week_counts_this_weeks_planned_stops_as_visits(db_session, rep):
+    weekly = _make_account(db_session, rep, "Weekly", sale=200.0, days_ago=7, history_sale=2500.0)
+    biweekly = _make_account(db_session, rep, "Biweekly", lat=HOME_BASE_LAT + 0.02, days_ago=14)
+
+    this_week = open_week(db_session)
+    assert {s.account_id for s in _active(this_week)} == {weekly.id, biweekly.id}
+
+    next_week = open_week(db_session, NEXT_WEEK)
+
+    # Weekly comes due again a week after its planned visit; the 14-day
+    # account isn't planned twice.
+    assert {s.account_id for s in _active(next_week)} == {weekly.id}
+
+
+def test_a_stop_removed_this_week_is_still_due_next_week(db_session, rep):
+    biweekly = _make_account(db_session, rep, "Biweekly", days_ago=14)
+    this_week = open_week(db_session)
+    remove_stop(db_session, this_week.id, _active(this_week)[0].id)
+
+    next_week = open_week(db_session, NEXT_WEEK)
+
+    assert {s.account_id for s in _active(next_week)} == {biweekly.id}
+
+
+def test_suggest_week_matches_a_fresh_plan_and_saves_nothing(db_session, rep):
+    _make_account(db_session, rep, "Account A", lat=HOME_BASE_LAT + 0.01)
+    _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+
+    suggestion = suggest_week(db_session)
+
+    assert db_session.scalar(select(func.count()).select_from(RoutePlan)) == 0
+    assert suggestion["week_start"] == WEEK_START.isoformat()
+    stops = suggestion["routes"]["Test Rep"]
+    assert [s["account_name"] for s in stops] == ["Account A", "Account B"]
+    assert stops[0]["avg_sale_per_stop"] == 130.0
+    assert suggestion["totals"]["overall"]["stops"] == 2
+    assert suggestion["totals"]["overall"]["est_revenue"] == 260.0
+
+    plan = open_week(db_session)
+    assert [s["account_name"] for s in serialize_plan(db_session, plan)["routes"]["Test Rep"]] == [
+        "Account A",
+        "Account B",
+    ]
+
+
+def test_suggest_week_counts_this_weeks_plan_when_suggesting_next_week(db_session, rep):
+    weekly = _make_account(db_session, rep, "Weekly", sale=200.0, days_ago=7, history_sale=2500.0)
+    _make_account(db_session, rep, "Biweekly", lat=HOME_BASE_LAT + 0.02, days_ago=14)
+    open_week(db_session)
+
+    suggestion = suggest_week(db_session, NEXT_WEEK)
+
+    assert [s["account_id"] for s in suggestion["routes"]["Test Rep"]] == [weekly.id]
+
+
+def test_suggest_week_only_covers_this_week_and_the_weeks_ahead(db_session, rep):
+    with pytest.raises(WeekOutOfRangeError):
+        suggest_week(db_session, WEEK_START - timedelta(days=1))
+    with pytest.raises(WeekOutOfRangeError):
+        suggest_week(db_session, WEEK_START + timedelta(weeks=3))
 
 
 def test_get_plan_raises_when_missing(db_session):
@@ -78,184 +195,392 @@ def test_get_plan_raises_when_missing(db_session):
         get_plan(db_session, 999)
 
 
-def test_add_stop_appends_and_can_be_positioned(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
-    db_session.add(rep)
-    db_session.flush()
-    account_a = _make_due_account(db_session, rep, "Account A", HOME_BASE_LAT, HOME_BASE_LON)
-    account_b = Account(
-        name="Manually Added Account",
-        account_type=AccountType.BAR,
-        city="Plant City",
-        latitude=HOME_BASE_LAT + 0.02,
-        longitude=HOME_BASE_LON,
-        rep=rep,
-    )
-    db_session.add(account_b)
-    db_session.flush()
-    # Grade C (monthly), visited 2 days ago -- NOT due within the 7-day
-    # planning window below, so it's only in the plan if added by hand.
-    # (A never-visited account would be "always due", defeating the test.)
-    db_session.add(
-        Visit(account=account_b, rep=rep, visit_date=TODAY - timedelta(days=2), sale_amount=600.0)
-    )
-    db_session.commit()
+def test_list_weeks_covers_this_week_and_the_plannable_weeks_ahead(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
 
-    plan = create_plan(db_session, as_of=TODAY, planning_days=7)
+    weeks = list_weeks(db_session)
+
+    assert [w["week_start"] for w in weeks] == [
+        WEEK_START.isoformat(),
+        NEXT_WEEK.isoformat(),
+        (WEEK_START + timedelta(weeks=2)).isoformat(),
+    ]
+    assert weeks[0]["plan_id"] == plan.id
+    assert weeks[0]["status"] == "draft"
+    assert weeks[0]["is_current"] is True
+    assert weeks[1]["plan_id"] is None
+    assert weeks[1]["status"] is None
+
+
+def test_list_weeks_includes_past_weeks_that_have_a_plan(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    open_week(db_session)
+
+    with patch.object(manager_control, "_today", return_value=TODAY + timedelta(weeks=1)):
+        weeks = list_weeks(db_session)
+
+    assert weeks[0]["week_start"] == WEEK_START.isoformat()
+    assert weeks[0]["is_past"] is True
+
+
+# --- Editing stops --------------------------------------------------------
+
+
+def test_add_stop_appends_and_can_be_positioned(db_session, rep):
+    account_a = _make_account(db_session, rep, "Account A")
+    # Visited 2 days ago on a 14-day cadence -- not due this week, so not
+    # already in the plan.
+    account_b = _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02, days_ago=2)
+    plan = open_week(db_session)
     assert all(s.account_id != account_b.id for s in plan.stops)
 
     plan = add_stop(db_session, plan.id, rep.id, account_b.id, position=1)
 
-    stops = sorted((s for s in plan.stops if s.rep_id == rep.id), key=lambda s: s.stop_order)
+    stops = _active(plan)
     assert [s.account_id for s in stops] == [account_b.id, account_a.id]
     assert stops[0].manually_added is True
-    assert stops[0].stop_order == 1
-    assert stops[1].stop_order == 2
+    assert stops[0].original_stop_order is None
+    assert [s.stop_order for s in stops] == [1, 2]
 
 
-def test_remove_stop_renumbers_remaining_stops(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
-    db_session.add(rep)
-    db_session.flush()
-    _make_due_account(db_session, rep, "Account A", HOME_BASE_LAT, HOME_BASE_LON)
-    _make_due_account(db_session, rep, "Account B", HOME_BASE_LAT + 0.02, HOME_BASE_LON)
+def test_add_stop_rejects_an_account_already_in_the_plan(db_session, rep):
+    account = _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
 
-    plan = create_plan(db_session, as_of=TODAY, planning_days=7)
-    stop_to_remove = plan.stops[0]
+    with pytest.raises(ValueError, match="already in this plan"):
+        add_stop(db_session, plan.id, rep.id, account.id)
 
-    plan = remove_stop(db_session, plan.id, stop_to_remove.id)
 
-    remaining = sorted(plan.stops, key=lambda s: s.stop_order)
+def test_add_stop_rejects_an_account_with_no_map_location(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    unlocated = Account(name="No Address", account_type=AccountType.BAR, city="Dover", rep=rep)
+    db_session.add(unlocated)
+    db_session.commit()
+    plan = open_week(db_session)
+
+    with pytest.raises(ValueError, match="no map location"):
+        add_stop(db_session, plan.id, rep.id, unlocated.id)
+
+
+def test_re_adding_a_removed_account_restores_the_same_stop(db_session, rep):
+    account = _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    stop_id = _active(plan)[0].id
+    remove_stop(db_session, plan.id, stop_id)
+
+    plan = add_stop(db_session, plan.id, rep.id, account.id)
+
+    assert [s.id for s in _active(plan)] == [stop_id]
+    assert len(plan.stops) == 1
+
+
+def test_remove_hides_the_stop_and_renumbers_the_rest(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+    plan = open_week(db_session)
+    first = _active(plan)[0]
+
+    plan = remove_stop(db_session, plan.id, first.id)
+
+    assert len(plan.stops) == 2  # kept, not deleted
+    assert first.removed is True
+    remaining = _active(plan)
     assert len(remaining) == 1
     assert remaining[0].stop_order == 1
 
 
-def test_remove_stop_raises_when_stop_not_in_plan(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
-    db_session.add(rep)
-    db_session.flush()
-    _make_due_account(db_session, rep, "Account A", HOME_BASE_LAT, HOME_BASE_LON)
-    plan = create_plan(db_session, as_of=TODAY, planning_days=7)
+def test_restore_brings_a_removed_stop_back_at_the_end(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+    plan = open_week(db_session)
+    first = _active(plan)[0]
+    remove_stop(db_session, plan.id, first.id)
 
+    plan = restore_stop(db_session, plan.id, first.id)
+
+    stops = _active(plan)
+    assert len(stops) == 2
+    assert stops[-1].id == first.id
+    assert [s.stop_order for s in stops] == [1, 2]
+
+
+def test_restore_rejects_a_stop_that_was_not_removed(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+
+    with pytest.raises(ValueError, match="isn't removed"):
+        restore_stop(db_session, plan.id, _active(plan)[0].id)
+
+
+def test_removed_or_missing_stops_cannot_be_edited(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    stop_id = _active(plan)[0].id
+    remove_stop(db_session, plan.id, stop_id)
+
+    with pytest.raises(StopNotFoundError):
+        update_stop(db_session, plan.id, stop_id, locked=True)
     with pytest.raises(StopNotFoundError):
         remove_stop(db_session, plan.id, 999)
 
 
-def test_update_stop_can_lock_and_move(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
-    db_session.add(rep)
-    db_session.flush()
-    _make_due_account(db_session, rep, "Account A", HOME_BASE_LAT, HOME_BASE_LON)
-    _make_due_account(db_session, rep, "Account B", HOME_BASE_LAT + 0.02, HOME_BASE_LON)
+def test_update_stop_can_lock_and_move(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+    plan = open_week(db_session)
+    first, second = _active(plan)
 
-    plan = create_plan(db_session, as_of=TODAY, planning_days=7)
-    ordered = sorted(plan.stops, key=lambda s: s.stop_order)
-    first_stop, second_stop = ordered[0], ordered[1]
+    plan = update_stop(db_session, plan.id, first.id, locked=True)
+    assert first.locked is True
 
-    plan = update_stop(db_session, plan.id, first_stop.id, locked=True)
-    assert next(s for s in plan.stops if s.id == first_stop.id).locked is True
-
-    plan = update_stop(db_session, plan.id, second_stop.id, position=1)
-    reordered = sorted(plan.stops, key=lambda s: s.stop_order)
-    assert reordered[0].id == second_stop.id
-    assert reordered[1].id == first_stop.id
+    plan = update_stop(db_session, plan.id, second.id, position=1)
+    assert [s.id for s in _active(plan)] == [second.id, first.id]
 
 
-def test_approve_plan_sets_status_and_timestamp(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
-    db_session.add(rep)
-    db_session.flush()
-    _make_due_account(db_session, rep, "Account A", HOME_BASE_LAT, HOME_BASE_LON)
-    plan = create_plan(db_session, as_of=TODAY, planning_days=7)
+def test_edits_update_last_edited(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    before = plan.updated_at
 
-    plan = approve_plan(db_session, plan.id)
+    plan = update_stop(db_session, plan.id, _active(plan)[0].id, locked=True)
 
-    assert plan.status == PlanStatus.APPROVED
-    assert plan.approved_at is not None
+    assert plan.updated_at >= before
 
 
-@pytest.mark.parametrize(
-    "mutate",
-    [
-        lambda db, plan_id, stop_id: add_stop(db, plan_id, 1, 1),
-        lambda db, plan_id, stop_id: update_stop(db, plan_id, stop_id, locked=True),
-        lambda db, plan_id, stop_id: remove_stop(db, plan_id, stop_id),
-        lambda db, plan_id, stop_id: reoptimize_plan(db, plan_id),
-        lambda db, plan_id, stop_id: approve_plan(db, plan_id),
-    ],
-)
-def test_mutations_are_rejected_once_a_plan_is_approved(db_session, mutate):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
-    db_session.add(rep)
-    db_session.flush()
-    _make_due_account(db_session, rep, "Account A", HOME_BASE_LAT, HOME_BASE_LON)
-    plan = create_plan(db_session, as_of=TODAY, planning_days=7)
-    stop_id = plan.stops[0].id
-    approve_plan(db_session, plan.id)
-
-    with pytest.raises(PlanApprovedError):
-        mutate(db_session, plan.id, stop_id)
-
-
-def test_reoptimize_preserves_locked_stop_position_and_reorders_the_rest(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
-    db_session.add(rep)
-    db_session.flush()
-
-    # Laid out along a line north of home base, 1..5 "mi" out -- natural
-    # nearest-neighbor order (from home base, and from account 3 onward)
-    # is exactly Account 1..5 in order.
+def test_reoptimize_preserves_locked_stop_position_and_reorders_the_rest(db_session, rep):
+    # Laid out along a line north of home base -- natural nearest-neighbor
+    # order is exactly Account 1..5.
     accounts = [
-        _make_due_account(db_session, rep, f"Account {i}", HOME_BASE_LAT + i * 0.015, HOME_BASE_LON)
-        for i in range(1, 6)
+        _make_account(db_session, rep, f"Account {i}", lat=HOME_BASE_LAT + i * 0.015) for i in range(1, 6)
     ]
+    plan = open_week(db_session)
+    assert [s.account_id for s in _active(plan)] == [a.id for a in accounts]
 
-    plan = create_plan(db_session, as_of=TODAY, planning_days=7)
-    ordered = sorted(plan.stops, key=lambda s: s.stop_order)
-    assert [s.account_id for s in ordered] == [a.id for a in accounts]
-
-    # Lock the middle account (3rd) in place, then scramble the pair on
-    # each side of it (1<->2, 4<->5) -- each swap stays entirely on its
-    # own side, so the locked stop's stop_order (3) shouldn't move.
-    locked_stop = next(s for s in plan.stops if s.account_id == accounts[2].id)
-    update_stop(db_session, plan.id, locked_stop.id, locked=True)
-    stop_2 = next(s for s in plan.stops if s.account_id == accounts[1].id)
-    stop_5 = next(s for s in plan.stops if s.account_id == accounts[4].id)
-    update_stop(db_session, plan.id, stop_2.id, position=1)  # -> [A2, A1, A3*, A4, A5]
-    update_stop(db_session, plan.id, stop_5.id, position=4)  # -> [A2, A1, A3*, A5, A4]
-
-    scrambled = sorted(plan.stops, key=lambda s: s.stop_order)
-    assert [s.account_id for s in scrambled] == [
-        accounts[1].id,
-        accounts[0].id,
-        accounts[2].id,
-        accounts[4].id,
-        accounts[3].id,
-    ]
-    assert next(s for s in scrambled if s.account_id == accounts[2].id).stop_order == 3
+    # Lock the middle stop, then scramble the pair on each side of it.
+    by_account = {s.account_id: s for s in plan.stops}
+    update_stop(db_session, plan.id, by_account[accounts[2].id].id, locked=True)
+    update_stop(db_session, plan.id, by_account[accounts[1].id].id, position=1)  # [A2, A1, A3*, A4, A5]
+    update_stop(db_session, plan.id, by_account[accounts[4].id].id, position=4)  # [A2, A1, A3*, A5, A4]
 
     plan = reoptimize_plan(db_session, plan.id)
 
-    reordered = sorted(plan.stops, key=lambda s: s.stop_order)
-    locked_index = next(i for i, s in enumerate(reordered) if s.account_id == accounts[2].id)
-    # The locked stop kept its position (3rd) even though the unlocked
-    # stops on both sides of it were scrambled beforehand.
-    assert locked_index == 2
-    assert reordered[locked_index].locked is True
-    # And the scrambled stops on each side were re-optimized back into
-    # correct distance order.
+    reordered = _active(plan)
+    assert reordered[2].account_id == accounts[2].id
+    assert reordered[2].locked is True
     assert [s.account_id for s in reordered] == [a.id for a in accounts]
 
 
-def test_serialize_plan_groups_stops_by_rep(db_session):
-    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
-    db_session.add(rep)
-    db_session.flush()
-    _make_due_account(db_session, rep, "Account A", HOME_BASE_LAT, HOME_BASE_LON)
-    plan = create_plan(db_session, as_of=TODAY, planning_days=7)
+def test_reoptimize_ignores_removed_stops(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    removed_account = _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+    plan = open_week(db_session)
+    removed = next(s for s in plan.stops if s.account_id == removed_account.id)
+    remove_stop(db_session, plan.id, removed.id)
 
-    body = serialize_plan(plan)
+    plan = reoptimize_plan(db_session, plan.id)
 
+    assert removed.removed is True
+    assert [s.stop_order for s in _active(plan)] == [1]
+
+
+def test_reset_discards_every_edit(db_session, rep):
+    account_a = _make_account(db_session, rep, "Account A")
+    account_b = _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+    extra = _make_account(db_session, rep, "Extra", lat=HOME_BASE_LAT + 0.04, days_ago=2)
+    plan = open_week(db_session)
+    first, _ = _active(plan)
+    update_stop(db_session, plan.id, first.id, locked=True)
+    remove_stop(db_session, plan.id, first.id)
+    add_stop(db_session, plan.id, rep.id, extra.id)
+
+    plan = reset_plan(db_session, plan.id)
+
+    stops = _active(plan)
+    assert [s.account_id for s in stops] == [account_a.id, account_b.id]
+    assert not any(s.locked or s.manually_added for s in stops)
+    assert len(plan.stops) == 2
+
+
+# --- Approval and read-only weeks -----------------------------------------
+
+
+def test_approve_then_reopen(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+
+    plan = approve_plan(db_session, plan.id)
+    assert plan.status == PlanStatus.APPROVED
+    assert plan.approved_at is not None
+
+    plan = reopen_plan(db_session, plan.id)
+    assert plan.status == PlanStatus.DRAFT
+    assert plan.approved_at is None
+
+
+def test_only_an_approved_plan_can_be_reopened(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+
+    with pytest.raises(ValueError, match="Only an approved plan"):
+        reopen_plan(db_session, plan.id)
+
+
+MUTATIONS = [
+    lambda db, plan_id, stop_id, rep_id: add_stop(db, plan_id, rep_id, 1),
+    lambda db, plan_id, stop_id, rep_id: update_stop(db, plan_id, stop_id, locked=True),
+    lambda db, plan_id, stop_id, rep_id: remove_stop(db, plan_id, stop_id),
+    lambda db, plan_id, stop_id, rep_id: restore_stop(db, plan_id, stop_id),
+    lambda db, plan_id, stop_id, rep_id: reoptimize_plan(db, plan_id),
+    lambda db, plan_id, stop_id, rep_id: reset_plan(db, plan_id),
+    lambda db, plan_id, stop_id, rep_id: approve_plan(db, plan_id),
+]
+
+
+@pytest.mark.parametrize("mutate", MUTATIONS)
+def test_mutations_are_rejected_once_a_plan_is_approved(db_session, rep, mutate):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    stop_id = _active(plan)[0].id
+    approve_plan(db_session, plan.id)
+
+    with pytest.raises(PlanApprovedError):
+        mutate(db_session, plan.id, stop_id, rep.id)
+
+
+@pytest.mark.parametrize("mutate", MUTATIONS)
+def test_a_past_weeks_plan_is_read_only(db_session, rep, mutate):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    stop_id = _active(plan)[0].id
+
+    with (
+        patch.object(manager_control, "_today", return_value=TODAY + timedelta(weeks=1)),
+        pytest.raises(PastWeekError),
+    ):
+        mutate(db_session, plan.id, stop_id, rep.id)
+
+
+def test_a_past_approved_plan_cannot_be_reopened(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    approve_plan(db_session, plan.id)
+
+    with (
+        patch.object(manager_control, "_today", return_value=TODAY + timedelta(weeks=1)),
+        pytest.raises(PastWeekError),
+    ):
+        reopen_plan(db_session, plan.id)
+
+
+# --- What the Routes page receives ----------------------------------------
+
+
+def test_serialize_plan_groups_stops_with_distances_due_dates_and_totals(db_session, rep):
+    _make_account(db_session, rep, "Account A", lat=HOME_BASE_LAT + 0.01)
+    _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+    plan = open_week(db_session)
+
+    body = serialize_plan(db_session, plan)
+
+    assert body["week_start"] == WEEK_START.isoformat()
+    assert body["week_end"] == (WEEK_START + timedelta(days=6)).isoformat()
     assert body["status"] == "draft"
-    assert "Test Rep" in body["routes"]
-    assert body["routes"]["Test Rep"][0]["account_name"] == "Account A"
+    assert body["is_current"] is True
+    assert body["is_past"] is False
+    assert body["editable"] is True
+    stops = body["routes"]["Test Rep"]
+    assert [s["account_name"] for s in stops] == ["Account A", "Account B"]
+    assert all(s["distance_from_previous_miles"] > 0 for s in stops)
+    assert stops[0]["due_date"] == (TODAY - timedelta(days=30) + timedelta(days=14)).isoformat()
+    assert "Overdue" in stops[0]["reason"]
+    assert stops[0]["avg_sale_per_stop"] == 130.0
+    # Without OSRM, distances are straight-line and there's no road path.
+    assert body["route_geometry"] == {"Test Rep": None}
+    rep_totals = body["totals"]["by_rep"]["Test Rep"]
+    assert rep_totals["stops"] == 2
+    assert rep_totals["miles"] == pytest.approx(sum(s["distance_from_previous_miles"] for s in stops), abs=0.2)
+    assert rep_totals["est_revenue"] == 260.0
+    assert body["totals"]["overall"] == rep_totals
+
+
+def test_serialize_plan_reports_what_changed_and_removed_stops(db_session, rep):
+    _make_account(db_session, rep, "Account A", lat=HOME_BASE_LAT + 0.01)
+    _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+    account_c = _make_account(db_session, rep, "Account C", lat=HOME_BASE_LAT + 0.03)
+    extra = _make_account(db_session, rep, "Extra", lat=HOME_BASE_LAT + 0.05, days_ago=2)
+    plan = open_week(db_session)
+    body = serialize_plan(db_session, plan)
+    assert body["changes"] == {"added": 0, "removed": 0, "moved": 0}
+
+    _, stop_b, stop_c = _active(plan)
+    remove_stop(db_session, plan.id, stop_c.id)
+    update_stop(db_session, plan.id, stop_b.id, position=1)
+    add_stop(db_session, plan.id, rep.id, extra.id)
+    body = serialize_plan(db_session, plan)
+
+    assert body["changes"] == {"added": 1, "removed": 1, "moved": 2}
+    assert [s["account_id"] for s in body["removed_stops"]] == [account_c.id]
+    assert next(s for s in body["routes"]["Test Rep"] if s["account_id"] == extra.id)["manually_added"] is True
+
+
+def test_serialize_plan_flags_visited_no_longer_due_and_newly_due(db_session, rep):
+    visited = _make_account(db_session, rep, "Visited", lat=HOME_BASE_LAT + 0.01)
+    repinned = _make_account(db_session, rep, "Repinned", lat=HOME_BASE_LAT + 0.02)
+    plan = open_week(db_session)
+
+    # Since the plan was made: one stop got visited, one account was
+    # pinned to a longer interval, and a brand-new account appeared.
+    db_session.add(Visit(account=visited, rep=rep, visit_date=WEEK_START + timedelta(days=1), sale_amount=150.0))
+    repinned.override_interval_days = 60
+    new_account = _make_account(db_session, rep, "Brand New", lat=HOME_BASE_LAT + 0.03, days_ago=None)
+    db_session.commit()
+
+    body = serialize_plan(db_session, plan)
+
+    stops = {s["account_name"]: s for s in body["routes"]["Test Rep"]}
+    assert stops["Visited"]["visited_this_week"] is True
+    assert stops["Visited"]["no_longer_due"] is False
+    assert stops["Repinned"]["visited_this_week"] is False
+    assert stops["Repinned"]["no_longer_due"] is True
+    assert [a["account_id"] for a in body["newly_due"]] == [new_account.id]
+    assert body["newly_due"][0]["rep_name"] == "Test Rep"
+
+
+def test_serialize_plan_does_not_list_a_removed_stop_as_newly_due(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    remove_stop(db_session, plan.id, _active(plan)[0].id)
+
+    assert serialize_plan(db_session, plan)["newly_due"] == []
+
+
+def test_serialize_plan_marks_approved_and_past_plans_not_editable(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    approve_plan(db_session, plan.id)
+    assert serialize_plan(db_session, plan)["editable"] is False
+
+    reopen_plan(db_session, plan.id)
+    with patch.object(manager_control, "_today", return_value=TODAY + timedelta(weeks=1)):
+        body = serialize_plan(db_session, plan)
+    assert body["editable"] is False
+    assert body["is_past"] is True
+    assert body["newly_due"] == []
+
+
+def test_serialize_plan_uses_osrm_road_distances_and_geometry_when_available(db_session, rep):
+    _make_account(db_session, rep, "Account A", lat=HOME_BASE_LAT + 0.01)
+    _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+    plan = open_week(db_session)
+    road = {"geometry": [(28.0, -82.1), (28.01, -82.1), (28.02, -82.1)], "leg_miles": [1.5, 2.25]}
+
+    with (
+        patch("app.services.manager_control.is_osrm_available", return_value=True),
+        patch("app.services.manager_control.get_route_with_legs", return_value=road),
+    ):
+        body = serialize_plan(db_session, plan)
+
+    assert [s["distance_from_previous_miles"] for s in body["routes"]["Test Rep"]] == [1.5, 2.2]
+    assert body["route_geometry"]["Test Rep"] == [[28.0, -82.1], [28.01, -82.1], [28.02, -82.1]]
+    assert body["totals"]["by_rep"]["Test Rep"]["miles"] == 3.8

@@ -5,11 +5,14 @@ import type {
   DataSource,
   DataSourceKind,
   DataSourceRefreshResult,
+  PlanWeek,
   Prospect,
   RepInfo,
   RepPerformance,
   RoutePlanDetail,
   RoutesByRep,
+  WeekPlan,
+  WeekSuggestion,
 } from './types'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
@@ -156,7 +159,7 @@ export async function updateAccountOverride(
   }
 }
 
-async function planRequest(url: string, method: string, body?: unknown): Promise<RoutePlanDetail> {
+async function planRequest<T = RoutePlanDetail>(url: string, method: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -211,6 +214,68 @@ export function reoptimizePlan(planId: number): Promise<RoutePlanDetail> {
 
 export function approvePlan(planId: number): Promise<RoutePlanDetail> {
   return planRequest(`${API_BASE_URL}/api/plans/${planId}/approve`, 'POST')
+}
+
+// Weekly plans (one per Monday-Sunday week) for the combined Routes page.
+// Same endpoints as the functions above where they overlap, typed with the
+// full WeekPlan response; the ones above go away with the old Plan tab.
+const plansUrl = `${API_BASE_URL}/api/plans`
+
+/** The plan for the week containing `day` (default: this week), created
+ * from the suggested route the first time that week is opened. */
+export function openWeekPlan(day?: string): Promise<WeekPlan> {
+  return planRequest<WeekPlan>(`${plansUrl}/week`, 'POST', { day: day ?? null })
+}
+
+export function fetchPlanWeeks(): Promise<PlanWeek[]> {
+  return planRequest<PlanWeek[]>(`${plansUrl}/weeks`, 'GET')
+}
+
+/** The live suggested route for the week containing `day` (default:
+ * this week) -- recalculated, not saved. */
+export function fetchWeekSuggestion(day?: string): Promise<WeekSuggestion> {
+  const url = new URL(`${plansUrl}/suggestion`)
+  if (day) url.searchParams.set('day', day)
+  return planRequest<WeekSuggestion>(url.toString(), 'GET')
+}
+
+export function addWeekPlanStop(
+  planId: number,
+  body: { rep_id: number; account_id: number; position?: number },
+): Promise<WeekPlan> {
+  return planRequest<WeekPlan>(`${plansUrl}/${planId}/stops`, 'POST', body)
+}
+
+export function updateWeekPlanStop(
+  planId: number,
+  stopId: number,
+  body: { locked?: boolean; position?: number },
+): Promise<WeekPlan> {
+  return planRequest<WeekPlan>(`${plansUrl}/${planId}/stops/${stopId}`, 'PATCH', body)
+}
+
+export function removeWeekPlanStop(planId: number, stopId: number): Promise<WeekPlan> {
+  return planRequest<WeekPlan>(`${plansUrl}/${planId}/stops/${stopId}`, 'DELETE')
+}
+
+export function restoreWeekPlanStop(planId: number, stopId: number): Promise<WeekPlan> {
+  return planRequest<WeekPlan>(`${plansUrl}/${planId}/stops/${stopId}/restore`, 'POST')
+}
+
+export function reoptimizeWeekPlan(planId: number): Promise<WeekPlan> {
+  return planRequest<WeekPlan>(`${plansUrl}/${planId}/reoptimize`, 'POST')
+}
+
+export function approveWeekPlan(planId: number): Promise<WeekPlan> {
+  return planRequest<WeekPlan>(`${plansUrl}/${planId}/approve`, 'POST')
+}
+
+export function reopenWeekPlan(planId: number): Promise<WeekPlan> {
+  return planRequest<WeekPlan>(`${plansUrl}/${planId}/reopen`, 'POST')
+}
+
+export function resetWeekPlan(planId: number): Promise<WeekPlan> {
+  return planRequest<WeekPlan>(`${plansUrl}/${planId}/reset`, 'POST')
 }
 
 export type ChatSummaryVariables = {

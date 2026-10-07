@@ -1,0 +1,559 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  addWeekPlanStop,
+  approveWeekPlan,
+  fetchAccountRecommendations,
+  fetchPlanWeeks,
+  fetchReps,
+  fetchWeekSuggestion,
+  openWeekPlan,
+  removeWeekPlanStop,
+  reopenWeekPlan,
+  reoptimizeWeekPlan,
+  resetWeekPlan,
+  restoreWeekPlanStop,
+  updateWeekPlanStop,
+} from '../api'
+import { downloadCsv } from '../csv'
+import { leafletMock } from '../test/leafletMock'
+import type { PlanStop, PlanWeek, SuggestedStop, WeekPlan, WeekSuggestion } from '../types'
+import { WeekPlanView } from './WeekPlanView'
+
+vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
+vi.mock('../api')
+vi.mock('../csv')
+
+const mockedOpenWeekPlan = vi.mocked(openWeekPlan)
+const mockedFetchPlanWeeks = vi.mocked(fetchPlanWeeks)
+const mockedFetchSuggestion = vi.mocked(fetchWeekSuggestion)
+const mockedFetchReps = vi.mocked(fetchReps)
+const mockedFetchAccounts = vi.mocked(fetchAccountRecommendations)
+const mockedAddStop = vi.mocked(addWeekPlanStop)
+const mockedUpdateStop = vi.mocked(updateWeekPlanStop)
+const mockedRemoveStop = vi.mocked(removeWeekPlanStop)
+const mockedRestoreStop = vi.mocked(restoreWeekPlanStop)
+const mockedApprove = vi.mocked(approveWeekPlan)
+const mockedReopen = vi.mocked(reopenWeekPlan)
+const mockedReoptimize = vi.mocked(reoptimizeWeekPlan)
+const mockedReset = vi.mocked(resetWeekPlan)
+const mockedDownloadCsv = vi.mocked(downloadCsv)
+
+function stop(overrides: Partial<PlanStop>): PlanStop {
+  return {
+    stop_id: 10,
+    account_id: 1,
+    account_name: 'Alpha Vineyard',
+    city: 'Plant City',
+    street_address: null,
+    latitude: 28.1,
+    longitude: -82.2,
+    stop_order: 1,
+    locked: false,
+    manually_added: false,
+    distance_from_previous_miles: 4.2,
+    due_date: '2026-10-07',
+    reason: 'Coming due in 2 days.',
+    avg_sale_per_stop: 150,
+    visited_this_week: false,
+    no_longer_due: false,
+    ...overrides,
+  }
+}
+
+function suggestedStop(overrides: Partial<SuggestedStop>): SuggestedStop {
+  return {
+    account_id: 1,
+    account_name: 'Suggested Alpha',
+    city: 'Plant City',
+    latitude: 28.1,
+    longitude: -82.2,
+    stop_order: 1,
+    distance_from_previous_miles: 3.1,
+    due_date: '2026-10-07',
+    reason: 'Coming due in 2 days.',
+    avg_sale_per_stop: 150,
+    ...overrides,
+  }
+}
+
+const UNCHANGED = { added: 0, removed: 0, moved: 0 }
+const EDITED = { added: 1, removed: 0, moved: 0 }
+
+function weekPlan(overrides: Partial<WeekPlan> = {}): WeekPlan {
+  return {
+    id: 1,
+    week_start: '2026-10-05',
+    week_end: '2026-10-11',
+    as_of: '2026-10-05',
+    planning_days: 7,
+    status: 'draft',
+    is_current: true,
+    is_past: false,
+    editable: true,
+    created_at: '2026-10-05T09:00:00',
+    updated_at: '2026-10-05T09:00:00',
+    approved_at: null,
+    routes: {
+      'Rep A': [stop({})],
+      'Rep B': [stop({ stop_id: 11, account_id: 2, account_name: 'Beta Farm', city: 'Dover' })],
+    },
+    route_geometry: { 'Rep A': null, 'Rep B': null },
+    totals: {
+      by_rep: {
+        'Rep A': { stops: 1, miles: 4.2, est_revenue: 150 },
+        'Rep B': { stops: 1, miles: 4.2, est_revenue: 150 },
+      },
+      overall: { stops: 2, miles: 8.4, est_revenue: 300 },
+    },
+    changes: UNCHANGED,
+    removed_stops: [],
+    newly_due: [],
+    ...overrides,
+  }
+}
+
+function weekSuggestion(overrides: Partial<WeekSuggestion> = {}): WeekSuggestion {
+  return {
+    week_start: '2026-10-05',
+    week_end: '2026-10-11',
+    routes: {
+      'Rep A': [suggestedStop({})],
+      'Rep B': [suggestedStop({ account_id: 2, account_name: 'Suggested Beta', city: 'Dover' })],
+    },
+    route_geometry: { 'Rep A': null, 'Rep B': null },
+    totals: {
+      by_rep: {
+        'Rep A': { stops: 1, miles: 3.1, est_revenue: 150 },
+        'Rep B': { stops: 1, miles: 3.1, est_revenue: 150 },
+      },
+      overall: { stops: 2, miles: 6.2, est_revenue: 300 },
+    },
+    ...overrides,
+  }
+}
+
+const WEEKS: PlanWeek[] = [
+  { week_start: '2026-10-05', week_end: '2026-10-11', plan_id: 1, status: 'draft', is_current: true, is_past: false },
+  { week_start: '2026-10-12', week_end: '2026-10-18', plan_id: null, status: null, is_current: false, is_past: false },
+  { week_start: '2026-10-19', week_end: '2026-10-25', plan_id: null, status: null, is_current: false, is_past: false },
+]
+
+beforeEach(() => {
+  mockedFetchReps.mockResolvedValue([])
+  mockedFetchPlanWeeks.mockResolvedValue(WEEKS)
+  mockedFetchAccounts.mockResolvedValue([])
+  mockedFetchSuggestion.mockResolvedValue(weekSuggestion())
+})
+
+afterEach(() => {
+  vi.clearAllMocks()
+})
+
+/** Renders a week whose plan shows first (edited unless overridden). */
+async function renderPlanFirst(overrides: Partial<WeekPlan> = {}) {
+  mockedOpenWeekPlan.mockResolvedValue(weekPlan({ changes: EDITED, ...overrides }))
+  render(<WeekPlanView />)
+  await screen.findByText('Alpha Vineyard')
+}
+
+describe('WeekPlanView', () => {
+  describe('which view a week opens on', () => {
+    it('opens an unedited week on its suggested route, with only Edit and Export', async () => {
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan())
+      render(<WeekPlanView />)
+
+      expect(await screen.findByText('Suggested Alpha')).toBeInTheDocument()
+      expect(screen.queryByText('Alpha Vineyard')).not.toBeInTheDocument()
+      expect(mockedOpenWeekPlan).toHaveBeenCalledWith(undefined)
+      expect(mockedFetchSuggestion).toHaveBeenCalledWith('2026-10-05')
+      expect(screen.getByText('Suggested')).toBeInTheDocument()
+      expect(screen.getByText(/recalculated from the latest visits, not saved/i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /export csv/i })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /re-optimize/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /show suggested/i })).not.toBeInTheDocument()
+    })
+
+    it('opens an edited week on its plan, with Edit, Show suggested and Export', async () => {
+      await renderPlanFirst()
+
+      expect(screen.queryByText('Suggested Alpha')).not.toBeInTheDocument()
+      expect(screen.getByText('Edited')).toBeInTheDocument()
+      expect(screen.getByText(/1 added vs\. the suggestion/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /show suggested/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /export csv/i })).toBeInTheDocument()
+    })
+
+    it('treats a locked stop as an edit', async () => {
+      await renderPlanFirst({ changes: UNCHANGED, routes: { 'Rep A': [stop({ locked: true })] } })
+
+      expect(screen.getByText('Locked:')).toBeInTheDocument()
+    })
+
+    it('opens an approved week on its plan, with Reopen and Show suggested but no Edit', async () => {
+      await renderPlanFirst({ changes: UNCHANGED, status: 'approved', editable: false })
+
+      expect(screen.getByText('Approved ✓')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /reopen for editing/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /show suggested/i })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument()
+    })
+
+    it('shows a past week read-only, with export only and no suggestion', async () => {
+      await renderPlanFirst({
+        changes: UNCHANGED,
+        week_start: '2026-09-28',
+        week_end: '2026-10-04',
+        is_current: false,
+        is_past: true,
+        editable: false,
+      })
+
+      expect(mockedFetchSuggestion).not.toHaveBeenCalled()
+      expect(screen.getByText(/this week is over/i)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /show suggested/i })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /export csv/i })).toBeEnabled()
+    })
+
+    it('switches an edited plan to its suggestion and back', async () => {
+      await renderPlanFirst()
+
+      await userEvent.click(screen.getByRole('button', { name: /show suggested/i }))
+      expect(screen.getByText('Suggested Alpha')).toBeInTheDocument()
+      expect(screen.queryByText('Alpha Vineyard')).not.toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: /back to plan/i }))
+      expect(screen.getByText('Alpha Vineyard')).toBeInTheDocument()
+    })
+  })
+
+  describe('week picker', () => {
+    it("moves to the next week and back, loading that week's suggestion", async () => {
+      mockedOpenWeekPlan.mockResolvedValueOnce(weekPlan())
+      render(<WeekPlanView />)
+      await screen.findByText('Suggested Alpha')
+      expect(screen.getByRole('button', { name: /previous week/i })).toBeDisabled()
+
+      mockedOpenWeekPlan.mockResolvedValueOnce(
+        weekPlan({ id: 2, week_start: '2026-10-12', week_end: '2026-10-18', is_current: false }),
+      )
+      mockedFetchSuggestion.mockResolvedValueOnce(
+        weekSuggestion({ week_start: '2026-10-12', routes: { 'Rep A': [suggestedStop({ account_name: 'Gamma Store' })] } }),
+      )
+      await userEvent.click(screen.getByRole('button', { name: /next week/i }))
+
+      expect(await screen.findByText('Gamma Store')).toBeInTheDocument()
+      expect(mockedOpenWeekPlan).toHaveBeenLastCalledWith('2026-10-12')
+      expect(mockedFetchSuggestion).toHaveBeenLastCalledWith('2026-10-12')
+      expect(screen.getByText('Next week')).toBeInTheDocument()
+
+      mockedOpenWeekPlan.mockResolvedValueOnce(weekPlan())
+      await userEvent.click(screen.getByRole('button', { name: /^this week$/i }))
+      expect(await screen.findByText('Suggested Alpha')).toBeInTheDocument()
+      expect(mockedOpenWeekPlan).toHaveBeenLastCalledWith(undefined)
+    })
+
+    it('stops at the last plannable week', async () => {
+      mockedOpenWeekPlan.mockResolvedValue(
+        weekPlan({ id: 3, week_start: '2026-10-19', week_end: '2026-10-25', is_current: false }),
+      )
+      render(<WeekPlanView />)
+      await screen.findByText('Suggested Alpha')
+
+      expect(screen.getByRole('button', { name: /next week/i })).toBeDisabled()
+    })
+
+    it('filters route cards by the rep pill', async () => {
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan())
+      render(<WeekPlanView />)
+      await screen.findByText('Suggested Alpha')
+
+      await userEvent.click(screen.getByRole('button', { name: 'Rep B' }))
+
+      expect(screen.queryByText('Suggested Alpha')).not.toBeInTheDocument()
+      expect(screen.getByText('Suggested Beta')).toBeInTheDocument()
+    })
+  })
+
+  describe('plan details', () => {
+    it('shows totals and when it was last edited', async () => {
+      await renderPlanFirst({ changes: { added: 1, removed: 2, moved: 0 } })
+
+      expect(screen.getByText('8.4')).toBeInTheDocument()
+      expect(screen.getByText('$300')).toBeInTheDocument()
+      expect(screen.getByText(/1 added · 2 removed vs\. the suggestion/)).toBeInTheDocument()
+      expect(screen.getByText(/last edited/i)).toBeInTheDocument()
+    })
+
+    it('flags visited, no-longer-due, and newly due accounts', async () => {
+      await renderPlanFirst({
+        routes: {
+          'Rep A': [
+            stop({ visited_this_week: true }),
+            stop({ stop_id: 12, account_id: 3, account_name: 'Delta Bar', no_longer_due: true, stop_order: 2 }),
+          ],
+        },
+        newly_due: [
+          {
+            account_id: 9,
+            account_name: 'Omega Market',
+            city: 'Brandon',
+            rep_name: 'Rep A',
+            due_date: '2026-10-08',
+            reason: 'Coming due in 3 days.',
+          },
+        ],
+      })
+
+      expect(screen.getByText(/1 stop has already been visited this week/i)).toBeInTheDocument()
+      expect(screen.getByText(/1 stop is no longer due this week/i)).toBeInTheDocument()
+      expect(screen.getByText(/1 account has come due but isn't in this plan/i)).toBeInTheDocument()
+      expect(screen.getByText('Omega Market')).toBeInTheDocument()
+      expect(screen.getByText('Visited ✓')).toBeInTheDocument()
+      expect(screen.getByText('No longer due')).toBeInTheDocument()
+    })
+
+    it('marks added stops and labels due dates', async () => {
+      await renderPlanFirst({
+        routes: {
+          'Rep A': [
+            stop({ due_date: '2026-09-30' }),
+            stop({ stop_id: 12, account_id: 3, account_name: 'Delta Bar', manually_added: true, stop_order: 2 }),
+          ],
+        },
+      })
+
+      expect(screen.getByText('Added')).toBeInTheDocument()
+      expect(screen.getByText(/· Overdue/)).toBeInTheDocument()
+      expect(screen.getByText(/· Due Wed/)).toBeInTheDocument()
+    })
+
+    it('draws one route line per rep on the map', async () => {
+      leafletMock.reset()
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan())
+      render(<WeekPlanView />)
+      await screen.findByText('Suggested Alpha')
+
+      await waitFor(() => expect(leafletMock.polylineCalls).toHaveLength(2))
+    })
+  })
+
+  describe('editing', () => {
+    it("rebuilds an unedited plan from the suggestion shown, then edits it", async () => {
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan())
+      mockedReset.mockResolvedValue(weekPlan())
+      render(<WeekPlanView />)
+      await screen.findByText('Suggested Alpha')
+
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+
+      expect(mockedReset).toHaveBeenCalledWith(1)
+      expect(await screen.findByText('Alpha Vineyard')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /remove alpha vineyard/i })).toBeInTheDocument()
+      for (const name of [/re-optimize/i, /reset to suggested/i, /approve/i, /^done$/i]) {
+        expect(screen.getByRole('button', { name })).toBeInTheDocument()
+      }
+      expect(screen.queryByRole('button', { name: /export csv/i })).not.toBeInTheDocument()
+    })
+
+    it("edits an already-edited plan as it is, and Done leaves it showing", async () => {
+      await renderPlanFirst()
+
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      expect(mockedReset).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: /remove alpha vineyard/i })).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: /^done$/i }))
+      expect(screen.getByText('Alpha Vineyard')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /remove alpha vineyard/i })).not.toBeInTheDocument()
+    })
+
+    it('returns to the suggestion after Done if nothing was changed', async () => {
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan())
+      mockedReset.mockResolvedValue(weekPlan())
+      render(<WeekPlanView />)
+      await screen.findByText('Suggested Alpha')
+
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      await screen.findByText('Alpha Vineyard')
+      await userEvent.click(screen.getByRole('button', { name: /^done$/i }))
+
+      expect(screen.getByText('Suggested Alpha')).toBeInTheDocument()
+    })
+
+    it('locks a stop and shows the updated plan', async () => {
+      await renderPlanFirst()
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedUpdateStop.mockResolvedValue(weekPlan({ changes: EDITED, routes: { 'Rep A': [stop({ locked: true })] } }))
+
+      await userEvent.click(screen.getAllByRole('button', { name: /^lock$/i })[0])
+
+      expect(mockedUpdateStop).toHaveBeenCalledWith(1, 10, { locked: true })
+      expect(await screen.findByText('Locked:')).toBeInTheDocument()
+    })
+
+    it('moves a stop down one position', async () => {
+      await renderPlanFirst({
+        routes: {
+          'Rep A': [stop({}), stop({ stop_id: 12, account_id: 3, account_name: 'Delta Bar', stop_order: 2 })],
+        },
+      })
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedUpdateStop.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      expect(screen.getByRole('button', { name: /move alpha vineyard up/i })).toBeDisabled()
+      await userEvent.click(screen.getByRole('button', { name: /move alpha vineyard down/i }))
+
+      expect(mockedUpdateStop).toHaveBeenCalledWith(1, 10, { position: 2 })
+    })
+
+    it('needs a second click to remove a stop', async () => {
+      await renderPlanFirst()
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedRemoveStop.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      await userEvent.click(screen.getByRole('button', { name: /remove alpha vineyard/i }))
+      expect(mockedRemoveStop).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: /remove alpha vineyard/i }))
+
+      expect(mockedRemoveStop).toHaveBeenCalledWith(1, 10)
+    })
+
+    it('restores a removed stop', async () => {
+      await renderPlanFirst({
+        changes: { added: 0, removed: 1, moved: 0 },
+        removed_stops: [
+          { stop_id: 30, account_id: 5, account_name: 'Removed Co', city: 'Dover', rep_name: 'Rep A', manually_added: false },
+        ],
+      })
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedRestoreStop.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      expect(screen.getByText('Removed stops')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /restore/i }))
+
+      expect(mockedRestoreStop).toHaveBeenCalledWith(1, 30)
+    })
+
+    it('adds a stop to a rep from the dropdown', async () => {
+      mockedFetchReps.mockResolvedValue([
+        { id: 7, name: 'Rep A', role: 'route_pedal', hire_date: null, tenure_days: null, tenure_label: null },
+      ] as never)
+      mockedFetchAccounts.mockResolvedValue([
+        { account_id: 1, account_name: 'Alpha Vineyard', city: 'Plant City', latitude: 28.1, longitude: -82.2 },
+        { account_id: 8, account_name: 'New Account', city: 'Brandon', latitude: 28.0, longitude: -82.3 },
+      ] as never)
+      await renderPlanFirst({ routes: { 'Rep A': [stop({})] } })
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedAddStop.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      // Already in the plan, so not offered again.
+      expect(screen.queryByRole('option', { name: /alpha vineyard/i })).not.toBeInTheDocument()
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: /account to add/i }), '8')
+      await userEvent.click(screen.getByRole('button', { name: /add stop/i }))
+
+      expect(mockedAddStop).toHaveBeenCalledWith(1, { rep_id: 7, account_id: 8 })
+    })
+
+    it('shows an error if a change fails to save', async () => {
+      await renderPlanFirst()
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedUpdateStop.mockRejectedValue(new Error('Plan is approved and can no longer be edited.'))
+
+      await userEvent.click(screen.getAllByRole('button', { name: /^lock$/i })[0])
+
+      expect(await screen.findByText(/couldn't save that change/i)).toBeInTheDocument()
+    })
+  })
+
+  describe('plan actions (in edit mode)', () => {
+    async function renderEditing() {
+      await renderPlanFirst()
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+    }
+
+    it('approves after a confirming second click, then offers Reopen instead of Edit', async () => {
+      await renderEditing()
+      mockedApprove.mockResolvedValue(weekPlan({ changes: EDITED, status: 'approved', editable: false }))
+      mockedFetchPlanWeeks.mockResolvedValue([{ ...WEEKS[0], status: 'approved' }, ...WEEKS.slice(1)])
+
+      await userEvent.click(screen.getByRole('button', { name: /approve/i }))
+      expect(mockedApprove).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: /confirm approve/i }))
+
+      expect(mockedApprove).toHaveBeenCalledWith(1)
+      expect(await screen.findByText('Approved ✓')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /re-optimize/i })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /reopen for editing/i })).toBeInTheDocument()
+      // The week picker's status refreshes too.
+      expect(mockedFetchPlanWeeks).toHaveBeenCalledTimes(2)
+    })
+
+    it('reopens an approved plan back to draft', async () => {
+      await renderPlanFirst({ status: 'approved', editable: false })
+      mockedReopen.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      await userEvent.click(screen.getByRole('button', { name: /reopen for editing/i }))
+
+      expect(mockedReopen).toHaveBeenCalledWith(1)
+      expect(await screen.findByText('Edited')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument()
+    })
+
+    it('re-optimizes and resets only after confirming', async () => {
+      await renderEditing()
+      mockedReoptimize.mockResolvedValue(weekPlan({ changes: EDITED }))
+      mockedReset.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      await userEvent.click(screen.getByRole('button', { name: /re-optimize/i }))
+      await userEvent.click(screen.getByRole('button', { name: /confirm re-optimize/i }))
+      expect(mockedReoptimize).toHaveBeenCalledWith(1)
+
+      await userEvent.click(screen.getByRole('button', { name: /reset to suggested/i }))
+      expect(mockedReset).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: /confirm reset/i }))
+      expect(mockedReset).toHaveBeenCalledWith(1)
+    })
+  })
+
+  describe('export', () => {
+    it('exports the suggested route when that is what is showing', async () => {
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan())
+      render(<WeekPlanView />)
+      await screen.findByText('Suggested Alpha')
+
+      await userEvent.click(screen.getByRole('button', { name: /export csv/i }))
+
+      expect(mockedDownloadCsv).toHaveBeenCalledWith(
+        'keel-farms-suggested-route-2026-10-05.csv',
+        expect.arrayContaining([expect.objectContaining({ rep: 'Rep A', account_name: 'Suggested Alpha' })]),
+        expect.any(Array),
+      )
+    })
+
+    it('exports the plan when that is what is showing', async () => {
+      await renderPlanFirst()
+
+      await userEvent.click(screen.getByRole('button', { name: /export csv/i }))
+
+      expect(mockedDownloadCsv).toHaveBeenCalledWith(
+        'keel-farms-plan-2026-10-05.csv',
+        expect.arrayContaining([expect.objectContaining({ rep: 'Rep A', account_name: 'Alpha Vineyard' })]),
+        expect.any(Array),
+      )
+    })
+  })
+
+  it('shows an error when the week fails to load', async () => {
+    mockedOpenWeekPlan.mockRejectedValue(new Error('Plan request failed (500)'))
+    render(<WeekPlanView />)
+
+    expect(await screen.findByText(/could not load this week's plan/i)).toBeInTheDocument()
+  })
+})

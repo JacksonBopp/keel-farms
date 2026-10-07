@@ -98,6 +98,14 @@ export function RouteMap({ routes }: { routes: RoutesByRep }) {
     })
 
     if (allPoints.length > 1) {
+      // The sidebar layout can still be settling the map container's
+      // final pixel size on first mount (e.g. right after the sidebar's
+      // width is established) -- fitBounds against a stale/zero size
+      // produces a wildly wrong zoom (seen in practice: the whole
+      // Southeast US instead of the ~50mi service area), even though
+      // the coordinates themselves are correct. invalidateSize() forces
+      // Leaflet to re-measure the container before fitting to it.
+      map.invalidateSize()
       map.fitBounds(L.latLngBounds(allPoints), { padding: [30, 30] })
     } else {
       map.setView([HOME_BASE_LAT, HOME_BASE_LON], 10)
