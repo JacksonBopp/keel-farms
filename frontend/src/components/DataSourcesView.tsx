@@ -3,11 +3,12 @@ import {
   createDataSource,
   deleteDataSource,
   fetchDataSources,
+  previewRouteImport,
   refreshDataSource,
   setDataSourceEnabled,
   uploadDataSourceCsv,
 } from '../api'
-import type { DataSource, DataSourceKind } from '../types'
+import type { DataSource, DataSourceKind, RouteImportChangeSummary } from '../types'
 
 const KIND_LABELS: Record<DataSourceKind, string> = {
   florida_abt: 'Florida ABT Public License Feed',
@@ -24,6 +25,29 @@ function formatTimestamp(iso: string | null): string {
   })
 }
 
+function splitRefreshMessage(message: string | null): { summary: string | null; warnings: string[] } {
+  if (!message) return { summary: null, warnings: [] }
+  const warningMarker = "\nWarnings:\n"
+  if (message.includes(warningMarker)) {
+    const [summary, warningText] = message.split(warningMarker)
+    return {
+      summary,
+      warnings: warningText.split("\n").filter(Boolean).map((line) => line.replace(/^-\s*/, "")),
+    }
+  }
+  if (message.startsWith("Manager review required:\n")) {
+    return {
+      summary: "Manager review required.",
+      warnings: message
+        .slice("Manager review required:\n".length)
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => line.replace(/^-\s*/, "")),
+    }
+  }
+  return { summary: message, warnings: [] }
+}
+
 function SourceRow({
   source,
   onChange,
@@ -34,17 +58,34 @@ function SourceRow({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [lastResultMessage, setLastResultMessage] = useState<string | null>(null)
+  const [expandedReview, setExpandedReview] = useState<'new' | 'updated' | 'review' | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const refreshMessage = splitRefreshMessage(source.last_refresh_message)
+  const [pendingRoute, setPendingRoute] = useState<{
+    filename: string
+    content: string
+    issues: string[]
+    changeSummary?: RouteImportChangeSummary
+  } | null>(null)
 
-  async function handleRefresh() {
+  async function handleRefresh(approve = false) {
     setBusy(true)
     setError(null)
     setLastResultMessage(null)
     try {
-      const result = await refreshDataSource(source.id)
+      const result = await refreshDataSource(source.id, approve)
+      if (!approve && result.stats.change_summary) {
+        setPendingRoute({
+          filename: '',
+          content: '',
+          issues: [],
+          changeSummary: result.stats.change_summary,
+        })
+      }
       setLastResultMessage(
-        `Added ${result.stats.created}, skipped ${result.stats.skipped}` +
-          (result.stats.errors.length ? ` (${result.stats.errors.length} warning(s))` : ''),
+        result.source.last_refresh_message ??
+          `Added ${result.stats.created}, skipped ${result.stats.skipped}` +
+            (result.stats.errors.length ? ` (${result.stats.errors.length} warning(s))` : ''),
       )
       onChange()
     } catch (err) {
@@ -87,8 +128,23 @@ function SourceRow({
     const reader = new FileReader()
     reader.onload = async () => {
       try {
-        await uploadDataSourceCsv(source.id, String(reader.result))
-        onChange()
+        const content = String(reader.result)
+        await uploadDataSourceCsv(source.id, content)
+        const report = await previewRouteImport(file.name, content)
+        if (report.is_route_sheet) {
+          if (report.missing_columns.length) {
+            throw new Error(`Route sheet is missing required columns. ${report.issues.join(' ')}`)
+          }
+          setPendingRoute({
+            filename: file.name,
+            content,
+            issues: report.issues,
+            changeSummary: report.change_summary,
+          })
+          setLastResultMessage('Manager approval is required before this route sheet is imported.')
+        } else {
+          onChange()
+        }
       } catch (err) {
         setError((err as Error).message)
       } finally {
@@ -103,6 +159,22 @@ function SourceRow({
     reader.readAsText(file)
   }
 
+  async function approveRouteImport() {
+    if (!pendingRoute) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await refreshDataSource(source.id, true)
+      setPendingRoute(null)
+      setLastResultMessage(result.source.last_refresh_message)
+      onChange()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="route-card data-source-card">
       <div className="route-stop-header">
@@ -114,11 +186,21 @@ function SourceRow({
       <div className="route-stop-city">{KIND_LABELS[source.kind]}</div>
       <div className="route-stop-reason">
         Last refreshed: {formatTimestamp(source.last_refreshed_at)}
-        {source.last_refresh_status === 'error' && (
-          <span className="data-source-error"> -- {source.last_refresh_message}</span>
+        {refreshMessage.summary && (
+          <span className="data-source-error data-source-message"> -- {refreshMessage.summary}</span>
+        )}
+        {refreshMessage.warnings.length > 0 && (
+          <details className="data-source-warning-details">
+            <summary>Warnings ({refreshMessage.warnings.length})</summary>
+            <ul>
+              {refreshMessage.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+            </ul>
+          </details>
         )}
       </div>
-      {lastResultMessage && <div className="dashboard-hint">{lastResultMessage}</div>}
+      {lastResultMessage && lastResultMessage !== source.last_refresh_message && (
+        <div className="dashboard-hint">{lastResultMessage}</div>
+      )}
       {error && <div className="dashboard-hint data-source-error">{error}</div>}
 
       <div className="data-source-actions">
@@ -140,10 +222,16 @@ function SourceRow({
         )}
         <button
           className="sort-direction-toggle"
-          onClick={handleRefresh}
-          disabled={busy || !source.enabled || (source.kind === 'csv_upload' && !source.has_uploaded_file)}
+          onClick={() => handleRefresh(source.last_refresh_status === 'review_required')}
+          disabled={
+            busy || !source.enabled || (source.kind === 'csv_upload' && !source.has_uploaded_file)
+          }
         >
-          Refresh now
+          {source.last_refresh_status === 'review_required'
+            ? 'Approve and import'
+            : source.upload_type === 'route_sheet'
+              ? 'Review import'
+              : 'Refresh now'}
         </button>
         <button className="sort-direction-toggle" onClick={handleToggleEnabled} disabled={busy}>
           {source.enabled ? 'Disable' : 'Enable'}
@@ -152,6 +240,45 @@ function SourceRow({
           Remove
         </button>
       </div>
+      {pendingRoute && (
+        <div className="dashboard-hint">
+          <strong>Manager review required:</strong>
+          {pendingRoute.changeSummary && (
+            <div className="data-source-review-summary">
+              {(
+                [
+                  ['new', `${pendingRoute.changeSummary.new_accounts} new account(s) would be added.`, pendingRoute.changeSummary.new_account_details],
+                  ['updated', `${pendingRoute.changeSummary.changed_accounts} existing account(s) would be updated.`, pendingRoute.changeSummary.changed_account_details],
+                  ['review', `${pendingRoute.changeSummary.review_items.length} item(s) need manual review.`, pendingRoute.changeSummary.review_items],
+                ] as const
+              ).map(([key, label, details]) => (
+                <div key={key}>
+                  <button
+                    type="button"
+                    className="data-source-review-toggle"
+                    aria-expanded={expandedReview === key}
+                    onClick={() => setExpandedReview(expandedReview === key ? null : key)}
+                  >
+                    {label}
+                  </button>
+                  {expandedReview === key && (
+                    <ul className="data-source-review-details">
+                      {details.length ? details.map((detail) => <li key={detail}>{detail}</li>) : <li>No details to show.</li>}
+                    </ul>
+                  )}
+                </div>
+              ))}
+              <div>{pendingRoute.changeSummary.matched_accounts} existing account(s) were matched.</div>
+            </div>
+          )}
+          <ul>
+            {pendingRoute.issues.map((issue) => <li key={issue}>{issue}</li>)}
+          </ul>
+          <button className="export-button" onClick={approveRouteImport} disabled={busy}>
+            Approve and import
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -236,6 +363,7 @@ export function DataSourcesView() {
           ))}
         </div>
       )}
+
     </div>
   )
 }

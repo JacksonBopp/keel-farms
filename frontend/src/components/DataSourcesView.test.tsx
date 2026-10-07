@@ -5,11 +5,12 @@ import {
   createDataSource,
   deleteDataSource,
   fetchDataSources,
+  previewRouteImport,
   refreshDataSource,
   setDataSourceEnabled,
   uploadDataSourceCsv,
 } from '../api'
-import type { DataSource } from '../types'
+import type { DataSource, RouteImportFormatReport } from '../types'
 import { DataSourcesView } from './DataSourcesView'
 
 vi.mock('../api')
@@ -20,6 +21,7 @@ const mockedDelete = vi.mocked(deleteDataSource)
 const mockedSetEnabled = vi.mocked(setDataSourceEnabled)
 const mockedUpload = vi.mocked(uploadDataSourceCsv)
 const mockedRefresh = vi.mocked(refreshDataSource)
+const mockedPreviewRouteImport = vi.mocked(previewRouteImport)
 
 function source(overrides: Partial<DataSource> = {}): DataSource {
   return {
@@ -31,6 +33,22 @@ function source(overrides: Partial<DataSource> = {}): DataSource {
     last_refreshed_at: null,
     last_refresh_status: null,
     last_refresh_message: null,
+    ...overrides,
+  }
+}
+
+function routeFormat(overrides: Partial<RouteImportFormatReport> = {}): RouteImportFormatReport {
+  return {
+    filename: 'routes.csv',
+    rows: 1,
+    headers: ['Account Name', 'Address', 'Suggested Service Frequency', 'Rep'],
+    missing_columns: [],
+    unknown_columns: [],
+    renamed_columns: [],
+    duplicate_columns: [],
+    issues: [],
+    requires_approval: false,
+    is_route_sheet: false,
     ...overrides,
   }
 }
@@ -130,9 +148,27 @@ describe('DataSourcesView', () => {
     expect(await screen.findByText(/could not reach the feed/i)).toBeInTheDocument()
   })
 
+  it('puts persisted warnings in a collapsed dropdown', async () => {
+    mockedFetch.mockResolvedValue([
+      source({
+        last_refresh_status: 'success',
+        last_refresh_message: 'Imported route sheet: 0 account(s) created.\nWarnings:\n- Ambiguous rep\n- Confirm account match',
+      }),
+    ])
+    render(<DataSourcesView />)
+
+    const warnings = await screen.findByText('Warnings (2)')
+    const details = warnings.closest('details')
+    expect(details).not.toHaveAttribute('open')
+    await userEvent.click(warnings)
+    expect(details).toHaveAttribute('open')
+    expect(screen.getByText('Ambiguous rep')).toBeInTheDocument()
+  })
+
   it('uploads a chosen CSV file for a csv_upload source', async () => {
     mockedFetch.mockResolvedValue([source({ kind: 'csv_upload', has_uploaded_file: false })])
     mockedUpload.mockResolvedValue(source({ kind: 'csv_upload', has_uploaded_file: true }))
+    mockedPreviewRouteImport.mockResolvedValue(routeFormat())
     render(<DataSourcesView />)
     await screen.findByText('Florida ABT Feed')
 
@@ -143,5 +179,71 @@ describe('DataSourcesView', () => {
     await waitFor(() =>
       expect(mockedUpload).toHaveBeenCalledWith(1, 'name,account_type,city,latitude,longitude\n'),
     )
+  })
+
+  it('uploads and imports a standard route CSV', async () => {
+    mockedFetch.mockResolvedValue([source({ kind: 'csv_upload', has_uploaded_file: false })])
+    mockedUpload.mockResolvedValue(source({ kind: 'csv_upload', has_uploaded_file: true, upload_type: 'route_sheet' }))
+    mockedPreviewRouteImport.mockResolvedValue(routeFormat({
+      is_route_sheet: true,
+      change_summary: {
+        new_accounts: 1,
+        changed_accounts: 1,
+        matched_accounts: 3,
+        review_items: [],
+        new_account_details: ['New Store: address: 100 Main St; rep: Carlos; frequency: Weekly'],
+        changed_account_details: ['Existing Store: route metrics: grade A, action Maintain'],
+        summary_lines: [],
+      },
+    }))
+    mockedRefresh.mockResolvedValue({
+      source: source({ kind: 'csv_upload', has_uploaded_file: true, upload_type: 'route_sheet', last_refresh_message: 'Imported route sheet.' }),
+      stats: { created: 1, skipped: 0, errors: [] },
+    })
+    render(<DataSourcesView />)
+    await screen.findByText('Florida ABT Feed')
+
+    const file = new File(
+      ['Account Name,Address,Suggested Service Frequency,Rep\nNew Store,100 Main St,Weekly,Carlos\n'],
+      'routes.csv',
+      { type: 'text/csv' },
+    )
+    await userEvent.upload(screen.getByLabelText(/choose file/i), file)
+
+    expect(await screen.findByText(/manager review required/i)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /1 existing account\(s\) would be updated/i }))
+    expect(await screen.findByText(/Existing Store: route metrics/i)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /1 new account\(s\) would be added/i }))
+    expect(await screen.findByText(/New Store: address/i)).toBeInTheDocument()
+    expect(mockedRefresh).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: /approve and import/i }))
+    await waitFor(() => expect(mockedRefresh).toHaveBeenCalledWith(1, true))
+  })
+
+  it('asks for approval when the route CSV format changes', async () => {
+    mockedFetch.mockResolvedValue([source({ kind: 'csv_upload', has_uploaded_file: false })])
+    mockedUpload.mockResolvedValue(source({ kind: 'csv_upload', has_uploaded_file: true, upload_type: 'route_sheet' }))
+    mockedPreviewRouteImport.mockResolvedValue(
+      routeFormat({
+        unknown_columns: ['New Column'],
+        issues: ['Unrecognized column(s): New Column'],
+        requires_approval: true,
+        is_route_sheet: true,
+      }),
+    )
+    mockedRefresh.mockResolvedValue({
+      source: source({ kind: 'csv_upload', has_uploaded_file: true, upload_type: 'route_sheet', last_refresh_message: 'Imported route sheet.' }),
+      stats: { created: 1, skipped: 0, errors: [] },
+    })
+    render(<DataSourcesView />)
+    await screen.findByText('Florida ABT Feed')
+
+    const file = new File(['Customer Name,New Column\nNew Store,ignored\n'], 'changed.csv', { type: 'text/csv' })
+    await userEvent.upload(screen.getByLabelText(/choose file/i), file)
+
+    expect(await screen.findByText(/manager review required/i)).toBeInTheDocument()
+    expect(mockedRefresh).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: /approve and import/i }))
+    expect(mockedRefresh).toHaveBeenCalledWith(1, true)
   })
 })
