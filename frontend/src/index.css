@@ -119,7 +119,6 @@
 .app-main {
   flex: 1;
   padding: var(--space-5) var(--space-6) var(--space-6);
-  max-width: 1400px;
   width: 100%;
   box-sizing: border-box;
 }
@@ -478,6 +477,221 @@
   color: #16a34a;
 }
 
+/* Routes tab week picker: ← Prev · Oct 5 – 11 (This week) Draft · Next → */
+.week-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.week-picker-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  font-size: 16px;
+  color: var(--text-h);
+}
+
+.week-picker-tag {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.plan-status {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.plan-status-draft {
+  color: var(--accent);
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+}
+
+.plan-status-suggested {
+  color: #2563eb;
+  background: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.35);
+}
+
+.plan-status-approved {
+  color: #16a34a;
+  background: rgba(22, 163, 74, 0.1);
+  border-color: rgba(22, 163, 74, 0.4);
+}
+
+/* Routes tab: plan-wide actions (Re-optimize, Reset, Approve, Reopen, Export). */
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.plan-actions .dashboard-hint {
+  margin: 0;
+}
+
+/* Routes tab: plan totals + "what changed" line under the week picker. */
+.plan-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+}
+
+.plan-summary-stat strong {
+  font-size: 18px;
+  color: var(--text-h);
+}
+
+.plan-summary-meta {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.plan-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.plan-notice {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  color: var(--text-h);
+}
+
+.plan-notice svg {
+  vertical-align: -3px;
+}
+
+.plan-notice summary {
+  cursor: pointer;
+}
+
+.plan-notice ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+}
+
+.plan-notice-info {
+  background: rgba(22, 163, 74, 0.08);
+  border-color: rgba(22, 163, 74, 0.35);
+}
+
+.plan-notice-warning {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+}
+
+.plan-notice-error {
+  margin-bottom: var(--space-3);
+  background: rgba(220, 38, 38, 0.08);
+  border-color: rgba(220, 38, 38, 0.4);
+  color: #b91c1c;
+}
+
+.plan-notice li .btn {
+  margin-left: var(--space-2);
+}
+
+/* Edit mode: stops removed from the plan, restorable. */
+.plan-removed {
+  margin-top: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+}
+
+.plan-removed h3 {
+  margin: 0 0 var(--space-2);
+  font-size: 15px;
+}
+
+.plan-removed ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plan-removed li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 4px 0;
+}
+
+.route-rep-totals {
+  font-size: 13px;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.plan-stop-lock {
+  display: inline-flex;
+  margin-right: 4px;
+  vertical-align: -2px;
+  color: var(--accent);
+}
+
+.plan-stop-due {
+  font-weight: 600;
+}
+
+.plan-stop-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.plan-stop-badges:empty {
+  display: none;
+}
+
+.plan-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.plan-badge-good {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.4);
+}
+
+.plan-badge-warn {
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+/* Already visited this week -- done, so visually de-emphasized. */
+.plan-stop-visited {
+  opacity: 0.6;
+}
+
 .rep-pills {
   display: flex;
   gap: 6px;
@@ -599,6 +813,12 @@ td.nowrap {
   white-space: nowrap;
 }
 
+/* Long rep names wrap to a second line rather than widening the column. */
+td.rep-cell {
+  min-width: 100px;
+  max-width: 160px;
+}
+
 td.reason-cell {
   min-width: 200px;
   max-width: 360px;
@@ -624,8 +844,15 @@ th.sortable:hover {
 
 .plan-stop-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin-top: 4px;
+}
+
+/* Smaller buttons for per-row actions (Routes tab edit mode). */
+.btn.btn-compact {
+  padding: 2px 8px;
+  font-size: 12px;
 }
 
 .plan-add-stop {
@@ -634,14 +861,70 @@ th.sortable:hover {
   margin-top: 12px;
 }
 
+/* A <select> is as wide as its longest option by default, and these list
+   every account by name -- without min-width: 0 it pushes past the card
+   into the next rep's column. Long names are cut off in the closed box
+   but still show in full in the open list. */
+.plan-add-stop select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-h);
+  box-sizing: border-box;
+  text-overflow: ellipsis;
+}
+
+.plan-add-stop select:hover:not(:disabled) {
+  border-color: var(--accent-border);
+}
+
+.plan-add-stop .btn {
+  flex-shrink: 0;
+  height: 32px;
+}
+
 .override-cell {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+}
+
+/* Same look as the .filters/.sort-controls fields, sized down to sit in a
+   table row. */
+.override-cell input,
+.override-cell select {
+  font: inherit;
+  font-size: 13px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-h);
+  box-sizing: border-box;
+}
+
+.override-cell input:hover,
+.override-cell select:hover {
+  border-color: var(--accent-border);
 }
 
 .override-cell input[type='number'] {
-  width: 56px;
+  width: 64px;
+}
+
+/* Fixed width so "Saving…"/"✓ Saved" appearing and disappearing doesn't
+   make the column jump. */
+.override-status {
+  min-width: 56px;
+  font-size: 12px;
+  color: var(--text);
 }
 
 .override-error {
@@ -724,6 +1007,9 @@ th.sortable:hover {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 16px;
+  /* Grid items default to min-width: auto, so wide content can stretch
+     a card past its column; this keeps each card inside its own. */
+  min-width: 0;
 }
 
 .route-card h2 {

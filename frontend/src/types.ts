@@ -59,6 +59,96 @@ export type RoutePlanDetail = {
   routes: RoutePlanByRep
 }
 
+// The full weekly plan the backend returns (manager_control.serialize_plan).
+// RoutePlanStop/RoutePlanDetail above are the subset the old Plan tab reads.
+export type PlanStop = RoutePlanStop & {
+  distance_from_previous_miles: number
+  due_date: string | null
+  reason: string
+  avg_sale_per_stop: number | null
+  // A real visit was logged this week.
+  visited_this_week: boolean
+  // Suggested and not yet visited, but no longer due this week.
+  no_longer_due: boolean
+}
+
+export type PlanTotals = {
+  stops: number
+  miles: number
+  est_revenue: number
+}
+
+export type RemovedPlanStop = {
+  stop_id: number
+  account_id: number
+  account_name: string
+  city: string
+  rep_name: string
+  manually_added: boolean
+}
+
+export type NewlyDueAccount = {
+  account_id: number
+  account_name: string
+  city: string
+  rep_name: string
+  due_date: string
+  reason: string
+}
+
+export type WeekPlan = Omit<RoutePlanDetail, 'routes'> & {
+  week_start: string
+  week_end: string
+  is_current: boolean
+  is_past: boolean
+  // Draft and not a past week -- whether edit controls should be offered.
+  editable: boolean
+  updated_at: string
+  routes: Record<string, PlanStop[]>
+  // Road-following path per rep, as [lat, lon] pairs -- null when OSRM
+  // wasn't reachable, in which case the map draws straight lines.
+  route_geometry: Record<string, [number, number][] | null>
+  totals: { by_rep: Record<string, PlanTotals>; overall: PlanTotals }
+  // Compared with the original suggestion the plan was created from.
+  changes: { added: number; removed: number; moved: number }
+  removed_stops: RemovedPlanStop[]
+  newly_due: NewlyDueAccount[]
+}
+
+// A stop in the live suggestion -- what a plan stop is before anything is
+// saved, so no stop id, locks, or flags.
+export type SuggestedStop = Pick<
+  PlanStop,
+  | 'account_id'
+  | 'account_name'
+  | 'city'
+  | 'latitude'
+  | 'longitude'
+  | 'stop_order'
+  | 'distance_from_previous_miles'
+  | 'due_date'
+  | 'reason'
+  | 'avg_sale_per_stop'
+>
+
+// The live suggested route for one week (not saved).
+export type WeekSuggestion = {
+  week_start: string
+  week_end: string
+  routes: Record<string, SuggestedStop[]>
+  route_geometry: Record<string, [number, number][] | null>
+  totals: { by_rep: Record<string, PlanTotals>; overall: PlanTotals }
+}
+
+export type PlanWeek = {
+  week_start: string
+  week_end: string
+  plan_id: number | null
+  status: PlanStatus | null
+  is_current: boolean
+  is_past: boolean
+}
+
 export type RepPerformance = {
   rep_name: string
   role: string

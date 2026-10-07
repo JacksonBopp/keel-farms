@@ -139,6 +139,43 @@ def get_route_geometry(
         return None
 
 
+def get_route_with_legs(
+    coords: list[tuple[float, float]], client: httpx.Client | None = None
+) -> dict | None:
+    """Like get_route_geometry, plus the driving distance of each leg
+    (waypoint i to i+1), from the same single /route request -- what a
+    saved route plan needs to show per-stop miles and a total without a
+    second round-trip. `leg_miles` has len(coords) - 1 entries.
+
+    Returns None on any failure, same as get_route_geometry; callers fall
+    back to straight-line legs themselves.
+    """
+    if len(coords) < 2:
+        return None
+
+    try:
+        coord_str = ";".join(f"{lon},{lat}" for lat, lon in coords)
+        url = f"{settings.osrm_base_url}/route/v1/driving/{coord_str}"
+        params = {"overview": "full", "geometries": "geojson"}
+
+        if client is not None:
+            response = client.get(url, params=params)
+        else:
+            with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as temp_client:
+                response = temp_client.get(url, params=params)
+        response.raise_for_status()
+        route = response.json()["routes"][0]
+        leg_miles = [leg["distance"] / METERS_PER_MILE for leg in route["legs"]]
+        if len(leg_miles) != len(coords) - 1:
+            raise ValueError("unexpected /route legs shape")
+        return {
+            "geometry": [(lat, lon) for lon, lat in route["geometry"]["coordinates"]],
+            "leg_miles": leg_miles,
+        }
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+        return None
+
+
 def get_travel_distances_miles_batch(
     origin_lat: float,
     origin_lon: float,

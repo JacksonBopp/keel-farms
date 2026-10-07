@@ -231,6 +231,57 @@ def test_get_route_geometry_returns_none_for_fewer_than_two_waypoints():
     mock_client.get.assert_not_called()
 
 
+def test_get_route_with_legs_returns_geometry_and_per_leg_miles():
+    mock_response = MagicMock()
+    mock_response.raise_for_status.return_value = None
+    mock_response.json.return_value = {
+        "routes": [
+            {
+                "geometry": {"coordinates": [[-82.0, 28.0], [-82.05, 28.05], [-82.1, 28.1]]},
+                "legs": [{"distance": distance.METERS_PER_MILE * 2}, {"distance": distance.METERS_PER_MILE * 3}],
+            }
+        ]
+    }
+    provided_client = MagicMock()
+    provided_client.get.return_value = mock_response
+
+    result = distance.get_route_with_legs([(28.0, -82.0), (28.05, -82.05), (28.1, -82.1)], client=provided_client)
+
+    assert result["geometry"] == [(28.0, -82.0), (28.05, -82.05), (28.1, -82.1)]
+    assert result["leg_miles"] == pytest.approx([2.0, 3.0])
+    provided_client.get.assert_called_once()
+
+
+def test_get_route_with_legs_returns_none_on_connection_error():
+    with patch("app.services.distance.httpx.Client") as mock_client_cls:
+        mock_client = mock_client_cls.return_value.__enter__.return_value
+        mock_client.get.side_effect = httpx.ConnectError("connection refused")
+
+        assert distance.get_route_with_legs([(28.0, -82.0), (28.1, -82.1)]) is None
+
+
+def test_get_route_with_legs_returns_none_on_a_leg_count_mismatch():
+    mock_response = MagicMock()
+    mock_response.raise_for_status.return_value = None
+    mock_response.json.return_value = {
+        "routes": [{"geometry": {"coordinates": [[-82.0, 28.0]]}, "legs": [{"distance": 100.0}]}]
+    }
+    provided_client = MagicMock()
+    provided_client.get.return_value = mock_response
+
+    # 3 waypoints need 2 legs; a partial answer would misalign per-stop miles.
+    result = distance.get_route_with_legs([(28.0, -82.0), (28.05, -82.05), (28.1, -82.1)], client=provided_client)
+
+    assert result is None
+
+
+def test_get_route_with_legs_returns_none_for_fewer_than_two_waypoints():
+    provided_client = MagicMock()
+
+    assert distance.get_route_with_legs([(28.0, -82.0)], client=provided_client) is None
+    provided_client.get.assert_not_called()
+
+
 def test_is_osrm_available_true_on_200():
     mock_response = MagicMock()
     mock_response.status_code = 200

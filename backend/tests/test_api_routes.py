@@ -222,73 +222,156 @@ def test_accounts_override_endpoint_rejects_invalid_values(client, body):
     assert res.status_code == 422
 
 
-def test_plans_full_lifecycle(client):
-    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
-    assert create_res.status_code == 200
-    plan = create_res.json()
+# --- Weekly route plans ----------------------------------------------------
+# TODAY (2026-09-03) is a Thursday; its week starts Monday 2026-08-31. The
+# fixture's account was last visited 2026-08-27 at $150/stop -- weekly
+# cadence -- so it's due 2026-09-03, inside that week.
+
+WEEK_START = "2026-08-31"
+
+
+@pytest.fixture()
+def plans_client(client):
+    with (
+        patch("app.services.manager_control._today", return_value=TODAY),
+        patch("app.services.routing.is_osrm_available", return_value=False),
+        patch("app.services.manager_control.is_osrm_available", return_value=False),
+    ):
+        yield client
+
+
+def _open_this_week(client) -> dict:
+    res = client.post("/api/plans/week", json={})
+    assert res.status_code == 200
+    return res.json()
+
+
+def test_plans_open_week_creates_then_returns_the_same_plan(plans_client):
+    plan = _open_this_week(plans_client)
+    assert plan["week_start"] == WEEK_START
     assert plan["status"] == "draft"
+    assert plan["editable"] is True
+    assert [s["account_name"] for s in plan["routes"]["Test Rep"]] == ["Test Account"]
+    assert plan["totals"]["overall"]["stops"] == 1
+
+    again = plans_client.post("/api/plans/week", json={"day": "2026-09-06"}).json()
+    assert again["id"] == plan["id"]
+
+    assert plans_client.get(f"/api/plans/{plan['id']}").json()["id"] == plan["id"]
+
+
+def test_plans_open_week_rejects_past_and_too_far_ahead_weeks(plans_client):
+    assert plans_client.post("/api/plans/week", json={"day": "2026-08-20"}).status_code == 404
+    assert plans_client.post("/api/plans/week", json={"day": "2026-09-21"}).status_code == 422
+    assert plans_client.post("/api/plans/week", json={"day": "2026-09-14"}).status_code == 200
+
+
+def test_plans_weeks_lists_this_week_and_the_two_ahead(plans_client):
+    plan = _open_this_week(plans_client)
+
+    weeks = plans_client.get("/api/plans/weeks").json()
+
+    assert [w["week_start"] for w in weeks] == [WEEK_START, "2026-09-07", "2026-09-14"]
+    assert weeks[0]["plan_id"] == plan["id"]
+    assert weeks[0]["is_current"] is True
+
+
+def test_plans_suggestion_for_a_week(plans_client):
+    res = plans_client.get("/api/plans/suggestion")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["week_start"] == WEEK_START
+    assert [s["account_name"] for s in body["routes"]["Test Rep"]] == ["Test Account"]
+    assert body["totals"]["overall"]["stops"] == 1
+
+    assert plans_client.get("/api/plans/suggestion?day=2026-09-14").status_code == 200
+    assert plans_client.get("/api/plans/suggestion?day=2026-09-21").status_code == 422
+    assert plans_client.get("/api/plans/suggestion?day=2026-08-20").status_code == 422
+
+
+def test_plans_full_lifecycle(plans_client):
+    plan = _open_this_week(plans_client)
     stop = plan["routes"]["Test Rep"][0]
+    url = f"/api/plans/{plan['id']}"
 
-    get_res = client.get(f"/api/plans/{plan['id']}")
-    assert get_res.status_code == 200
-
-    lock_res = client.patch(f"/api/plans/{plan['id']}/stops/{stop['stop_id']}", json={"locked": True})
+    lock_res = plans_client.patch(f"{url}/stops/{stop['stop_id']}", json={"locked": True})
     assert lock_res.status_code == 200
     assert lock_res.json()["routes"]["Test Rep"][0]["locked"] is True
 
-    reoptimize_res = client.post(f"/api/plans/{plan['id']}/reoptimize")
-    assert reoptimize_res.status_code == 200
+    assert plans_client.post(f"{url}/reoptimize").status_code == 200
 
-    approve_res = client.post(f"/api/plans/{plan['id']}/approve")
+    approve_res = plans_client.post(f"{url}/approve")
     assert approve_res.status_code == 200
     assert approve_res.json()["status"] == "approved"
+    assert approve_res.json()["editable"] is False
 
-    blocked_res = client.post(f"/api/plans/{plan['id']}/reoptimize")
-    assert blocked_res.status_code == 409
+    assert plans_client.post(f"{url}/reoptimize").status_code == 409
 
+    reopen_res = plans_client.post(f"{url}/reopen")
+    assert reopen_res.status_code == 200
+    assert reopen_res.json()["status"] == "draft"
 
-def test_plans_endpoint_404s_for_a_missing_plan(client):
-    res = client.get("/api/plans/999")
-    assert res.status_code == 404
-
-
-@pytest.mark.parametrize("planning_days", [0])
-def test_plans_create_rejects_non_positive_planning_days(client, planning_days):
-    res = client.post("/api/plans", json={"planning_days": planning_days})
-    assert res.status_code == 422
+    assert plans_client.post(f"{url}/reopen").status_code == 422
 
 
-def test_plans_add_stop(client):
-    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
-    plan = create_res.json()
-
-    add_res = client.post(f"/api/plans/{plan['id']}/stops", json={"rep_id": 1, "account_id": 1, "position": 1})
-    assert add_res.status_code == 200
-    stops = add_res.json()["routes"]["Test Rep"]
-    assert any(s["manually_added"] for s in stops)
-
-
-def test_plans_add_stop_404s_for_an_unknown_rep(client):
-    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
-    plan = create_res.json()
-
-    res = client.post(f"/api/plans/{plan['id']}/stops", json={"rep_id": 999, "account_id": 1})
-    assert res.status_code == 422
-
-
-def test_plans_remove_stop(client):
-    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
-    plan = create_res.json()
+def test_plans_remove_then_restore_a_stop(plans_client):
+    plan = _open_this_week(plans_client)
     stop_id = plan["routes"]["Test Rep"][0]["stop_id"]
+    url = f"/api/plans/{plan['id']}"
 
-    remove_res = client.delete(f"/api/plans/{plan['id']}/stops/{stop_id}")
-    assert remove_res.status_code == 200
-    assert "Test Rep" not in remove_res.json()["routes"]
+    removed = plans_client.delete(f"{url}/stops/{stop_id}").json()
+    assert "Test Rep" not in removed["routes"]
+    assert [s["stop_id"] for s in removed["removed_stops"]] == [stop_id]
+    assert removed["changes"]["removed"] == 1
+
+    restored = plans_client.post(f"{url}/stops/{stop_id}/restore").json()
+    assert restored["routes"]["Test Rep"][0]["stop_id"] == stop_id
+    assert restored["removed_stops"] == []
 
 
-def test_plans_remove_stop_404s_for_an_unknown_stop(client):
-    create_res = client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 30})
-    plan = create_res.json()
+def test_plans_add_stop_rejects_duplicates_and_unknown_reps(plans_client):
+    plan = _open_this_week(plans_client)
+    url = f"/api/plans/{plan['id']}/stops"
 
-    res = client.delete(f"/api/plans/{plan['id']}/stops/999")
-    assert res.status_code == 404
+    assert plans_client.post(url, json={"rep_id": 1, "account_id": 1}).status_code == 422
+    assert plans_client.post(url, json={"rep_id": 999, "account_id": 1}).status_code == 422
+
+
+def test_plans_reset_rebuilds_from_the_suggestion(plans_client):
+    plan = _open_this_week(plans_client)
+    stop_id = plan["routes"]["Test Rep"][0]["stop_id"]
+    plans_client.delete(f"/api/plans/{plan['id']}/stops/{stop_id}")
+
+    reset = plans_client.post(f"/api/plans/{plan['id']}/reset").json()
+
+    assert [s["account_name"] for s in reset["routes"]["Test Rep"]] == ["Test Account"]
+    assert reset["changes"] == {"added": 0, "removed": 0, "moved": 0}
+
+
+def test_plans_past_week_is_read_only(plans_client):
+    plan = _open_this_week(plans_client)
+
+    with patch("app.services.manager_control._today", return_value=TODAY + timedelta(weeks=1)):
+        res = plans_client.post(f"/api/plans/{plan['id']}/reoptimize")
+        body = plans_client.get(f"/api/plans/{plan['id']}").json()
+
+    assert res.status_code == 409
+    assert body["is_past"] is True
+    assert body["editable"] is False
+
+
+def test_plans_endpoint_404s_for_a_missing_plan_or_stop(plans_client):
+    assert plans_client.get("/api/plans/999").status_code == 404
+
+    plan = _open_this_week(plans_client)
+    assert plans_client.delete(f"/api/plans/{plan['id']}/stops/999").status_code == 404
+    assert plans_client.post(f"/api/plans/{plan['id']}/stops/999/restore").status_code == 404
+
+
+def test_legacy_create_plan_opens_the_week_instead_of_duplicating(plans_client):
+    first = plans_client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 7}).json()
+    second = plans_client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 14}).json()
+
+    assert first["id"] == second["id"]
+    assert first["week_start"] == WEEK_START
+    assert plans_client.post("/api/plans", json={"planning_days": 0}).status_code == 422

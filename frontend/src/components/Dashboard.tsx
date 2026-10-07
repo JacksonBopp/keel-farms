@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchAccountRecommendations, updateAccountOverride } from '../api'
 import { downloadCsv } from '../csv'
 import { ACTION_ORDER, compareByKey, type SortKey } from '../sortUtils'
@@ -34,6 +34,11 @@ const WEEKDAY_OPTIONS = [
   { value: '6', label: 'Sunday' },
 ]
 
+const SAVED_INDICATOR_MS = 1500
+
+// Saves on its own -- the days box when it loses focus (or on Enter), the
+// weekday as soon as it's picked -- instead of a Pin button in every row.
+// Nothing is sent when the value didn't actually change.
 function OverrideCell({
   row,
   onSaved,
@@ -44,19 +49,41 @@ function OverrideCell({
   const [days, setDays] = useState(row.override_interval_days !== null ? String(row.override_interval_days) : '')
   const [weekday, setWeekday] = useState(row.override_weekday !== null ? String(row.override_weekday) : '')
   const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  async function save() {
+  useEffect(() => {
+    return () => {
+      if (savedTimer.current) clearTimeout(savedTimer.current)
+    }
+  }, [])
+
+  async function save(nextDays: string, nextWeekday: string) {
+    const overrideIntervalDays = nextDays.trim() ? Number(nextDays) : null
+    const overrideWeekday = nextWeekday.trim() ? Number(nextWeekday) : null
+
+    if (overrideIntervalDays !== null && (!Number.isInteger(overrideIntervalDays) || overrideIntervalDays < 1)) {
+      setError('Days must be a whole number of 1 or more')
+      return
+    }
+    if (overrideIntervalDays === row.override_interval_days && overrideWeekday === row.override_weekday) {
+      setError(null)
+      return
+    }
+
     setSaving(true)
+    setSaved(false)
     setError(null)
-    const overrideIntervalDays = days.trim() ? Number(days) : null
-    const overrideWeekday = weekday.trim() ? Number(weekday) : null
     try {
       await updateAccountOverride(row.account_id, {
         override_interval_days: overrideIntervalDays,
         override_weekday: overrideWeekday,
       })
       onSaved(row.account_id, overrideIntervalDays, overrideWeekday)
+      setSaved(true)
+      if (savedTimer.current) clearTimeout(savedTimer.current)
+      savedTimer.current = setTimeout(() => setSaved(false), SAVED_INDICATOR_MS)
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -72,11 +99,18 @@ function OverrideCell({
         placeholder="days"
         value={days}
         onChange={(e) => setDays(e.target.value)}
+        onBlur={() => save(days, weekday)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+        }}
         aria-label={`Pinned interval days for ${row.account_name}`}
       />
       <select
         value={weekday}
-        onChange={(e) => setWeekday(e.target.value)}
+        onChange={(e) => {
+          setWeekday(e.target.value)
+          save(days, e.target.value)
+        }}
         aria-label={`Pinned weekday for ${row.account_name}`}
       >
         {WEEKDAY_OPTIONS.map((opt) => (
@@ -85,9 +119,9 @@ function OverrideCell({
           </option>
         ))}
       </select>
-      <Button variant="primary" onClick={save} disabled={saving}>
-        {saving ? 'Saving...' : 'Pin'}
-      </Button>
+      <span className="override-status" aria-live="polite">
+        {saving ? 'Saving…' : saved ? '✓ Saved' : ''}
+      </span>
       {error && <span className="override-error">{error}</span>}
     </div>
   )
@@ -482,7 +516,7 @@ export function Dashboard() {
               <tr key={row.account_id}>
                 <td>{row.account_name}</td>
                 <td className="nowrap">{row.city}</td>
-                <td className="nowrap">{row.rep_name}</td>
+                <td className="rep-cell">{row.rep_name}</td>
                 <td className="nowrap">${row.avg_sale_per_stop.toFixed(0)}</td>
                 <td className="nowrap">{(row.zero_sale_rate * 100).toFixed(0)}%</td>
                 <td className="nowrap">{row.avg_dwell_minutes !== null ? row.avg_dwell_minutes.toFixed(0) : '--'}</td>

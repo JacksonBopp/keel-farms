@@ -139,20 +139,62 @@ describe('Dashboard', () => {
     expect(screen.getByText(/export csv/i)).toBeDisabled()
   })
 
-  it('pins a visit interval override and sends it to the API', async () => {
+  it('autosaves the interval when the days box loses focus, then the weekday as soon as it is picked', async () => {
     mockedFetch.mockResolvedValue([row({ account_id: 7, account_name: 'Pinnable Co' })])
     mockedUpdateOverride.mockResolvedValue(undefined)
     render(<Dashboard />)
     await screen.findByText('Pinnable Co')
 
-    const daysInput = screen.getByLabelText(/pinned interval days for pinnable co/i)
-    await userEvent.type(daysInput, '21')
+    await userEvent.type(screen.getByLabelText(/pinned interval days for pinnable co/i), '21')
+    await userEvent.tab()
+    await waitFor(() => {
+      expect(mockedUpdateOverride).toHaveBeenCalledWith(7, { override_interval_days: 21, override_weekday: null })
+    })
+    expect(await screen.findByText('✓ Saved')).toBeInTheDocument()
+
     await userEvent.selectOptions(screen.getByLabelText(/pinned weekday for pinnable co/i), 'Wednesday')
-    await userEvent.click(screen.getByRole('button', { name: /pin/i }))
+    await waitFor(() => {
+      expect(mockedUpdateOverride).toHaveBeenLastCalledWith(7, { override_interval_days: 21, override_weekday: 2 })
+    })
+    expect(mockedUpdateOverride).toHaveBeenCalledTimes(2)
+  })
+
+  it('saves the days box on Enter', async () => {
+    mockedFetch.mockResolvedValue([row({ account_id: 7, account_name: 'Pinnable Co' })])
+    mockedUpdateOverride.mockResolvedValue(undefined)
+    render(<Dashboard />)
+    await screen.findByText('Pinnable Co')
+
+    await userEvent.type(screen.getByLabelText(/pinned interval days for pinnable co/i), '10{Enter}')
 
     await waitFor(() => {
-      expect(mockedUpdateOverride).toHaveBeenCalledWith(7, { override_interval_days: 21, override_weekday: 2 })
+      expect(mockedUpdateOverride).toHaveBeenCalledWith(7, { override_interval_days: 10, override_weekday: null })
     })
+  })
+
+  it('does not save when the value did not change', async () => {
+    mockedFetch.mockResolvedValue([
+      row({ account_id: 7, account_name: 'Pinnable Co', override_interval_days: 21, override_weekday: null }),
+    ])
+    render(<Dashboard />)
+    await screen.findByText('Pinnable Co')
+
+    await userEvent.click(screen.getByLabelText(/pinned interval days for pinnable co/i))
+    await userEvent.tab()
+
+    expect(mockedUpdateOverride).not.toHaveBeenCalled()
+  })
+
+  it('rejects an invalid interval instead of saving it', async () => {
+    mockedFetch.mockResolvedValue([row({ account_id: 7, account_name: 'Pinnable Co' })])
+    render(<Dashboard />)
+    await screen.findByText('Pinnable Co')
+
+    await userEvent.type(screen.getByLabelText(/pinned interval days for pinnable co/i), '0')
+    await userEvent.tab()
+
+    expect(await screen.findByText(/whole number of 1 or more/i)).toBeInTheDocument()
+    expect(mockedUpdateOverride).not.toHaveBeenCalled()
   })
 
   it('shows an error if saving an override fails', async () => {
@@ -161,7 +203,8 @@ describe('Dashboard', () => {
     render(<Dashboard />)
     await screen.findByText('Pinnable Co')
 
-    await userEvent.click(screen.getByRole('button', { name: /pin/i }))
+    await userEvent.type(screen.getByLabelText(/pinned interval days for pinnable co/i), '5')
+    await userEvent.tab()
 
     expect(await screen.findByText(/failed to update override/i)).toBeInTheDocument()
   })

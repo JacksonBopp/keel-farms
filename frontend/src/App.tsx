@@ -7,8 +7,8 @@ import { MapView } from './components/MapView'
 import { PlanView } from './components/PlanView'
 import { ProspectsView } from './components/ProspectsView'
 import { RepPerformanceView } from './components/RepPerformanceView'
-import { RoutesView } from './components/RoutesView'
 import { Icon, type IconName } from './components/ui/Icon'
+import { WeekPlanView } from './components/WeekPlanView'
 
 type Tab = 'accounts' | 'routes' | 'plan' | 'prospects' | 'map' | 'performance' | 'activations' | 'assistant'
 
@@ -42,7 +42,10 @@ const NAV_GROUPS: { label: string; tabs: { key: Tab; icon: IconName }[] }[] = [
     tabs: [
       { key: 'accounts', icon: 'list' },
       { key: 'routes', icon: 'route' },
-      { key: 'plan', icon: 'clipboard' },
+      // The Plan tab is hidden: its features now live on the Routes tab
+      // (weekly plans). PlanView stays in place until the new page has been
+      // reviewed -- restore this line to bring the old tab back.
+      // { key: 'plan', icon: 'clipboard' },
     ],
   },
   {
@@ -168,7 +171,7 @@ function App() {
           {apiStatus === 'online' ? (
             <>
               {tab === 'accounts' && <Dashboard />}
-              {tab === 'routes' && <RoutesView />}
+              {tab === 'routes' && <WeekPlanView />}
               {tab === 'plan' && <PlanView />}
               {tab === 'prospects' && <ProspectsView />}
               {tab === 'map' && <MapView />}

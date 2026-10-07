@@ -2,33 +2,76 @@
 a persisted, editable RoutePlan a manager can adjust stop-by-stop, then
 re-optimize (preserving locked stops) and approve.
 
-generate_routes() (routing.py) stays exactly as-is and fully stateless --
-it's still what the initial plan is seeded from, and still what the
-read-only Routes tab shows. This module is the only place a route ever
-gets written to the database.
+Plans are weekly: one per calendar week (Monday-Sunday). Opening a week
+returns its plan, creating it from the suggested route the first time
+(open_week), so a manager never has to create one or remember to save.
+Past weeks are read-only history; up to WEEKS_AHEAD_LIMIT future weeks can
+be planned ahead.
+
+generate_routes() (routing.py) stays fully stateless -- it's still what
+each plan is seeded from, and still what the read-only Routes tab shows.
+This module is the only place a route ever gets written to the database.
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.models import Account, PlanStatus, Rep, RoutePlan, RoutePlanStop
-from app.services.distance import OSRM_TIMEOUT_SECONDS, is_osrm_available
-from app.services.routing import _nearest_neighbor_order, generate_routes
+from app.services.distance import (
+    OSRM_TIMEOUT_SECONDS,
+    get_route_with_legs,
+    haversine_miles,
+    is_osrm_available,
+)
+from app.services.recommendation import recommend_daily_assignments
+from app.services.routing import _nearest_neighbor_order, due_stops_by_account, generate_routes
+
+DAYS_IN_WEEK = 7
+# How far ahead a manager can plan -- further out, a plan leans more and
+# more on earlier planned stops actually happening as planned.
+WEEKS_AHEAD_LIMIT = 2
 
 
 class PlanNotFoundError(Exception):
-    """Raised when a route plan id doesn't exist."""
+    """Raised when a route plan id doesn't exist, or a past week never had one."""
 
 
 class StopNotFoundError(Exception):
     """Raised when a stop id doesn't exist within the given plan."""
 
 
-class PlanApprovedError(Exception):
+class PlanLockedError(Exception):
+    """Raised when attempting to change a plan that can't be edited."""
+
+
+class PlanApprovedError(PlanLockedError):
     """Raised when attempting to mutate a plan that's already approved."""
+
+
+class PastWeekError(PlanLockedError):
+    """Raised when attempting to change a plan for a week that's already over."""
+
+
+class WeekOutOfRangeError(ValueError):
+    """Raised when opening a week further ahead than WEEKS_AHEAD_LIMIT."""
+
+
+def _today() -> date:
+    # A function rather than inline so tests can pin "today".
+    return datetime.now(tz=timezone.utc).date()
+
+
+def _now() -> datetime:
+    return datetime.now(tz=timezone.utc)
+
+
+def week_start_for(day: date) -> date:
+    """The Monday of the week containing `day`."""
+    return day - timedelta(days=day.weekday())
 
 
 def _get_plan_or_raise(db: Session, plan_id: int) -> RoutePlan:
@@ -45,9 +88,26 @@ def _get_stop_or_raise(plan: RoutePlan, stop_id: int) -> RoutePlanStop:
     return stop
 
 
+def _get_active_stop_or_raise(plan: RoutePlan, stop_id: int) -> RoutePlanStop:
+    stop = _get_stop_or_raise(plan, stop_id)
+    if stop.removed:
+        raise StopNotFoundError(f"Stop {stop_id} was removed from plan {plan.id}")
+    return stop
+
+
+def _require_not_past(plan: RoutePlan) -> None:
+    if plan.week_start < week_start_for(_today()):
+        raise PastWeekError("This week is over -- its plan is read-only.")
+
+
 def _require_draft(plan: RoutePlan) -> None:
+    _require_not_past(plan)
     if plan.status == PlanStatus.APPROVED:
         raise PlanApprovedError("Plan is approved and can no longer be edited.")
+
+
+def _active_rep_stops(plan: RoutePlan, rep_id: int) -> list[RoutePlanStop]:
+    return sorted((s for s in plan.stops if s.rep_id == rep_id and not s.removed), key=lambda s: s.stop_order)
 
 
 def _renumber(rep_stops: list[RoutePlanStop]) -> None:
@@ -55,18 +115,41 @@ def _renumber(rep_stops: list[RoutePlanStop]) -> None:
         stop.stop_order = i
 
 
-def create_plan(db: Session, as_of=None, planning_days: int = 7) -> RoutePlan:
-    as_of = as_of or datetime.now(tz=timezone.utc).date()
-    routes = generate_routes(db, as_of=as_of, planning_days=planning_days)
+def _save(db: Session, plan: RoutePlan) -> RoutePlan:
+    plan.updated_at = _now()
+    db.commit()
+    db.refresh(plan)
+    return plan
 
-    plan = RoutePlan(
-        as_of=as_of,
-        planning_days=planning_days,
-        status=PlanStatus.DRAFT,
-        created_at=datetime.now(tz=timezone.utc),
+
+def planned_visits_before(db: Session, week_start: date) -> dict[int, date]:
+    """Stops planned for the current week up to (not including)
+    `week_start`, as account id -> that week's Monday -- the "count earlier
+    planned stops as visits" input to generate_routes(). Past weeks aren't
+    included: their real visits (or lack of them) already speak for
+    themselves.
+    """
+    plans = db.execute(
+        select(RoutePlan).where(
+            RoutePlan.week_start >= week_start_for(_today()), RoutePlan.week_start < week_start
+        )
+    ).scalars()
+    planned: dict[int, date] = {}
+    for plan in plans:
+        for stop in plan.stops:
+            if not stop.removed:
+                planned[stop.account_id] = max(planned.get(stop.account_id, plan.week_start), plan.week_start)
+    return planned
+
+
+def _populate_from_suggestion(db: Session, plan: RoutePlan) -> None:
+    # Due on or before the week's Sunday, counted from its Monday.
+    routes = generate_routes(
+        db,
+        as_of=plan.as_of,
+        planning_days=DAYS_IN_WEEK - 1,
+        planned_visits=planned_visits_before(db, plan.week_start),
     )
-    db.add(plan)
-    db.flush()
 
     reps_by_name = {rep.name: rep for rep in db.query(Rep).all()}
     for rep_name, route in routes.items():
@@ -78,14 +161,136 @@ def create_plan(db: Session, as_of=None, planning_days: int = 7) -> RoutePlan:
                     rep_id=rep.id,
                     account_id=stop["account_id"],
                     stop_order=stop["stop_order"],
+                    original_stop_order=stop["stop_order"],
                     locked=False,
                     manually_added=False,
+                    removed=False,
                 )
             )
+
+
+def open_week(db: Session, day: date | None = None) -> RoutePlan:
+    """The plan for the week containing `day` (default: this week),
+    created from the suggested route the first time that week is opened.
+    """
+    current_week = week_start_for(_today())
+    week_start = week_start_for(day or _today())
+
+    existing = db.execute(select(RoutePlan).where(RoutePlan.week_start == week_start)).scalar_one_or_none()
+    if existing is not None:
+        return existing
+
+    if week_start < current_week:
+        raise PlanNotFoundError(f"No plan was made for the week of {week_start.isoformat()}")
+    if week_start > current_week + timedelta(weeks=WEEKS_AHEAD_LIMIT):
+        raise WeekOutOfRangeError(f"Plans can only be made up to {WEEKS_AHEAD_LIMIT} weeks ahead")
+
+    now = _now()
+    plan = RoutePlan(
+        week_start=week_start,
+        as_of=week_start,
+        status=PlanStatus.DRAFT,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(plan)
+    db.flush()
+    _populate_from_suggestion(db, plan)
 
     db.commit()
     db.refresh(plan)
     return plan
+
+
+def suggest_week(db: Session, day: date | None = None) -> dict:
+    """The live suggested route for the week containing `day` (default:
+    this week) -- recalculated from the latest visits, never saved. Same
+    shape as serialize_plan's routes/route_geometry/totals so the Routes
+    page can show it the same way, minus anything only a saved plan has
+    (stop ids, locks, edits, flags).
+    """
+    current_week = week_start_for(_today())
+    week_start = week_start_for(day or _today())
+    if not current_week <= week_start <= current_week + timedelta(weeks=WEEKS_AHEAD_LIMIT):
+        raise WeekOutOfRangeError(
+            f"Suggestions are only available for this week and up to {WEEKS_AHEAD_LIMIT} weeks ahead"
+        )
+
+    suggested = generate_routes(
+        db,
+        as_of=week_start,
+        planning_days=DAYS_IN_WEEK - 1,
+        planned_visits=planned_visits_before(db, week_start),
+    )
+    avg_sale_by_account = {
+        r["account_id"]: r["avg_sale_per_stop"] for r in recommend_daily_assignments(db, as_of=week_start)
+    }
+
+    routes: dict[str, list[dict]] = {}
+    route_geometry: dict[str, list[list[float]] | None] = {}
+    totals_by_rep: dict[str, dict] = {}
+    for rep_name in sorted(suggested):
+        rep_stops = suggested[rep_name]["stops"]
+        routes[rep_name] = [
+            {
+                "account_id": s["account_id"],
+                "account_name": s["account_name"],
+                "city": s["city"],
+                "latitude": s["latitude"],
+                "longitude": s["longitude"],
+                "stop_order": s["stop_order"],
+                "distance_from_previous_miles": s["distance_from_previous_miles"],
+                "due_date": s["due_date"],
+                "reason": s["reason"],
+                "avg_sale_per_stop": avg_sale_by_account.get(s["account_id"]),
+            }
+            for s in rep_stops
+        ]
+        route_geometry[rep_name] = suggested[rep_name]["route_geometry"]
+        totals_by_rep[rep_name] = {
+            "stops": len(rep_stops),
+            "miles": round(sum(s["distance_from_previous_miles"] for s in rep_stops), 1),
+            "est_revenue": round(sum(avg_sale_by_account.get(s["account_id"]) or 0 for s in rep_stops), 2),
+        }
+
+    return {
+        "week_start": week_start.isoformat(),
+        "week_end": (week_start + timedelta(days=DAYS_IN_WEEK - 1)).isoformat(),
+        "routes": routes,
+        "route_geometry": route_geometry,
+        "totals": {
+            "by_rep": totals_by_rep,
+            "overall": {
+                "stops": sum(t["stops"] for t in totals_by_rep.values()),
+                "miles": round(sum(t["miles"] for t in totals_by_rep.values()), 1),
+                "est_revenue": round(sum(t["est_revenue"] for t in totals_by_rep.values()), 2),
+            },
+        },
+    }
+
+
+def list_weeks(db: Session) -> list[dict]:
+    """Weeks for the week picker: every week that has a plan, plus this
+    week and the plannable weeks ahead even before they have one.
+    """
+    current_week = week_start_for(_today())
+    plans_by_week = {p.week_start: p for p in db.execute(select(RoutePlan)).scalars()}
+    weeks = set(plans_by_week) | {current_week + timedelta(weeks=n) for n in range(WEEKS_AHEAD_LIMIT + 1)}
+
+    result = []
+    for week_start in sorted(weeks):
+        plan = plans_by_week.get(week_start)
+        result.append(
+            {
+                "week_start": week_start.isoformat(),
+                "week_end": (week_start + timedelta(days=DAYS_IN_WEEK - 1)).isoformat(),
+                "plan_id": plan.id if plan else None,
+                "status": plan.status.value if plan else None,
+                "is_current": week_start == current_week,
+                "is_past": week_start < current_week,
+            }
+        )
+    return result
 
 
 def get_plan(db: Session, plan_id: int) -> RoutePlan:
@@ -98,24 +303,41 @@ def add_stop(db: Session, plan_id: int, rep_id: int, account_id: int, position: 
 
     if db.get(Rep, rep_id) is None:
         raise ValueError(f"Rep {rep_id} not found")
-    if db.get(Account, account_id) is None:
+    account = db.get(Account, account_id)
+    if account is None:
         raise ValueError(f"Account {account_id} not found")
+    if account.latitude is None or account.longitude is None:
+        raise ValueError(f"{account.name} has no map location yet, so it can't be routed")
 
-    rep_stops = sorted((s for s in plan.stops if s.rep_id == rep_id), key=lambda s: s.stop_order)
+    existing = next((s for s in plan.stops if s.account_id == account_id), None)
+    if existing is not None and not existing.removed:
+        raise ValueError(f"{account.name} is already in this plan")
 
-    new_stop = RoutePlanStop(
-        plan_id=plan.id, rep_id=rep_id, account_id=account_id, stop_order=0, locked=False, manually_added=True
-    )
-    db.add(new_stop)
-    db.flush()
+    if existing is not None:
+        # Re-adding a removed stop brings back the original row (keeping
+        # its history) rather than creating a duplicate.
+        stop = existing
+        stop.removed = False
+        stop.rep_id = rep_id
+    else:
+        stop = RoutePlanStop(
+            plan_id=plan.id,
+            rep_id=rep_id,
+            account_id=account_id,
+            stop_order=0,
+            locked=False,
+            manually_added=True,
+            removed=False,
+        )
+        db.add(stop)
+        db.flush()
 
+    rep_stops = [s for s in _active_rep_stops(plan, rep_id) if s.id != stop.id]
     insert_at = len(rep_stops) if position is None else max(0, min(position - 1, len(rep_stops)))
-    rep_stops.insert(insert_at, new_stop)
+    rep_stops.insert(insert_at, stop)
     _renumber(rep_stops)
 
-    db.commit()
-    db.refresh(plan)
-    return plan
+    return _save(db, plan)
 
 
 def update_stop(
@@ -123,38 +345,48 @@ def update_stop(
 ) -> RoutePlan:
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
-    stop = _get_stop_or_raise(plan, stop_id)
+    stop = _get_active_stop_or_raise(plan, stop_id)
 
     if locked is not None:
         stop.locked = locked
 
     if position is not None:
-        rep_stops = sorted((s for s in plan.stops if s.rep_id == stop.rep_id), key=lambda s: s.stop_order)
+        rep_stops = _active_rep_stops(plan, stop.rep_id)
         rep_stops.remove(stop)
         insert_at = max(0, min(position - 1, len(rep_stops)))
         rep_stops.insert(insert_at, stop)
         _renumber(rep_stops)
 
-    db.commit()
-    db.refresh(plan)
-    return plan
+    return _save(db, plan)
 
 
 def remove_stop(db: Session, plan_id: int, stop_id: int) -> RoutePlan:
+    """Hides the stop rather than deleting it -- see RoutePlanStop.removed."""
+    plan = _get_plan_or_raise(db, plan_id)
+    _require_draft(plan)
+    stop = _get_active_stop_or_raise(plan, stop_id)
+
+    stop.removed = True
+    stop.locked = False
+    _renumber(_active_rep_stops(plan, stop.rep_id))
+
+    return _save(db, plan)
+
+
+def restore_stop(db: Session, plan_id: int, stop_id: int) -> RoutePlan:
+    """Brings a removed stop back, at the end of its rep's route."""
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
     stop = _get_stop_or_raise(plan, stop_id)
+    if not stop.removed:
+        raise ValueError(f"Stop {stop_id} isn't removed")
 
-    rep_id = stop.rep_id
-    db.delete(stop)
-    db.flush()
+    rep_stops = _active_rep_stops(plan, stop.rep_id)
+    stop.removed = False
+    rep_stops.append(stop)
+    _renumber(rep_stops)
 
-    remaining = sorted((s for s in plan.stops if s.rep_id == rep_id and s.id != stop_id), key=lambda s: s.stop_order)
-    _renumber(remaining)
-
-    db.commit()
-    db.refresh(plan)
-    return plan
+    return _save(db, plan)
 
 
 def _order_segment(
@@ -204,12 +436,11 @@ def reoptimize_plan(db: Session, plan_id: int) -> RoutePlan:
     _require_draft(plan)
 
     use_osrm = is_osrm_available()
-    rep_ids = {s.rep_id for s in plan.stops}
+    rep_ids = {s.rep_id for s in plan.stops if not s.removed}
 
     def _run(client: httpx.Client | None) -> None:
         for rep_id in rep_ids:
-            rep_stops = sorted((s for s in plan.stops if s.rep_id == rep_id), key=lambda s: s.stop_order)
-            merged = _reoptimize_rep_stops(rep_stops, use_osrm, client)
+            merged = _reoptimize_rep_stops(_active_rep_stops(plan, rep_id), use_osrm, client)
             _renumber(merged)
 
     if use_osrm:
@@ -218,44 +449,211 @@ def reoptimize_plan(db: Session, plan_id: int) -> RoutePlan:
     else:
         _run(None)
 
-    db.commit()
-    db.refresh(plan)
-    return plan
+    return _save(db, plan)
+
+
+def reset_plan(db: Session, plan_id: int) -> RoutePlan:
+    """Discards every edit (added, removed, moved and locked stops) and
+    rebuilds the draft from a fresh suggestion for its week.
+    """
+    plan = _get_plan_or_raise(db, plan_id)
+    _require_draft(plan)
+
+    plan.stops.clear()
+    db.flush()
+    _populate_from_suggestion(db, plan)
+
+    return _save(db, plan)
 
 
 def approve_plan(db: Session, plan_id: int) -> RoutePlan:
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
     plan.status = PlanStatus.APPROVED
-    plan.approved_at = datetime.now(tz=timezone.utc)
-    db.commit()
-    db.refresh(plan)
-    return plan
+    plan.approved_at = _now()
+    return _save(db, plan)
 
 
-def serialize_plan(plan: RoutePlan) -> dict:
-    by_rep: dict[str, list[dict]] = {}
-    for stop in sorted(plan.stops, key=lambda s: (s.rep.name, s.stop_order)):
-        by_rep.setdefault(stop.rep.name, []).append(
-            {
-                "stop_id": stop.id,
-                "account_id": stop.account_id,
-                "account_name": stop.account.name,
-                "city": stop.account.city,
-                "latitude": stop.account.latitude,
-                "longitude": stop.account.longitude,
-                "stop_order": stop.stop_order,
-                "locked": stop.locked,
-                "manually_added": stop.manually_added,
+def reopen_plan(db: Session, plan_id: int) -> RoutePlan:
+    """Sends an approved plan back to draft so it can be edited again."""
+    plan = _get_plan_or_raise(db, plan_id)
+    _require_not_past(plan)
+    if plan.status != PlanStatus.APPROVED:
+        raise ValueError("Only an approved plan can be reopened")
+    plan.status = PlanStatus.DRAFT
+    plan.approved_at = None
+    return _save(db, plan)
+
+
+def _route_legs(
+    stops: list[RoutePlanStop], use_osrm: bool, client: httpx.Client | None
+) -> tuple[list[float], list[list[float]] | None]:
+    """Miles for each leg (home base -> stop 1 -> stop 2 ...) and the road
+    path for the map. Straight-line legs and no road path when OSRM is
+    unavailable, matching generate_routes()'s fallback.
+    """
+    coords = [(HOME_BASE_LAT, HOME_BASE_LON)] + [(s.account.latitude, s.account.longitude) for s in stops]
+    route = get_route_with_legs(coords, client=client) if use_osrm and stops else None
+    if route is not None:
+        return route["leg_miles"], [[lat, lon] for lat, lon in route["geometry"]]
+    return [haversine_miles(*coords[i], *coords[i + 1]) for i in range(len(stops))], None
+
+
+def _moved_count(active_stops: list[RoutePlanStop]) -> int:
+    """How many suggested stops sit in a different position, relative to
+    the other suggested stops, than the original suggestion put them --
+    so removing or adding a stop doesn't count everything after it as
+    "moved".
+    """
+    suggested = [s for s in active_stops if s.original_stop_order is not None]
+    current = sorted(suggested, key=lambda s: s.stop_order)
+    original = sorted(suggested, key=lambda s: s.original_stop_order)
+    return sum(1 for a, b in zip(current, original, strict=True) if a.id != b.id)
+
+
+def _stop_reason(stop: RoutePlanStop, due: dict | None, week_end: date) -> str:
+    if due is not None and due["due_date"] <= week_end:
+        return due["reason"]
+    if due is None:
+        reason = "No standing schedule (on-demand) -- visit only if the customer asks."
+    else:
+        reason = f"Not due until {due['due_date']:%b %d}."
+    return f"Added by a manager. {reason}" if stop.manually_added else reason
+
+
+def serialize_plan(db: Session, plan: RoutePlan) -> dict:
+    """Everything the Routes page shows for a plan: each rep's stops with
+    distances, due dates and flags; road paths for the map; totals; what
+    changed versus the original suggestion; and accounts that have come
+    due since the plan was made.
+    """
+    current_week = week_start_for(_today())
+    week_end = plan.week_start + timedelta(days=DAYS_IN_WEEK - 1)
+    is_past = plan.week_start < current_week
+
+    due_by_account = due_stops_by_account(db, plan.as_of, planned_visits_before(db, plan.week_start))
+    avg_sale_by_account = {
+        r["account_id"]: r["avg_sale_per_stop"] for r in recommend_daily_assignments(db, as_of=plan.as_of)
+    }
+
+    active = [s for s in plan.stops if not s.removed]
+    reps = sorted({s.rep.name for s in active})
+    use_osrm = is_osrm_available()
+
+    routes: dict[str, list[dict]] = {}
+    route_geometry: dict[str, list[list[float]] | None] = {}
+    totals_by_rep: dict[str, dict] = {}
+
+    def _build(client: httpx.Client | None) -> None:
+        for rep_name in reps:
+            rep_stops = sorted((s for s in active if s.rep.name == rep_name), key=lambda s: s.stop_order)
+            leg_miles, geometry = _route_legs(rep_stops, use_osrm, client)
+            route_geometry[rep_name] = geometry
+
+            rep_routes = []
+            for stop, miles in zip(rep_stops, leg_miles, strict=True):
+                account = stop.account
+                due = due_by_account.get(stop.account_id)
+                visited = any(plan.week_start <= v.visit_date <= week_end for v in account.visits)
+                still_due = due is not None and due["due_date"] <= week_end
+                rep_routes.append(
+                    {
+                        "stop_id": stop.id,
+                        "account_id": stop.account_id,
+                        "account_name": account.name,
+                        "city": account.city,
+                        "latitude": account.latitude,
+                        "longitude": account.longitude,
+                        "stop_order": stop.stop_order,
+                        "locked": stop.locked,
+                        "manually_added": stop.manually_added,
+                        "distance_from_previous_miles": round(miles, 1),
+                        "due_date": due["due_date"].isoformat() if due else None,
+                        "reason": _stop_reason(stop, due, week_end),
+                        "avg_sale_per_stop": avg_sale_by_account.get(stop.account_id),
+                        # A real visit was logged this week -- done.
+                        "visited_this_week": visited,
+                        # Suggested, not yet visited, but no longer due this
+                        # week (e.g. a pinned interval changed since).
+                        "no_longer_due": not visited and not stop.manually_added and not still_due,
+                    }
+                )
+            routes[rep_name] = rep_routes
+            totals_by_rep[rep_name] = {
+                "stops": len(rep_stops),
+                "miles": round(sum(leg_miles), 1),
+                "est_revenue": round(sum(avg_sale_by_account.get(s.account_id) or 0 for s in rep_stops), 2),
             }
+
+    if use_osrm:
+        with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as client:
+            _build(client)
+    else:
+        _build(None)
+
+    in_plan = {s.account_id for s in plan.stops}
+    newly_due = (
+        []
+        if is_past
+        else sorted(
+            (
+                {
+                    "account_id": due["account_id"],
+                    "account_name": due["account_name"],
+                    "city": due["city"],
+                    "rep_name": due["rep_name"],
+                    "due_date": due["due_date"].isoformat(),
+                    "reason": due["reason"],
+                }
+                for account_id, due in due_by_account.items()
+                if account_id not in in_plan and due["due_date"] <= week_end
+            ),
+            key=lambda d: (d["due_date"], d["account_name"]),
         )
+    )
+
+    removed = sorted((s for s in plan.stops if s.removed), key=lambda s: s.account.name)
 
     return {
         "id": plan.id,
+        "week_start": plan.week_start.isoformat(),
+        "week_end": week_end.isoformat(),
         "as_of": plan.as_of.isoformat(),
-        "planning_days": plan.planning_days,
+        # Always one week now. Kept only so the current Plan tab keeps
+        # working until the single Routes page replaces it.
+        "planning_days": DAYS_IN_WEEK,
         "status": plan.status.value,
+        "is_current": plan.week_start == current_week,
+        "is_past": is_past,
+        "editable": not is_past and plan.status == PlanStatus.DRAFT,
         "created_at": plan.created_at.isoformat(),
+        "updated_at": plan.updated_at.isoformat(),
         "approved_at": plan.approved_at.isoformat() if plan.approved_at else None,
-        "routes": by_rep,
+        "routes": routes,
+        "route_geometry": route_geometry,
+        "totals": {
+            "by_rep": totals_by_rep,
+            "overall": {
+                "stops": sum(t["stops"] for t in totals_by_rep.values()),
+                "miles": round(sum(t["miles"] for t in totals_by_rep.values()), 1),
+                "est_revenue": round(sum(t["est_revenue"] for t in totals_by_rep.values()), 2),
+            },
+        },
+        "changes": {
+            "added": sum(1 for s in active if s.manually_added),
+            "removed": sum(1 for s in removed if not s.manually_added),
+            "moved": sum(_moved_count([s for s in active if s.rep.name == r]) for r in reps),
+        },
+        "removed_stops": [
+            {
+                "stop_id": s.id,
+                "account_id": s.account_id,
+                "account_name": s.account.name,
+                "city": s.account.city,
+                "rep_name": s.rep.name,
+                "manually_added": s.manually_added,
+            }
+            for s in removed
+        ],
+        "newly_due": newly_due,
     }

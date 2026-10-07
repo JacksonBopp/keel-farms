@@ -96,6 +96,37 @@ def test_recently_visited_maintain_account_is_not_due(db_session):
     assert routes == {}
 
 
+def test_planned_visits_count_as_visits_for_future_weeks(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    account = _make_account(db_session, rep, "Stale Account", HOME_BASE_LAT, HOME_BASE_LON)
+    # "maintain" (14-day interval), last really visited 20 days ago -- due
+    # on its own, but a planned visit 3 days ago pushes it out of the window.
+    _add_visits(db_session, account, rep, [20, 27, 34], 130.0)
+
+    planned = TODAY - timedelta(days=3)
+    assert generate_routes(db_session, as_of=TODAY, planned_visits={account.id: planned}) == {}
+
+    # Planning further ahead, it comes due again 14 days after the planned visit.
+    routes = generate_routes(db_session, as_of=TODAY + timedelta(days=12), planned_visits={account.id: planned})
+    stop = routes["Test Rep"]["stops"][0]
+    assert stop["due_date"] == (planned + timedelta(days=14)).isoformat()
+    assert "Planned for the week of" in stop["reason"]
+
+
+def test_suggested_stops_include_their_due_date(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    account = _make_account(db_session, rep, "Stale Account", HOME_BASE_LAT, HOME_BASE_LON)
+    _add_visits(db_session, account, rep, [20, 27, 34], 130.0)
+
+    stop = generate_routes(db_session, as_of=TODAY)["Test Rep"]["stops"][0]
+
+    assert stop["due_date"] == (TODAY - timedelta(days=20) + timedelta(days=14)).isoformat()
+
+
 def test_stale_maintain_account_is_due(db_session):
     rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     db_session.add(rep)
