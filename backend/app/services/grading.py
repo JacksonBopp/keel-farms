@@ -82,13 +82,28 @@ def _band(letter: str) -> str:
     return f"${floors[letter]:,.0f}-{floors[upper] - 1:,.0f}/month"
 
 
+def _monthly_sales(account: Account, as_of: date) -> float:
+    since = as_of - timedelta(days=GRADE_LOOKBACK_DAYS)
+    window_sales = sum(v.sale_amount for v in account.visits if since < v.visit_date <= as_of)
+    return round(window_sales / (GRADE_LOOKBACK_DAYS / DAYS_PER_MONTH), 2)
+
+
 def grade_account(account: Account, as_of: date, last_year_sales: float | None) -> AccountGrade:
+    # A manager's pinned grade (Accounts tab) overrides the computed one
+    # entirely, even for a brand-new account with no visits yet -- the
+    # measured monthly figure is still shown for context, just not used
+    # to pick the letter.
+    if account.override_grade:
+        letter = account.override_grade
+        action, frequency, interval = GRADE_PLAYBOOK.get(letter, ("Call Only", "Call Only", None))
+        monthly = _monthly_sales(account, as_of)
+        reason = f"Grade {letter}: pinned by a manager, overriding the computed grade."
+        return AccountGrade(letter, action, frequency, interval, monthly, reason)
+
     if not account.visits:
         return AccountGrade(None, "New account", "Visit now", None, 0.0, "New account with no visits yet -- visit to set a baseline.")
 
-    since = as_of - timedelta(days=GRADE_LOOKBACK_DAYS)
-    window_sales = sum(v.sale_amount for v in account.visits if since < v.visit_date <= as_of)
-    monthly = round(window_sales / (GRADE_LOOKBACK_DAYS / DAYS_PER_MONTH), 2)
+    monthly = _monthly_sales(account, as_of)
     letter = next((grade for grade, floor in GRADE_THRESHOLDS if monthly >= floor), "D")
     last_year_note = f" Last year: ${last_year_sales:,.0f}." if last_year_sales else ""
     measured = f"${monthly:,.0f}/month over the last 5 months ({letter} is {_band(letter)})"

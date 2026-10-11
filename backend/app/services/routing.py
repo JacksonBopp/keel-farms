@@ -366,7 +366,11 @@ def due_stops_by_account(
     # Accounts without a resolved address (real imported data pending
     # geocoding -- see import_mobisoft.py) can't be routed to or plotted;
     # they still show up in the Accounts/Performance tables, just not here.
-    accounts = [a for a in db.execute(select(Account)).scalars().all() if a.latitude is not None and a.longitude is not None]
+    accounts = [
+        a
+        for a in db.execute(select(Account).where(Account.is_active)).scalars().all()
+        if a.latitude is not None and a.longitude is not None
+    ]
 
     result: dict[int, dict] = {}
     for account in accounts:

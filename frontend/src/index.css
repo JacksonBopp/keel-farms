@@ -1159,6 +1159,10 @@ th.sortable:hover {
   color: var(--danger, #dc2626);
 }
 
+.account-row-inactive {
+  opacity: 0.55;
+}
+
 /* Visually hidden but still keyboard/screen-reader accessible -- the
    <label> styled as a button (matching every other action button here)
    is what's actually shown; native file inputs can't be restyled

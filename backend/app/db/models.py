@@ -90,6 +90,9 @@ class Account(Base):
     # an annotation only, not a routing constraint.
     override_interval_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     override_weekday: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # A manager's pinned grade letter, overriding grade_account()'s computed
+    # one entirely (not just the interval/weekday) -- see grading.py.
+    override_grade: Mapped[str | None] = mapped_column(String, nullable=True)
     street_address: Mapped[str | None] = mapped_column(String, nullable=True)
     zip_code: Mapped[str | None] = mapped_column(String, nullable=True)
     # Specification 1.2.1 -- the matching customer name in QuickBooks, which
@@ -97,6 +100,14 @@ class Account(Base):
     # Bradys"). Null when no confident match was found; those land in
     # account_matching_review.csv for a person to resolve (Spec 1.2.2).
     quickbooks_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The Accounts tab's manual add/deactivate -- an inactive account is
+    # hidden from routing/grading but kept (with its visit history) rather
+    # than deleted.
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=lambda: datetime.now(tz=timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(tz=timezone.utc), onupdate=lambda: datetime.now(tz=timezone.utc)
+    )
 
     rep: Mapped["Rep"] = relationship(back_populates="accounts")
     visits: Mapped[list["Visit"]] = relationship(back_populates="account")

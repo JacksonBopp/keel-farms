@@ -3,7 +3,15 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
-from app.db.models import Account
+from app.db.models import Account, AccountType
+from app.services.account_management import (
+    AccountNotFoundError,
+    RepNotFoundError,
+    create_account,
+    list_accounts,
+    set_account_active,
+)
+from app.services.grading import GRADE_ORDER
 
 router = APIRouter()
 
@@ -11,6 +19,60 @@ router = APIRouter()
 class AccountOverrideUpdate(BaseModel):
     override_interval_days: int | None = None
     override_weekday: int | None = None
+    override_grade: str | None = None
+
+
+@router.get("/accounts")
+def get_accounts(db: Session = Depends(get_db)) -> list[dict]:
+    """The Accounts tab: every account, active and inactive, with its
+    current grade/rank for context.
+    """
+    return list_accounts(db)
+
+
+class AccountCreate(BaseModel):
+    name: str
+    account_type: AccountType
+    city: str
+    rep_id: int
+    street_address: str | None = None
+    zip_code: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+
+
+@router.post("/accounts")
+def post_account(body: AccountCreate, db: Session = Depends(get_db)) -> dict:
+    try:
+        return create_account(
+            db,
+            name=body.name,
+            account_type=body.account_type,
+            city=body.city,
+            rep_id=body.rep_id,
+            street_address=body.street_address,
+            zip_code=body.zip_code,
+            latitude=body.latitude,
+            longitude=body.longitude,
+        )
+    except RepNotFoundError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class AccountStatusUpdate(BaseModel):
+    is_active: bool
+
+
+@router.patch("/accounts/{account_id}/status")
+def patch_account_status(account_id: int, body: AccountStatusUpdate, db: Session = Depends(get_db)) -> dict:
+    """Deactivating an account hides it from routing and the Dashboard's
+    recommendations, but keeps its visit history -- reactivating brings it
+    right back.
+    """
+    try:
+        return set_account_active(db, account_id, body.is_active)
+    except AccountNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.patch("/accounts/{account_id}/override")
@@ -23,11 +85,16 @@ def update_account_override(
     and/or weekday for an account, overriding the computed recommendation.
     override_weekday is stored and returned but not enforced by
     generate_routes() -- see resolve_visit_interval_days's docstring.
+
+    override_grade pins the grade letter itself (Accounts tab), rather
+    than just the cadence -- see grade_account's docstring.
     """
     if body.override_weekday is not None and not (0 <= body.override_weekday <= 6):
         raise HTTPException(status_code=422, detail="override_weekday must be 0 (Monday) through 6 (Sunday)")
     if body.override_interval_days is not None and body.override_interval_days <= 0:
         raise HTTPException(status_code=422, detail="override_interval_days must be positive")
+    if body.override_grade is not None and body.override_grade not in GRADE_ORDER:
+        raise HTTPException(status_code=422, detail=f"override_grade must be one of {GRADE_ORDER}")
 
     account = db.get(Account, account_id)
     if account is None:
@@ -35,6 +102,7 @@ def update_account_override(
 
     account.override_interval_days = body.override_interval_days
     account.override_weekday = body.override_weekday
+    account.override_grade = body.override_grade
     db.commit()
 
     return {
@@ -42,4 +110,5 @@ def update_account_override(
         "override_interval_days": account.override_interval_days,
         "override_weekday": account.override_weekday,
         "override_weekday_enforced": False,
+        "override_grade": account.override_grade,
     }

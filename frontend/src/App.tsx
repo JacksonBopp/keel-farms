@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchHealth } from './api'
+import { AccountsManagementView } from './components/AccountsManagementView'
 import { ActivationsView } from './components/ActivationsView'
 import { ChatSummary } from './components/ChatSummary'
 import { Dashboard } from './components/Dashboard'
@@ -13,6 +14,7 @@ import { WeekPlanView } from './components/WeekPlanView'
 
 type Tab =
   | 'accounts'
+  | 'manage-accounts'
   | 'routes'
   | 'plan'
   | 'prospects'
@@ -24,6 +26,7 @@ type Tab =
 
 const ALL_TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
+  { key: 'manage-accounts', label: 'Manage Accounts' },
   { key: 'routes', label: 'Routes' },
   { key: 'plan', label: 'Plan' },
   { key: 'prospects', label: 'Prospects' },
@@ -52,6 +55,7 @@ const NAV_GROUPS: { label: string; tabs: { key: Tab; icon: IconName }[] }[] = [
     label: 'Operate',
     tabs: [
       { key: 'accounts', icon: 'list' },
+      { key: 'manage-accounts', icon: 'clipboard' },
       { key: 'routes', icon: 'route' },
       // The Plan tab is hidden: its features now live on the Routes tab
       // (weekly plans). PlanView stays in place until the new page has been
@@ -183,6 +187,7 @@ function App() {
           {apiStatus === 'online' ? (
             <>
               {tab === 'accounts' && <Dashboard />}
+              {tab === 'manage-accounts' && <AccountsManagementView />}
               {tab === 'routes' && <WeekPlanView />}
               {tab === 'plan' && <PlanView />}
               {tab === 'prospects' && <ProspectsView />}

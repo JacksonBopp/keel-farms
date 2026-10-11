@@ -294,6 +294,83 @@ def test_accounts_override_endpoint_rejects_invalid_values(client, body):
     assert res.status_code == 422
 
 
+def test_accounts_override_endpoint_rejects_an_invalid_grade(client):
+    account_id = client.get("/api/recommendations/accounts").json()[0]["account_id"]
+    res = client.patch(f"/api/accounts/{account_id}/override", json={"override_grade": "Z"})
+    assert res.status_code == 422
+
+
+def test_accounts_override_endpoint_pins_a_grade(client):
+    account_id = client.get("/api/recommendations/accounts").json()[0]["account_id"]
+
+    res = client.patch(f"/api/accounts/{account_id}/override", json={"override_grade": "A"})
+    assert res.status_code == 200
+    assert res.json()["override_grade"] == "A"
+
+    updated = client.get("/api/recommendations/accounts").json()[0]
+    assert updated["grade"] == "A"
+    assert updated["grade_action"] == "Grow"
+
+
+# --- Accounts tab (manual add/deactivate) ----------------------------------
+
+
+def test_list_accounts_includes_grade_and_status(client):
+    accounts = client.get("/api/accounts").json()
+    assert len(accounts) == 1
+    account = accounts[0]
+    assert account["name"] == "Test Account"
+    assert account["is_active"] is True
+    assert account["grade"] is not None
+    assert "created_at" in account and "updated_at" in account
+
+
+def test_create_account_appears_in_the_list_and_is_active(client):
+    rep_id = client.get("/api/reps").json()[0]["id"]
+
+    res = client.post(
+        "/api/accounts",
+        json={"name": "New Spot", "account_type": "bar", "city": "Dover", "rep_id": rep_id},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["name"] == "New Spot"
+    assert body["is_active"] is True
+    assert body["rep_id"] == rep_id
+
+    names = {a["name"] for a in client.get("/api/accounts").json()}
+    assert "New Spot" in names
+
+
+def test_create_account_rejects_an_unknown_rep(client):
+    res = client.post(
+        "/api/accounts",
+        json={"name": "New Spot", "account_type": "bar", "city": "Dover", "rep_id": 999},
+    )
+    assert res.status_code == 422
+
+
+def test_deactivating_an_account_hides_it_from_recommendations_but_not_accounts(client):
+    account_id = client.get("/api/recommendations/accounts").json()[0]["account_id"]
+
+    res = client.patch(f"/api/accounts/{account_id}/status", json={"is_active": False})
+    assert res.status_code == 200
+    assert res.json()["is_active"] is False
+
+    assert client.get("/api/recommendations/accounts").json() == []
+    still_listed = next(a for a in client.get("/api/accounts").json() if a["id"] == account_id)
+    assert still_listed["is_active"] is False
+
+    reactivated = client.patch(f"/api/accounts/{account_id}/status", json={"is_active": True})
+    assert reactivated.json()["is_active"] is True
+    assert len(client.get("/api/recommendations/accounts").json()) == 1
+
+
+def test_status_endpoint_404s_for_a_missing_account(client):
+    res = client.patch("/api/accounts/999/status", json={"is_active": False})
+    assert res.status_code == 404
+
+
 # --- Weekly route plans ----------------------------------------------------
 # TODAY (2026-09-03) is a Thursday; its week starts Monday 2026-08-31. The
 # fixture's account has $2,100 over the last 3 weeks ($700/stop) -- grade A,
