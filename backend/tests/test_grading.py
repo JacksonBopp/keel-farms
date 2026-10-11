@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import Base
-from app.db.models import Account, AccountType, MonthlySales, Rep, RepRole, Visit
+from app.db.models import Account, AccountType, MonthlySales, Rep, RepRole, RouteSnapshot, Visit
 from app.services.grading import grade_account, grade_all_accounts, resolve_visit_interval_days
 from app.services.routing import generate_routes
 
@@ -96,6 +96,19 @@ def test_new_account_without_visits_is_not_graded():
 
     assert result.grade is None
     assert result.action == "New account"
+
+
+@pytest.mark.parametrize(
+    ("frequency", "interval"),
+    [("Weekly", 7), ("Bi-Weekly", 14), ("Biweekly", 14), ("Monthly", 30), ("Every 3 weeks", 21), ("Call Only", None)],
+)
+def test_imported_route_sheet_frequency_maps_to_its_interval(frequency, interval):
+    account = Account(name="Imported", account_type=AccountType.BAR, city="Dover", rep_id=1)
+    account.route_snapshot = RouteSnapshot(
+        source_file="sheet.csv", source_grade="B", source_service_frequency=frequency, sales_frequency_per_month=300.0
+    )
+
+    assert grade_account(account, TODAY, None).interval_days == interval
 
 
 def test_pinned_interval_overrides_call_only(db_session):
