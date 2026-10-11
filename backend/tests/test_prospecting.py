@@ -197,3 +197,24 @@ def test_store_of_a_chain_keel_farms_is_already_in_is_high_potential(db_session)
     aldi = results["Aldi #41"]
     assert aldi["tier"] == "low_signal"
     assert "buyer" in aldi["reason"]
+
+
+def test_next_step_hands_off_to_the_rep_already_nearby():
+    from app.services.prospecting import next_step
+
+    nearby = (28.0, -82.0, AccountType.BAR, "Bottles Pub", "Carlos")
+    step = next_step(AccountType.BAR, None, 0, 0.4, nearby)
+    assert step.startswith("Carlos already stops at Bottles Pub, 0.4 mi away")
+    assert "bar manager" in step
+
+    far = next_step(AccountType.RESTAURANT, None, 0, 12.0, nearby)
+    assert far.startswith("Call first")
+
+
+def test_next_step_for_chains():
+    from app.services.prospecting import next_step
+
+    in_chain = next_step(AccountType.GROCERY, "publix", 152, 9.0, None)
+    assert "152 other Publix stores" in in_chain
+    new_chain = next_step(AccountType.GROCERY, "aldi", 0, 1.0, None)
+    assert "Aldi's regional or corporate buyer" in new_chain

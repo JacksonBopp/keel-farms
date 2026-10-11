@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import Base
-from app.db.models import AccountType, DataSource, DataSourceKind, Prospect
+from app.db.models import Account, AccountType, DataSource, DataSourceKind, Prospect
 from app.services.data_sources import refresh_data_source
 
 
@@ -210,6 +210,24 @@ def csv_source(db_session):
 
 
 class TestCsvUploadImporter:
+    def test_imports_a_route_sheet_through_the_existing_csv_source(self, db_session, csv_source):
+        csv_source.uploaded_content = (
+            "Account Name,Address,Suggested Service Frequency,Rep\n"
+            "Route Store,100 Main St,Weekly,Carlos\n"
+        )
+
+        stats = refresh_data_source(db_session, csv_source)
+
+        assert stats["route_sheet"] is True
+        assert stats["requires_approval"] is True
+        assert stats["created"] == 0
+        assert db_session.query(Account).filter_by(name="Route Store").count() == 0
+
+        stats = refresh_data_source(db_session, csv_source, approve=True)
+
+        assert stats["created"] == 1
+        assert db_session.query(Account).filter_by(name="Route Store").one().override_interval_days == 7
+
     def test_imports_a_row_with_explicit_coordinates(self, db_session, csv_source):
         csv_source.uploaded_content = (
             "name,account_type,city,latitude,longitude\n" "Test Liquor Store,liquor_store,Dover,28.05,-82.15\n"
@@ -252,6 +270,7 @@ class TestCsvUploadImporter:
 
         assert stats["created"] == 0
         assert any("invalid account_type" in e for e in stats["errors"])
+        assert "invalid account_type" in (csv_source.last_refresh_message or "")
 
     def test_dedupes_on_explicit_external_id_across_refreshes(self, db_session, csv_source):
         csv_source.uploaded_content = (

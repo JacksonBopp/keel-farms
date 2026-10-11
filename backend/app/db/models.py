@@ -101,6 +101,9 @@ class Account(Base):
     rep: Mapped["Rep"] = relationship(back_populates="accounts")
     visits: Mapped[list["Visit"]] = relationship(back_populates="account")
     monthly_sales: Mapped[list["MonthlySales"]] = relationship(back_populates="account")
+    route_snapshot: Mapped["RouteSnapshot | None"] = relationship(
+        back_populates="account", uselist=False, cascade="all, delete-orphan"
+    )
 
 
 class Prospect(Base):
@@ -183,6 +186,32 @@ class Visit(Base):
 
     account: Mapped["Account"] = relationship(back_populates="visits")
     rep: Mapped["Rep"] = relationship(back_populates="visits")
+
+
+class RouteSnapshot(Base):
+    """Latest aggregate values from the sponsor's manual route sheet."""
+
+    __tablename__ = "route_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), unique=True, nullable=False)
+    source_file: Mapped[str] = mapped_column(String, nullable=False)
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(tz=timezone.utc)
+    )
+    total_sales: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    sales_visits: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_visits: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    sales_per_visit: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    sales_frequency_per_month: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    sale_percent_per_visit: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    source_grade: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_service_frequency: Mapped[str | None] = mapped_column(String, nullable=True)
+    route_priority: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_action: Mapped[str | None] = mapped_column(String, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    account: Mapped["Account"] = relationship(back_populates="route_snapshot")
 
 
 class RoutePlan(Base):

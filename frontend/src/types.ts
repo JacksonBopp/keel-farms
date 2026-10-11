@@ -249,6 +249,9 @@ export type Prospect = {
   nearest_existing_stop_miles: number | null
   tier: ProspectTier
   reason: string
+  // One concrete action, e.g. which rep already stops nearby (optional so
+  // older API responses and test fixtures still type-check).
+  next_step?: string
 }
 
 export type ActivationCandidate = {
@@ -263,6 +266,44 @@ export type ActivationCandidate = {
 
 export type DataSourceKind = 'florida_abt' | 'csv_upload'
 
+export type RouteImportChangeSummary = {
+  new_accounts: number
+  changed_accounts: number
+  matched_accounts: number
+  review_items: string[]
+  new_account_details: string[]
+  changed_account_details: string[]
+  summary_lines: string[]
+}
+
+export type RouteImportFormatReport = {
+  filename: string
+  rows: number
+  headers: string[]
+  missing_columns: string[]
+  unknown_columns: string[]
+  renamed_columns: { received: string; recognized_as: string }[]
+  duplicate_columns: string[]
+  issues: string[]
+  requires_approval: boolean
+  is_route_sheet: boolean
+  change_summary?: RouteImportChangeSummary
+}
+
+export type RouteImportResult = {
+  format: RouteImportFormatReport
+  stats: {
+    rows: number
+    matched: number
+    created: number
+    updated: number
+    rep_updates: number
+    cadence_updates: number
+    review_rows: number
+  }
+  review_items: { account_name: string; field: string; value: string; candidate: string; note: string }[]
+}
+
 export type DataSource = {
   id: number
   name: string
@@ -270,13 +311,19 @@ export type DataSource = {
   enabled: boolean
   has_uploaded_file: boolean
   last_refreshed_at: string | null
-  last_refresh_status: 'success' | 'error' | null
+  last_refresh_status: 'success' | 'error' | 'review_required' | null
   last_refresh_message: string | null
+  upload_type?: 'prospect_csv' | 'route_sheet' | null
 }
 
 export type DataSourceRefreshResult = {
   source: DataSource
-  stats: { created: number; skipped: number; errors: string[] }
+  stats: {
+    created: number
+    skipped: number
+    errors: string[]
+    change_summary?: RouteImportChangeSummary
+  }
 }
 
 export type ChatSummaryResponse = {

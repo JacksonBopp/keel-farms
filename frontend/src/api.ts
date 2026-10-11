@@ -10,6 +10,8 @@ import type {
   RepInfo,
   RepPerformance,
   RoutePlanDetail,
+  RouteImportFormatReport,
+  RouteImportResult,
   RoutesByRep,
   WeekPlan,
   WeekSuggestion,
@@ -144,6 +146,37 @@ export async function uploadDataSourceCsv(id: number, content: string): Promise<
   return res.json()
 }
 
+async function routeImportRequest(
+  path: 'preview' | 'apply',
+  filename: string,
+  content: string,
+  approve = false,
+): Promise<RouteImportFormatReport | RouteImportResult> {
+  const res = await fetch(`${API_BASE_URL}/api/route-import/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, content, approve }),
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    const detail = body?.detail
+    throw new Error(typeof detail === 'string' ? detail : detail?.message ?? `Route import failed (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function previewRouteImport(filename: string, content: string): Promise<RouteImportFormatReport> {
+  return (await routeImportRequest('preview', filename, content)) as RouteImportFormatReport
+}
+
+export async function applyRouteImport(
+  filename: string,
+  content: string,
+  approve = false,
+): Promise<RouteImportResult> {
+  return (await routeImportRequest('apply', filename, content, approve)) as RouteImportResult
+}
+
 export async function updateAccountOverride(
   accountId: number,
   body: { override_interval_days: number | null; override_weekday: number | null },
@@ -172,8 +205,12 @@ async function planRequest<T = RoutePlanDetail>(url: string, method: string, bod
   return res.json()
 }
 
-export async function refreshDataSource(id: number): Promise<DataSourceRefreshResult> {
-  const res = await fetch(`${API_BASE_URL}/api/data-sources/${id}/refresh`, { method: 'POST' })
+export async function refreshDataSource(id: number, approve = false): Promise<DataSourceRefreshResult> {
+  const res = await fetch(`${API_BASE_URL}/api/data-sources/${id}/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approve }),
+  })
   if (!res.ok) {
     const body = await res.json().catch(() => null)
     throw new Error(body?.detail ?? `Failed to refresh data source (${res.status})`)

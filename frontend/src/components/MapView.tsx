@@ -3,6 +3,7 @@ import 'leaflet/dist/leaflet.css'
 import { useEffect, useRef, useState } from 'react'
 import { fetchAccountRecommendations, fetchProspects } from '../api'
 import type { AccountRecommendation, Prospect, ProspectTier, RecommendationAction } from '../types'
+import { prospectLinks } from '../prospectLinks'
 import { EmptyState } from './ui/EmptyState'
 
 // Confirmed real Keel Farms address (see backend/app/core/constants.py) --
@@ -151,7 +152,11 @@ export function MapView() {
             `<strong>${escapeHtml(prospect.name)}</strong> (prospect)<br/>` +
               (prospect.street_address ? `${escapeHtml(prospect.street_address)}<br/>` : '') +
               `${escapeHtml(prospect.city)} &middot; ${TIER_LABELS[prospect.tier]}<br/>` +
-              `<em>${escapeHtml(prospect.reason)}</em>`,
+              `<em>${escapeHtml(prospect.reason)}</em>` +
+              (prospect.next_step ? `<br/><strong>Next step:</strong> ${escapeHtml(prospect.next_step)}` : '') +
+              `<br/>${prospectLinks(prospect)
+                .map((l) => `<a href="${l.href}" target="_blank" rel="noopener noreferrer">${l.label}</a>`)
+                .join(' &middot; ')}`,
           )
           .addTo(layerGroup)
       }

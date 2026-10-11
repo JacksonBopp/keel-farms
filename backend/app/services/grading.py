@@ -83,6 +83,38 @@ def _band(letter: str) -> str:
 
 
 def grade_account(account: Account, as_of: date, last_year_sales: float | None) -> AccountGrade:
+    snapshot = account.route_snapshot
+    if snapshot is not None:
+        grade = snapshot.source_grade if snapshot.source_grade in GRADE_ORDER else None
+        action = snapshot.source_action or {
+            "A": "Grow",
+            "B": "Maintain",
+            "C": "Monitor",
+            "D": "Call Only",
+        }.get(grade, "Review")
+        frequency = snapshot.source_service_frequency or "Visit now"
+        lowered = frequency.lower()
+        if "weekly" in lowered:
+            interval = 7
+        elif "bi-weekly" in lowered or "biweekly" in lowered:
+            interval = 14
+        elif "monthly" in lowered:
+            interval = 30
+        elif "3 weeks" in lowered:
+            interval = 21
+        elif "3-4 weeks" in lowered:
+            interval = 28
+        else:
+            interval = None
+        if lowered.startswith(("call only", "drop")):
+            interval = None
+        monthly = round(snapshot.sales_frequency_per_month, 2)
+        reason = (
+            f"Imported route snapshot: Grade {grade or 'ungraded'}, "
+            f"${monthly:,.0f}/month, {frequency.lower()} visits."
+        )
+        return AccountGrade(grade, action, frequency, interval, monthly, reason)
+
     if not account.visits:
         return AccountGrade(None, "New account", "Visit now", None, 0.0, "New account with no visits yet -- visit to set a baseline.")
 
@@ -111,7 +143,9 @@ def grade_account(account: Account, as_of: date, last_year_sales: float | None) 
 def grade_all_accounts(db: Session, as_of: date) -> dict[int, AccountGrade]:
     last_year = sales_by_account_for_year(db, as_of.year - 1)
     # Visits loaded in one query up front, not one lazy query per account.
-    accounts = db.execute(select(Account).options(selectinload(Account.visits))).scalars().all()
+    accounts = db.execute(
+        select(Account).options(selectinload(Account.visits), selectinload(Account.route_snapshot))
+    ).scalars().all()
     return {a.id: grade_account(a, as_of, last_year.get(a.id)) for a in accounts}
 
 
