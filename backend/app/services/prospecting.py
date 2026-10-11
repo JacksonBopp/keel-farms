@@ -30,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
-from app.db.models import Account, Prospect
+from app.db.models import Account, AccountType, Prospect
 from app.services.account_matching import CHAINS, chain_of
 from app.services.distance import haversine_miles
 from app.services.grading import grade_all_accounts
@@ -60,11 +60,12 @@ _LON_SCALE = math.cos(math.radians(HOME_BASE_LAT))  # fine within a ~100mi regio
 
 
 class _AccountGrid:
-    """Accounts as plain (lat, lon, type) tuples bucketed by cell -- reading
-    ORM attributes inside a thousands-by-hundreds loop is most of the cost."""
+    """Accounts as plain (lat, lon, type, name, rep) tuples bucketed by cell --
+    reading ORM attributes inside a thousands-by-hundreds loop is most of
+    the cost."""
 
     def __init__(self, accounts: list[Account]):
-        self.points = [(a.latitude, a.longitude, a.account_type) for a in accounts]
+        self.points = [(a.latitude, a.longitude, a.account_type, a.name, a.rep.name) for a in accounts]
         self.cells: dict[tuple[int, int], list[tuple]] = defaultdict(list)
         for point in self.points:
             self.cells[_cell(point[0], point[1])].append(point)
@@ -73,7 +74,8 @@ class _AccountGrid:
         row, col = _cell(lat, lon)
         return [p for dr in (-1, 0, 1) for dc in (-1, 0, 1) for p in self.cells.get((row + dr, col + dc), [])]
 
-    def nearest_miles(self, lat: float, lon: float) -> float | None:
+    def nearest(self, lat: float, lon: float) -> tuple[float, tuple] | None:
+        """(miles, account point) for the closest account."""
         if not self.points:
             return None
 
@@ -87,9 +89,52 @@ class _AccountGrid:
             best = closest(local)
             miles = haversine_miles(lat, lon, best[0], best[1])
             if miles <= _CELL_DEGREES * _MILES_PER_DEGREE_LAT * _LON_SCALE:
-                return miles
+                return miles, best
         best = closest(self.points)
-        return haversine_miles(lat, lon, best[0], best[1])
+        return haversine_miles(lat, lon, best[0], best[1]), best
+
+
+# Close enough that a rep already driving to the nearby account can drop in.
+HANDOFF_RADIUS_MILES = 1.5
+
+_WHO_TO_ASK = {
+    AccountType.RESTAURANT: "the bar manager or beverage director",
+    AccountType.BAR: "the bar manager",
+    AccountType.LIQUOR_STORE: "the owner or wine and beer buyer",
+    AccountType.GROCERY: "the store manager or beer and wine manager",
+    AccountType.OTHER: "whoever buys their wine and beer",
+}
+
+
+def next_step(
+    account_type: AccountType,
+    chain: str | None,
+    chain_store_count: int,
+    nearest_miles: float | None,
+    nearest_point: tuple | None,
+) -> str:
+    """One concrete thing to do about this prospect, in plain words."""
+    who = _WHO_TO_ASK.get(account_type, _WHO_TO_ASK[AccountType.OTHER])
+    if chain and chain_store_count < STRONG_SIGNAL_COUNT:
+        return (
+            f"Contact {CHAINS[chain]}'s regional or corporate buyer -- individual stores "
+            "usually can't add a new vendor on their own."
+        )
+    handoff = ""
+    if nearest_point is not None and nearest_miles is not None and nearest_miles <= HANDOFF_RADIUS_MILES:
+        _, _, _, account_name, rep_name = nearest_point
+        handoff = (
+            f"{rep_name} already stops at {account_name}, {nearest_miles:.1f} mi away -- "
+            "drop in with samples on that visit. "
+        )
+    if chain:
+        return (
+            f"{handoff}Ask for {who} and mention the {chain_store_count} other {CHAINS[chain]} "
+            "stores that already carry Keel Farms."
+        )
+    if handoff:
+        return f"{handoff}Ask for {who}."
+    return f"Call first and ask for {who} -- there's no current stop close by to fold a visit into."
 
 
 def score_prospects(db: Session, as_of: date | None = None) -> list[dict]:
@@ -114,11 +159,12 @@ def score_prospects(db: Session, as_of: date | None = None) -> list[dict]:
     for prospect in prospects:
         nearby_high_performer_count = sum(
             1
-            for lat, lon, account_type in strong_grid.near(prospect.latitude, prospect.longitude)
+            for lat, lon, account_type, _, _ in strong_grid.near(prospect.latitude, prospect.longitude)
             if account_type == prospect.account_type
             and haversine_miles(prospect.latitude, prospect.longitude, lat, lon) <= NEARBY_RADIUS_MILES
         )
-        nearest = all_grid.nearest_miles(prospect.latitude, prospect.longitude)
+        found = all_grid.nearest(prospect.latitude, prospect.longitude)
+        nearest, nearest_point = found if found else (None, None)
 
         type_label = prospect.account_type.value.replace("_", " ")
         chain = chain_of(prospect.name)
@@ -172,6 +218,7 @@ def score_prospects(db: Session, as_of: date | None = None) -> list[dict]:
                 "nearest_existing_stop_miles": round(nearest, 1) if nearest is not None else None,
                 "tier": tier,
                 "reason": reason,
+                "next_step": next_step(prospect.account_type, chain, stores_by_chain[chain] if chain else 0, nearest, nearest_point),
             }
         )
 

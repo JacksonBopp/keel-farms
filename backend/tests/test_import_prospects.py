@@ -89,3 +89,17 @@ def test_census_batch_parses_matches_and_skips_misses():
     found = census_batch([_license("A"), _license("B")], client)
 
     assert found == {"0": (28.0, -82.1)}
+
+
+def test_same_spot_same_name_is_an_existing_customer_but_a_chain_next_door_is_not():
+    from app.db.import_prospects import same_spot_account
+
+    accounts = [(27.8600, -82.2100, "kennys", "Kennys Liquors Lithia")]
+
+    assert same_spot_account("KENNYS LIQUOR", (27.8601, -82.2100), accounts) == "Kennys Liquors Lithia"
+    # Same spot, different business.
+    assert same_spot_account("LITHIA TAVERN", (27.8601, -82.2100), accounts) is None
+    # Same name, but a mile away: a different location.
+    assert same_spot_account("KENNYS LIQUOR", (27.8750, -82.2100), accounts) is None
+    # Chains are matched by store number instead.
+    assert same_spot_account("WINN DIXIE LIQUOR 2476", (27.8601, -82.2100), [(27.86, -82.21, "winn", "Winn Dixie")]) is None

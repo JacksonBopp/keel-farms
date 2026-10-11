@@ -33,13 +33,17 @@ records already seen instead of creating duplicates.
 import csv
 import hashlib
 import io
+import tempfile
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON, HOME_BASE_RADIUS_MILES
+from app.db import import_route_snapshot
+from app.db.base import Base
 from app.db.models import AccountType, DataSource, DataSourceKind, Prospect
 from app.services.distance import haversine_miles
 from app.services.geocoding import geocode_address
@@ -103,7 +107,12 @@ MAX_NEW_RECORDS_PER_REFRESH = 25
 CSV_UPLOAD_REQUIRED_COLUMNS = {"name", "account_type", "city"}
 
 
-def refresh_data_source(db: Session, source: DataSource, client: httpx.Client | None = None) -> dict:
+def refresh_data_source(
+    db: Session,
+    source: DataSource,
+    client: httpx.Client | None = None,
+    approve: bool = False,
+) -> dict:
     """Runs the importer for `source.kind`, records the outcome on the
     source itself (last_refreshed_at/status/message), and returns the
     same stats as a dict for the API response.
@@ -112,14 +121,30 @@ def refresh_data_source(db: Session, source: DataSource, client: httpx.Client | 
         if source.kind == DataSourceKind.FLORIDA_ABT:
             stats = _import_florida_abt(db, source, client=client)
         elif source.kind == DataSourceKind.CSV_UPLOAD:
-            stats = _import_csv_upload(db, source)
+            if source.uploaded_content and import_route_snapshot.is_route_sheet_content(source.uploaded_content):
+                stats = _import_route_csv_upload(db, source, approve=approve)
+            else:
+                stats = _import_csv_upload(db, source)
         else:
             raise ValueError(f"Unknown data source kind: {source.kind}")
 
-        source.last_refresh_status = "success"
-        source.last_refresh_message = (
-            f"Added {stats['created']} new prospect(s), skipped {stats['skipped']} already-seen record(s)."
-        )
+        if stats.get("requires_approval"):
+            source.last_refresh_status = "review_required"
+            warnings = stats.get("warnings", [])
+            source.last_refresh_message = "Manager review required:"
+            if warnings:
+                source.last_refresh_message += "\n- " + "\n- ".join(warnings)
+        else:
+            source.last_refresh_status = "success"
+            if stats.get("route_sheet"):
+                source.last_refresh_message = f"Imported route sheet: {stats['created']} account(s) created."
+            else:
+                source.last_refresh_message = (
+                    f"Added {stats['created']} new prospect(s), skipped {stats['skipped']} already-seen record(s)."
+                )
+            details = stats.get("warnings") or stats.get("errors")
+            if details:
+                source.last_refresh_message += "\nWarnings:\n- " + "\n- ".join(details)
     except Exception as exc:  # noqa: BLE001 -- surfaced to the dashboard, not swallowed
         stats = {"created": 0, "skipped": 0, "errors": [str(exc)]}
         source.last_refresh_status = "error"
@@ -128,6 +153,56 @@ def refresh_data_source(db: Session, source: DataSource, client: httpx.Client | 
     source.last_refreshed_at = datetime.now(tz=timezone.utc)
     db.commit()
     return stats
+
+
+def _import_route_csv_upload(db: Session, source: DataSource, approve: bool = False) -> dict:
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "route-upload.csv"
+        path.write_text(source.uploaded_content or "", encoding="utf-8-sig")
+        report = import_route_snapshot.inspect_snapshot(path)
+        if report["missing_columns"]:
+            return {
+                "created": 0,
+                "skipped": 0,
+                "errors": [],
+                "warnings": report["issues"],
+                "requires_approval": True,
+                "route_sheet": True,
+            }
+        preview = import_route_snapshot.preview_snapshot(path, db)
+        preview_warnings = list(report["issues"])
+        preview_warnings.extend(preview["summary_lines"])
+        preview_warnings.extend(preview["review_items"])
+        if not approve:
+            return {
+                "created": 0,
+                "skipped": 0,
+                "errors": [],
+                "warnings": preview_warnings,
+                "change_summary": preview,
+                "requires_approval": True,
+                "route_sheet": True,
+            }
+
+        Base.metadata.create_all(bind=db.get_bind())
+        review_path = Path(directory) / "import-review.csv"
+        result = dict(import_route_snapshot.import_snapshot(path, db, review_path=review_path))
+        warnings: list[str] = []
+        if review_path.exists():
+            with review_path.open(encoding="utf-8", newline="") as handle:
+                review_items = list(csv.DictReader(handle))
+            warnings.extend(
+                f"{item['account_name']}: {item['field']} = {item['value']} ({item['note']})"
+                for item in review_items
+            )
+        return {
+            "created": result["created"],
+            "skipped": 0,
+            "errors": [],
+            "warnings": warnings,
+            "requires_approval": False,
+            "route_sheet": True,
+        }
 
 
 def _existing_external_refs(db: Session, source_id: int) -> set[str]:

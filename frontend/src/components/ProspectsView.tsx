@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchProspects } from '../api'
 import { downloadCsv } from '../csv'
+import { prospectLinks } from '../prospectLinks'
 import { compareProspectsByKey, TIER_ORDER, type ProspectSortKey } from '../prospectSortUtils'
 import type { Prospect, ProspectTier } from '../types'
 import { Button } from './ui/Button'
@@ -18,6 +19,7 @@ const CSV_COLUMNS: { key: keyof Prospect; header: string }[] = [
   { key: 'nearest_existing_stop_miles', header: 'Nearest Stop (mi)' },
   { key: 'tier', header: 'Tier' },
   { key: 'reason', header: 'Why' },
+  { key: 'next_step', header: 'Next Step' },
 ]
 
 const TIER_LABELS: Record<ProspectTier, string> = {
@@ -284,7 +286,7 @@ export function ProspectsView() {
                 Tier
                 <SortArrow active={sortKey === 'tier'} asc={sortAsc} />
               </th>
-              <th>Why</th>
+              <th>Why &amp; next step</th>
             </tr>
           </thead>
           <tbody>
@@ -306,7 +308,21 @@ export function ProspectsView() {
                 <td className="nowrap">
                   <TierBadge tier={p.tier} />
                 </td>
-                <td className="reason-cell">{p.reason}</td>
+                <td className="reason-cell">
+                  {p.reason}
+                  {p.next_step && (
+                    <div className="next-step">
+                      <strong>Next step:</strong> {p.next_step}
+                    </div>
+                  )}
+                  <div className="prospect-links">
+                    {prospectLinks(p).map((link) => (
+                      <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer">
+                        {link.label}
+                      </a>
+                    ))}
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>

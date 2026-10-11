@@ -262,6 +262,60 @@ def test_data_sources_upload_rejects_wrong_kind(client):
     assert res.status_code == 400
 
 
+def test_route_import_upload_previews_and_applies_standard_csv(client):
+    content = "Account Name,Address,Suggested Service Frequency,Rep\nNew Route Store,100 Main St,Weekly,Carlos\n"
+
+    preview = client.post(
+        "/api/route-import/preview",
+        json={"filename": "routes.csv", "content": content},
+    )
+    assert preview.status_code == 200
+    assert preview.json()["requires_approval"] is False
+    assert preview.json()["change_summary"]["new_accounts"] == 1
+    assert preview.json()["change_summary"]["new_account_details"] == [
+        "New Route Store: address: 100 Main St; rep: Carlos; frequency: Weekly"
+    ]
+
+    apply = client.post(
+        "/api/route-import/apply",
+        json={"filename": "routes.csv", "content": content},
+    )
+    assert apply.status_code == 409
+
+    approved = client.post(
+        "/api/route-import/apply",
+        json={"filename": "routes.csv", "content": content, "approve": True},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["stats"]["created"] == 1
+    assert approved.json()["stats"]["review_rows"] == 0
+
+
+def test_route_import_blocks_format_change_until_manager_approves(client):
+    content = "Customer Name,Address,Service Frequency,Representative,New Column\nNew Route Store,100 Main St,Weekly,Carlos,ignored\n"
+
+    preview = client.post(
+        "/api/route-import/preview",
+        json={"filename": "changed-routes.csv", "content": content},
+    )
+    assert preview.status_code == 200
+    assert preview.json()["requires_approval"] is True
+    assert preview.json()["unknown_columns"] == ["New Column"]
+
+    blocked = client.post(
+        "/api/route-import/apply",
+        json={"filename": "changed-routes.csv", "content": content},
+    )
+    assert blocked.status_code == 409
+
+    approved = client.post(
+        "/api/route-import/apply",
+        json={"filename": "changed-routes.csv", "content": content, "approve": True},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["stats"]["created"] == 1
+
+
 def test_accounts_override_endpoint_updates_and_is_reflected_in_recommendations(client):
     account_id = client.get("/api/recommendations/accounts").json()[0]["account_id"]
 

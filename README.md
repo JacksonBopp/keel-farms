@@ -77,6 +77,42 @@ change just rebuild.
   python -m app.db.rebuild_local
   ```
 
+### Manual route-sheet updates
+
+If QuickBooks or Mobisoft API access is unavailable, export the workbook's
+`ABCD` sheet as CSV. In the dashboard, open **Data Sources**, add or select a
+**CSV Upload** source, and use its **Choose file** button. The uploader detects
+whether the file is a prospect list or a route sheet. Route sheets are always
+previewed first: the manager sees the proposed additions, updates, and review
+items, then explicitly approves the import. Prospect CSVs retain their normal
+refresh behavior.
+
+The same import is available from the backend when needed:
+
+```powershell
+cd backend
+& "C:\Users\mnjma\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" -m app.db.import_route_snapshot "C:\path\to\2026 Route Optimization.xlsx - ABCD.csv"
+```
+
+This updates confidently matched account addresses, exact rep assignments,
+and the suggested visit cadence. Accounts that are not found are created when
+their row has a usable name; ambiguous matches and rep assignments are written
+to an adjacent `.import-review.csv` for review. Each imported row also keeps
+the source aggregates as a route snapshot, so recommendations can use the
+spreadsheet's grade, action, sales, and frequency without fabricating dated
+visits or sales transactions.
+
+Before importing, the command checks the column layout and requires explicit
+manager approval. If columns are renamed, added, duplicated, or missing, it
+stops before changing the database and writes an adjacent `.format-review.txt`.
+After reviewing the proposed changes, approve the route sheet explicitly:
+
+```powershell
+& "C:\Users\mnjma\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" -m app.db.import_route_snapshot "C:\path\to\route-export.csv" --approve
+```
+
+Use `--check` to inspect a file without importing it.
+
   This drops the tables and re-runs the Mobisoft, QuickBooks, and prospect
   imports in one step. Managers' visit-interval overrides are kept; route
   plans are not (regenerate them from the Plan tab). It refuses to run

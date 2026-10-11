@@ -192,7 +192,7 @@
   position: fixed;
   top: var(--space-3);
   left: var(--space-3);
-  z-index: 20;
+  z-index: 25; /* above the open sidebar, so its close button stays visible */
   align-items: center;
   justify-content: center;
   width: 40px;
@@ -261,6 +261,19 @@
 @media (max-width: 640px) {
   .app-header {
     padding: var(--space-3) var(--space-4);
+  }
+}
+
+/* The fixed menu button (.sidebar-toggle) sits in the top-left corner on
+   narrow screens -- leave room for it so it never covers the logo or the
+   first nav group. */
+@media (max-width: 900px) {
+  .app-header {
+    padding-left: calc(var(--space-3) * 2 + 40px);
+  }
+
+  .sidebar {
+    padding-top: calc(var(--space-3) * 2 + 40px);
   }
 }
 
@@ -1156,7 +1169,50 @@ th.sortable:hover {
 }
 
 .data-source-error {
-  color: var(--danger, #dc2626);
+  color: #a66a3f;
+}
+
+  .data-source-message {
+    white-space: pre-wrap;
+  }
+
+.data-source-warning-details {
+  color: #a66a3f;
+  margin-top: 2px;
+}
+
+.data-source-warning-details summary {
+  cursor: pointer;
+}
+
+.data-source-warning-details ul {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+
+.data-source-review-summary {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.data-source-review-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.data-source-review-toggle:hover {
+  text-decoration: underline;
+}
+
+.data-source-review-details {
+  margin: 4px 0 4px 18px;
+  padding-left: 18px;
 }
 
 .account-row-inactive {
@@ -1347,4 +1403,20 @@ button.map-legend-item[aria-pressed='false'] {
   width: 100%;
   border-radius: 8px;
   border: 1px solid var(--border);
+}
+
+.next-step {
+  margin-top: 6px;
+}
+
+.prospect-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.prospect-links a {
+  color: var(--accent);
 }
