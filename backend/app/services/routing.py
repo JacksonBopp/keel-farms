@@ -202,6 +202,11 @@ def _nearest_neighbor_order(
 _PRIORITY = {"A": 0, "B": 1, None: 2, "C": 3, "D": 4}
 
 
+def day_label(work_date: date) -> str:
+    """'Mon Oct 5' -- how a route day is named everywhere it is shown."""
+    return f"{WEEKDAY_NAMES[work_date.weekday()]} {work_date.strftime('%b')} {work_date.day}"
+
+
 def _work_dates(as_of: date, planning_days: int, schedule: RepSchedule) -> list[date]:
     window = [as_of + timedelta(days=i) for i in range(planning_days)]
     dates = [d for d in window if d.weekday() in schedule.weekdays]
@@ -239,7 +244,7 @@ def _build_rep_route(
         for stop in day_ordered:
             stop["day"] = day
             stop["day_date"] = work_date.isoformat()
-            stop["day_label"] = f"{WEEKDAY_NAMES[work_date.weekday()]} {work_date.strftime('%b')} {work_date.day}"
+            stop["day_label"] = day_label(work_date)
         ordered.extend(day_ordered)
         waypoints += [(s["latitude"], s["longitude"]) for s in day_ordered] + [(HOME_BASE_LAT, HOME_BASE_LON)]
     for i, stop in enumerate(ordered, start=1):
@@ -259,6 +264,8 @@ def _build_rep_route(
         "overflow": overflow,
         "schedule": schedule.describe(),
         "capacity": capacity,
+        "stops_per_day": schedule.stops_per_day,
+        "weekdays": list(schedule.weekdays),
     }
 
 
