@@ -323,7 +323,7 @@ export function fetchWeekSuggestion(day?: string): Promise<WeekSuggestion> {
 
 export function addWeekPlanStop(
   planId: number,
-  body: { rep_id: number; account_id: number; position?: number },
+  body: { rep_id: number; account_id: number; position?: number; day_date?: string },
 ): Promise<WeekPlan> {
   return planRequest<WeekPlan>(`${plansUrl}/${planId}/stops`, 'POST', body)
 }
@@ -331,7 +331,7 @@ export function addWeekPlanStop(
 export function updateWeekPlanStop(
   planId: number,
   stopId: number,
-  body: { locked?: boolean; position?: number },
+  body: { locked?: boolean; position?: number; day_date?: string },
 ): Promise<WeekPlan> {
   return planRequest<WeekPlan>(`${plansUrl}/${planId}/stops/${stopId}`, 'PATCH', body)
 }

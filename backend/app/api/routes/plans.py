@@ -42,11 +42,15 @@ class AddStopRequest(BaseModel):
     rep_id: int
     account_id: int
     position: int | None = None
+    # The day to drive it; omitted means the rep's lightest work day.
+    day_date: date | None = None
 
 
 class UpdateStopRequest(BaseModel):
     locked: bool | None = None
     position: int | None = None
+    # Moves the stop to the end of another day in the same week.
+    day_date: date | None = None
 
 
 def _open(db: Session, day: date | None) -> dict:
@@ -116,12 +120,22 @@ def get_route_plan(plan_id: int, db: Session = Depends(get_db)) -> dict:
 
 @router.post("/plans/{plan_id}/stops")
 def add_plan_stop(plan_id: int, body: AddStopRequest, db: Session = Depends(get_db)) -> dict:
-    return _change(db, lambda: add_stop(db, plan_id, body.rep_id, body.account_id, position=body.position))
+    return _change(
+        db,
+        lambda: add_stop(
+            db, plan_id, body.rep_id, body.account_id, position=body.position, day_date=body.day_date
+        ),
+    )
 
 
 @router.patch("/plans/{plan_id}/stops/{stop_id}")
 def update_plan_stop(plan_id: int, stop_id: int, body: UpdateStopRequest, db: Session = Depends(get_db)) -> dict:
-    return _change(db, lambda: update_stop(db, plan_id, stop_id, locked=body.locked, position=body.position))
+    return _change(
+        db,
+        lambda: update_stop(
+            db, plan_id, stop_id, locked=body.locked, position=body.position, day_date=body.day_date
+        ),
+    )
 
 
 @router.delete("/plans/{plan_id}/stops/{stop_id}")

@@ -18,6 +18,7 @@ import { downloadCsv } from '../csv'
 import { REP_COLORS } from '../mapColors'
 import type {
   AccountRecommendation,
+  PlanDay,
   PlanStop,
   PlanTotals,
   PlanWeek,
@@ -41,6 +42,7 @@ type DisplayStop = SuggestedStop &
 type DisplayRoute = {
   week_start: string
   routes: Record<string, DisplayStop[]>
+  days_by_rep: Record<string, PlanDay[]>
   route_geometry: Record<string, [number, number][] | null>
   totals: { by_rep: Record<string, PlanTotals>; overall: PlanTotals }
 }
@@ -50,6 +52,47 @@ type DisplayRoute = {
 // shows as the previous day in negative UTC offsets.
 function parseDay(iso: string): Date {
   return new Date(`${iso}T00:00:00`)
+}
+
+const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function toIsoDay(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+// 'Mon Oct 5' -- the same wording the backend uses for a day that has
+// stops, so a day with none yet reads the same in the "move to" list.
+function formatDay(iso: string): string {
+  const date = parseDay(iso)
+  return `${WEEKDAY_NAMES[date.getDay()]} ${MONTH_NAMES[date.getMonth()]} ${date.getDate()}`
+}
+
+// All seven dates of the week, Monday first.
+function daysOfWeek(weekStart: string): string[] {
+  return Array.from({ length: 7 }, (_, offset) => {
+    const date = parseDay(weekStart)
+    date.setDate(date.getDate() + offset)
+    return toIsoDay(date)
+  })
+}
+
+// 'all', or one day's date. A stop with no day (an old plan) only shows
+// under 'all'.
+type DayFilter = string
+
+function matchesDay(dayDate: string | null, filter: DayFilter): boolean {
+  return filter === 'all' || dayDate === filter
+}
+
+function sumDays(days: PlanDay[]): PlanTotals {
+  return {
+    stops: days.reduce((total, day) => total + day.stops, 0),
+    miles: Math.round(days.reduce((total, day) => total + day.miles, 0) * 10) / 10,
+    est_revenue: days.reduce((total, day) => total + day.est_revenue, 0),
+  }
 }
 
 function formatWeekRange(weekStart: string, weekEnd: string): string {
@@ -102,11 +145,19 @@ function isEdited(plan: WeekPlan): boolean {
 
 // RouteMap draws RoutesByRep; every displayed stop carries what it reads.
 // Stops without coordinates can't be plotted, same as everywhere else.
-function toRoutesByRep(display: DisplayRoute, repNames: string[]): RoutesByRep {
+function toRoutesByRep(display: DisplayRoute, repNames: string[], dayFilter: DayFilter): RoutesByRep {
   const result: RoutesByRep = {}
   for (const rep of repNames) {
+    // One day picked: use that day's own road path. The whole week: the
+    // rep's full path. Either can be null, and the map then draws
+    // straight lines, starting again from Keel Farms for each day.
+    const geometry =
+      dayFilter === 'all'
+        ? display.route_geometry[rep]
+        : display.days_by_rep[rep]?.find((d) => d.day_date === dayFilter)?.route_geometry
     result[rep] = {
       stops: display.routes[rep]
+        .filter((s) => matchesDay(s.day_date, dayFilter))
         .filter((s): s is DisplayStop & { latitude: number; longitude: number } => s.latitude !== null && s.longitude !== null)
         .map((s) => ({
           account_id: s.account_id,
@@ -124,11 +175,12 @@ function toRoutesByRep(display: DisplayRoute, repNames: string[]): RoutesByRep {
           reason: s.reason,
           distance_from_previous_miles: s.distance_from_previous_miles,
           stop_order: s.stop_order,
+          day: s.day,
           effective_interval_days: null,
           override_weekday: null,
           override_weekday_enforced: false,
         })),
-      route_geometry: display.route_geometry[rep] ?? null,
+      route_geometry: geometry ?? null,
     }
   }
   return result
@@ -145,6 +197,7 @@ function changesSummary(changes: WeekPlan['changes']): string | null {
 
 type CsvRow = {
   rep: string
+  day: string
   stop_order: number
   account_name: string
   city: string
@@ -156,6 +209,7 @@ type CsvRow = {
 
 const CSV_COLUMNS: { key: keyof CsvRow; header: string }[] = [
   { key: 'rep', header: 'Rep' },
+  { key: 'day', header: 'Day' },
   { key: 'stop_order', header: 'Stop #' },
   { key: 'account_name', header: 'Account' },
   { key: 'city', header: 'City' },
@@ -165,11 +219,16 @@ const CSV_COLUMNS: { key: keyof CsvRow; header: string }[] = [
   { key: 'reason', header: 'Why' },
 ]
 
-function toCsvRows(display: DisplayRoute, repNames: string[]): CsvRow[] {
+// One row per stop, in the order a driver works: by rep, then day, then
+// the stop's number within that day.
+function toCsvRows(display: DisplayRoute, repNames: string[], dayFilter: DayFilter): CsvRow[] {
   return repNames.flatMap((rep) =>
-    display.routes[rep].map((s) => ({
+    display.routes[rep]
+      .filter((s) => matchesDay(s.day_date, dayFilter))
+      .map((s) => ({
       rep,
-      stop_order: s.stop_order,
+      day: s.day_label ?? '',
+      stop_order: s.day_stop_order,
       account_name: s.account_name,
       city: s.city,
       distance_from_previous_miles: s.distance_from_previous_miles,
@@ -182,14 +241,20 @@ function toCsvRows(display: DisplayRoute, repNames: string[]): CsvRow[] {
 
 function AddStopForm({
   candidates,
+  weekDays,
+  defaultDay,
   disabled,
   onAdd,
 }: {
   candidates: AccountRecommendation[]
+  weekDays: string[]
+  // '' = let the backend pick the rep's lightest remaining work day.
+  defaultDay: string
   disabled: boolean
-  onAdd: (accountId: number) => void
+  onAdd: (accountId: number, dayDate?: string) => void
 }) {
   const [selected, setSelected] = useState<string>('')
+  const [day, setDay] = useState<string>(defaultDay)
 
   if (candidates.length === 0) return null
 
@@ -208,11 +273,25 @@ function AddStopForm({
           </option>
         ))}
       </select>
+      <select
+        className="plan-add-stop-day"
+        value={day}
+        onChange={(e) => setDay(e.target.value)}
+        disabled={disabled}
+        aria-label="Day to add it on"
+      >
+        <option value="">Lightest day</option>
+        {weekDays.map((iso) => (
+          <option key={iso} value={iso}>
+            {formatDay(iso)}
+          </option>
+        ))}
+      </select>
       <Button
         variant="primary"
         disabled={disabled || !selected}
         onClick={() => {
-          onAdd(Number(selected))
+          onAdd(Number(selected), day || undefined)
           setSelected('')
         }}
       >
@@ -234,6 +313,7 @@ export function WeekPlanView() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [repFilter, setRepFilter] = useState<string>('all')
+  const [dayFilter, setDayFilter] = useState<DayFilter>('all')
   // null = whichever view the week opens on (see defaultView below).
   const [viewOverride, setViewOverride] = useState<'plan' | 'suggested' | null>(null)
   // Read-only until the manager chooses to edit -- keeps accidental
@@ -284,6 +364,7 @@ export function WeekPlanView() {
     setActionError(null)
     setEditing(false)
     setViewOverride(null)
+    setDayFilter('all')
     fetchWeek(requestId, day)
   }
 
@@ -328,13 +409,17 @@ export function WeekPlanView() {
     applyEdit((id) => updateWeekPlanStop(id, stop.stop_id, { position: stop.stop_order + direction }))
   }
 
-  function addStop(repName: string, accountId: number) {
+  function moveStopToDay(stop: PlanStop, dayDate: string) {
+    applyEdit((id) => updateWeekPlanStop(id, stop.stop_id, { day_date: dayDate }))
+  }
+
+  function addStop(repName: string, accountId: number, dayDate?: string) {
     const rep = reps.find((r) => r.name === repName)
     if (!rep) {
       setActionError(`Couldn't find rep ${repName}`)
       return
     }
-    applyEdit((id) => addWeekPlanStop(id, { rep_id: rep.id, account_id: accountId }))
+    applyEdit((id) => addWeekPlanStop(id, { rep_id: rep.id, account_id: accountId, day_date: dayDate }))
   }
 
   const currentWeek = weeks.find((w) => w.is_current)
@@ -352,7 +437,22 @@ export function WeekPlanView() {
 
   const repsByName = new Map(reps.map((r) => [r.name, r]))
   const allRepNames = display ? Object.keys(display.routes).sort() : []
-  const repNames = repFilter === 'all' ? allRepNames : allRepNames.filter((r) => r === repFilter)
+  const filteredReps = repFilter === 'all' ? allRepNames : allRepNames.filter((r) => r === repFilter)
+  // The days to offer: every day one of the reps on screen has stops.
+  const dayOptions = display
+    ? [...new Set(filteredReps.flatMap((r) => (display.days_by_rep[r] ?? []).map((d) => d.day_date)))]
+        .filter((d): d is string => d !== null)
+        .sort()
+    : []
+  // A day picked for one rep or week may not exist for the next one.
+  const activeDay: DayFilter = dayOptions.includes(dayFilter) ? dayFilter : 'all'
+  const daysFor = (rep: string): PlanDay[] =>
+    (display?.days_by_rep[rep] ?? []).filter((d) => matchesDay(d.day_date, activeDay))
+  // With one day picked, a rep who isn't driving that day drops out.
+  const repNames = activeDay === 'all' ? filteredReps : filteredReps.filter((r) => daysFor(r).length > 0)
+  const shownTotals = sumDays(repNames.flatMap(daysFor))
+  const weekDays = plan ? daysOfWeek(plan.week_start) : []
+  const todayIso = toIsoDay(new Date())
   const planStops = plan ? Object.values(plan.routes).flat() : []
   const visitedCount = planStops.filter((s) => s.visited_this_week).length
   const noLongerDueCount = planStops.filter((s) => s.no_longer_due).length
@@ -369,8 +469,8 @@ export function WeekPlanView() {
       className="export-button"
       onClick={() =>
         downloadCsv(
-          `keel-farms-${view === 'plan' ? 'plan' : 'suggested-route'}-${plan.week_start}.csv`,
-          toCsvRows(display, repNames),
+          `keel-farms-${view === 'plan' ? 'plan' : 'suggested-route'}-${activeDay === 'all' ? plan.week_start : activeDay}.csv`,
+          toCsvRows(display, repNames, activeDay),
           CSV_COLUMNS,
         )
       }
@@ -507,15 +607,29 @@ export function WeekPlanView() {
             ))}
           </div>
 
+          {dayOptions.length > 0 && (
+            <div className="rep-pills day-pills" role="group" aria-label="Day">
+              <button className={activeDay === 'all' ? 'pill-active' : ''} onClick={() => setDayFilter('all')}>
+                All days
+              </button>
+              {dayOptions.map((iso) => (
+                <button key={iso} className={activeDay === iso ? 'pill-active' : ''} onClick={() => setDayFilter(iso)}>
+                  {formatDay(iso)}
+                  {iso === todayIso && ' (today)'}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="plan-summary">
             <div className="plan-summary-stat">
-              <strong>{display.totals.overall.stops}</strong> stops
+              <strong>{shownTotals.stops}</strong> stops
             </div>
             <div className="plan-summary-stat">
-              <strong>{display.totals.overall.miles}</strong> mi
+              <strong>{shownTotals.miles}</strong> mi
             </div>
             <div className="plan-summary-stat">
-              est. <strong>{formatMoney(display.totals.overall.est_revenue)}</strong>
+              est. <strong>{formatMoney(shownTotals.est_revenue)}</strong>
             </div>
             <div className="plan-summary-meta">
               {view === 'suggested' ? (
@@ -585,26 +699,48 @@ export function WeekPlanView() {
                   </span>
                 ))}
               </div>
-              <RouteMap routes={toRoutesByRep(display, repNames)} />
+              <RouteMap routes={toRoutesByRep(display, repNames, activeDay)} />
             </>
           )}
 
           <div className="route-columns">
             {repNames.map((repName) => {
-              const stops = display.routes[repName]
-              const totals = display.totals.by_rep[repName]
+              const repDays = daysFor(repName)
+              const totals = sumDays(repDays)
               const tenure = repsByName.get(repName)?.tenure_label
               return (
                 <div key={repName} className="route-card">
                   <h2>
-                    {repName} <span className="route-count">({stops.length} stops)</span>
+                    {repName} <span className="route-count">({totals.stops} stops)</span>
                   </h2>
-                  {totals && (
-                    <div className="route-rep-totals">
-                      {totals.miles} mi · est. {formatMoney(totals.est_revenue)}
+                  <div className="route-rep-totals">
+                    {totals.miles} mi · est. {formatMoney(totals.est_revenue)}
+                    {activeDay === 'all' && repDays.length > 0 && ` · ${repDays.length} ${repDays.length === 1 ? 'day' : 'days'}`}
+                  </div>
+                  {tenure && <div className="route-rep-tenure">With company: {tenure}</div>}
+                  {repDays.map((day) => {
+                    const stops = display.routes[repName].filter((s) => s.day_date === day.day_date)
+                    return (
+                  <section key={day.day_date ?? 'no-day'} className="route-day" aria-label={`${repName}, ${day.day_label ?? 'no day set'}`}>
+                  <h3 className="route-day-header">
+                    <span className="route-day-name">
+                      {day.day_label ?? 'No day set'}
+                      {day.day_date === todayIso && <span className="route-day-today">Today</span>}
+                    </span>
+                    <span className="route-day-totals">
+                      {day.stops} {day.stops === 1 ? 'stop' : 'stops'} · {day.miles} mi · est. {formatMoney(day.est_revenue)}
+                    </span>
+                  </h3>
+                  {(day.stops > day.usual_max_stops || !day.is_usual_work_day) && (
+                    <div className="plan-stop-badges route-day-flags">
+                      {day.stops > day.usual_max_stops && (
+                        <span className="plan-badge plan-badge-warn">
+                          Heavy day: usually up to {day.usual_max_stops} stops
+                        </span>
+                      )}
+                      {!day.is_usual_work_day && <span className="plan-badge plan-badge-warn">Not a usual work day</span>}
                     </div>
                   )}
-                  {tenure && <div className="route-rep-tenure">With company: {tenure}</div>}
                   <ol className="route-list">
                     {stops.map((stop) => {
                       const due = dueLabel(stop, display.week_start)
@@ -638,7 +774,10 @@ export function WeekPlanView() {
                           {isEditing && stop.stop_id !== undefined && (
                             <PlanStopActions
                               stop={stop as PlanStop}
-                              isLast={stop.stop_order === stops.length}
+                              isFirst={stop.day_stop_order === 1}
+                              isLast={stop.day_stop_order === stops.length}
+                              otherDays={weekDays.filter((iso) => iso !== stop.day_date)}
+                              onMoveToDay={moveStopToDay}
                               busy={busy}
                               onToggleLock={(s) =>
                                 applyEdit((id) => updateWeekPlanStop(id, s.stop_id, { locked: !s.locked }))
@@ -651,11 +790,17 @@ export function WeekPlanView() {
                       )
                     })}
                   </ol>
+                  </section>
+                    )
+                  })}
                   {isEditing && (
                     <AddStopForm
+                      key={activeDay}
                       candidates={addCandidates}
+                      weekDays={weekDays}
+                      defaultDay={activeDay === 'all' ? '' : activeDay}
                       disabled={busy}
-                      onAdd={(accountId) => addStop(repName, accountId)}
+                      onAdd={(accountId, dayDate) => addStop(repName, accountId, dayDate)}
                     />
                   )}
                 </div>
@@ -693,17 +838,25 @@ export function WeekPlanView() {
 
 function PlanStopActions({
   stop,
+  isFirst,
   isLast,
+  otherDays,
   busy,
   onToggleLock,
   onMove,
+  onMoveToDay,
   onRemove,
 }: {
   stop: PlanStop
+  // First / last stop of its day: Up and Down reorder within the day, and
+  // the day list is how a stop changes days.
+  isFirst: boolean
   isLast: boolean
+  otherDays: string[]
   busy: boolean
   onToggleLock: (stop: PlanStop) => void
   onMove: (stop: PlanStop, direction: -1 | 1) => void
+  onMoveToDay: (stop: PlanStop, dayDate: string) => void
   onRemove: (stop: PlanStop) => void
 }) {
   return (
@@ -715,7 +868,7 @@ function PlanStopActions({
         variant="ghost"
         className="btn-compact"
         onClick={() => onMove(stop, -1)}
-        disabled={busy || stop.stop_order === 1}
+        disabled={busy || isFirst}
         aria-label={`Move ${stop.account_name} up`}
       >
         <Icon name="chevron-up" /> Up
@@ -729,6 +882,20 @@ function PlanStopActions({
       >
         <Icon name="chevron-down" /> Down
       </Button>
+      <select
+        className="plan-stop-day-select"
+        value=""
+        onChange={(e) => e.target.value && onMoveToDay(stop, e.target.value)}
+        disabled={busy}
+        aria-label={`Move ${stop.account_name} to another day`}
+      >
+        <option value="">Move to...</option>
+        {otherDays.map((iso) => (
+          <option key={iso} value={iso}>
+            {formatDay(iso)}
+          </option>
+        ))}
+      </select>
       <ConfirmButton
         className="btn-compact"
         confirmLabel="Confirm remove?"

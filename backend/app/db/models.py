@@ -275,6 +275,14 @@ class RoutePlanStop(Base):
     # manager added) -- lets the plan report what changed without
     # recomputing a suggestion that may itself have moved since.
     original_stop_order: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The day of the week the stop is driven on. Drivers work from a daily
+    # route, so a rep's week is a set of day trips, each starting at Keel
+    # Farms. Null only on plans saved before days were stored.
+    day_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # The day the original suggestion put it on (None for stops a manager
+    # added), so the plan can tell a stop moved to another day from one
+    # that only shifted because something else moved.
+    original_day_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     plan: Mapped["RoutePlan"] = relationship(back_populates="stops")
     rep: Mapped["Rep"] = relationship()

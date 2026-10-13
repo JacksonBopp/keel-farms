@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.models import Account
@@ -202,6 +202,11 @@ def _nearest_neighbor_order(
 _PRIORITY = {"A": 0, "B": 1, None: 2, "C": 3, "D": 4}
 
 
+def day_label(work_date: date) -> str:
+    """'Mon Oct 5' -- how a route day is named everywhere it is shown."""
+    return f"{WEEKDAY_NAMES[work_date.weekday()]} {work_date.strftime('%b')} {work_date.day}"
+
+
 def _work_dates(as_of: date, planning_days: int, schedule: RepSchedule) -> list[date]:
     window = [as_of + timedelta(days=i) for i in range(planning_days)]
     dates = [d for d in window if d.weekday() in schedule.weekdays]
@@ -239,7 +244,7 @@ def _build_rep_route(
         for stop in day_ordered:
             stop["day"] = day
             stop["day_date"] = work_date.isoformat()
-            stop["day_label"] = f"{WEEKDAY_NAMES[work_date.weekday()]} {work_date.strftime('%b')} {work_date.day}"
+            stop["day_label"] = day_label(work_date)
         ordered.extend(day_ordered)
         waypoints += [(s["latitude"], s["longitude"]) for s in day_ordered] + [(HOME_BASE_LAT, HOME_BASE_LON)]
     for i, stop in enumerate(ordered, start=1):
@@ -259,6 +264,8 @@ def _build_rep_route(
         "overflow": overflow,
         "schedule": schedule.describe(),
         "capacity": capacity,
+        "stops_per_day": schedule.stops_per_day,
+        "weekdays": list(schedule.weekdays),
     }
 
 
@@ -345,13 +352,19 @@ def _due_stop(
 
 
 def due_stops_by_account(
-    db: Session, as_of: date, planned_visits: dict[int, date] | None = None
+    db: Session,
+    as_of: date,
+    planned_visits: dict[int, date] | None = None,
+    recommendations: list[dict] | None = None,
 ) -> dict[int, dict]:
     """Due information for every routable account with a standing
     schedule, keyed by account id -- whether or not it falls inside any
     particular window. generate_routes() filters this to a window; a
     saved route plan (manager_control.py) also uses it to label its stops
     and flag accounts that have come due since the plan was made.
+
+    A caller that already has recommend_daily_assignments() for the same
+    `as_of` can pass it as `recommendations` to avoid computing it twice.
     """
     planned_visits = planned_visits or {}
     # Recommendation categories are computed from the trailing 90-day
@@ -359,22 +372,28 @@ def due_stops_by_account(
     # but may still be "due" below based on their full visit history --
     # that's intentional, since a long-neglected account still needs a
     # routing decision even though there's no recent data to rank it on.
-    recommendations = {r["account_id"]: r for r in recommend_daily_assignments(db, as_of=as_of)}
+    if recommendations is None:
+        recommendations = recommend_daily_assignments(db, as_of=as_of)
+    recommendation_by_account = {r["account_id"]: r for r in recommendations}
     # Grades cover every account regardless of the 90-day recommendation
     # window, so a long-quiet account still gets a routing decision.
     grades = grade_all_accounts(db, as_of)
     # Accounts without a resolved address (real imported data pending
     # geocoding -- see import_mobisoft.py) can't be routed to or plotted;
     # they still show up in the Accounts/Performance tables, just not here.
-    accounts = [
-        a
-        for a in db.execute(select(Account).where(Account.is_active)).scalars().all()
-        if a.latitude is not None and a.longitude is not None
-    ]
+    # Visits and reps loaded up front: _due_stop reads both for every
+    # account, and one lazy query each is what made the Routes page slow.
+    # Inactive accounts (Manage Accounts tab) are never routed.
+    query = (
+        select(Account)
+        .where(Account.is_active)
+        .options(selectinload(Account.visits), selectinload(Account.rep))
+    )
+    accounts = [a for a in db.execute(query).scalars().all() if a.latitude is not None and a.longitude is not None]
 
     result: dict[int, dict] = {}
     for account in accounts:
-        rec = recommendations.get(account.id)
+        rec = recommendation_by_account.get(account.id)
         stop = _due_stop(
             account, rec["recommendation"] if rec else None, grades[account.id], as_of, planned_visits.get(account.id)
         )
@@ -388,6 +407,7 @@ def generate_routes(
     as_of: date | None = None,
     planning_days: int = 7,
     planned_visits: dict[int, date] | None = None,
+    recommendations: list[dict] | None = None,
 ) -> dict[str, dict]:
     """Accounts whose next scheduled visit falls within the upcoming
     planning window (default 7 days), matching the sponsor's "generate
@@ -410,7 +430,7 @@ def generate_routes(
     schedule_by_rep: dict[str, RepSchedule] = {}
 
     routes: dict[str, list[dict]] = {}
-    for stop in due_stops_by_account(db, as_of, planned_visits).values():
+    for stop in due_stops_by_account(db, as_of, planned_visits, recommendations).values():
         if stop["due_date"] > planning_end:
             continue
         rep_name = stop.pop("rep_name")

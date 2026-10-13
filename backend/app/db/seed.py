@@ -12,6 +12,7 @@ Run with: python -m app.db.seed
 
 import math
 import random
+from collections import Counter
 from datetime import date, timedelta
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON, HOME_BASE_RADIUS_MILES
@@ -175,6 +176,8 @@ def performance_tier(account: Account) -> dict:
 def make_visits(accounts: list[Account]) -> list[Visit]:
     visits = []
     start = TODAY - timedelta(weeks=WEEKS_OF_HISTORY)
+    first_monday = start - timedelta(days=start.weekday())
+    accounts_seen_by_rep: Counter[str] = Counter()
 
     for account in accounts:
         tier = performance_tier(account)
@@ -184,7 +187,13 @@ def make_visits(accounts: list[Account]) -> list[Visit]:
         # less per stop); sales/upsell accounts less often but bigger.
         visit_interval_weeks = 1 if not is_sales_rep else 2
 
-        visit_date = start
+        # Each rep works Monday-Friday, so their accounts are spread over
+        # the week (and a bi-weekly rep's over alternating weeks). Starting
+        # every account on the same date put all check-ins on one weekday,
+        # which made each rep look like they work one very long day a week.
+        position = accounts_seen_by_rep[account.rep.name]
+        accounts_seen_by_rep[account.rep.name] += 1
+        visit_date = first_monday + timedelta(days=position % 5, weeks=(position // 5) % visit_interval_weeks)
         while visit_date <= TODAY:
             zero_sale = random.random() < tier["zero_rate"]
             multiplier = seasonality_multiplier(visit_date, near_plant_city)

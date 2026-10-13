@@ -111,10 +111,11 @@ def grade_account(account: Account, as_of: date, last_year_sales: float | None) 
         }.get(grade, "Review")
         frequency = snapshot.source_service_frequency or "Visit now"
         lowered = frequency.lower()
-        if "weekly" in lowered:
-            interval = 7
-        elif "bi-weekly" in lowered or "biweekly" in lowered:
+        # Checked before "weekly", which "bi-weekly" also contains.
+        if "bi-weekly" in lowered or "biweekly" in lowered:
             interval = 14
+        elif "weekly" in lowered:
+            interval = 7
         elif "monthly" in lowered:
             interval = 30
         elif "3 weeks" in lowered:

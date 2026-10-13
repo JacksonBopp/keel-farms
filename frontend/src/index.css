@@ -1420,3 +1420,77 @@ button.map-legend-item[aria-pressed='false'] {
 .prospect-links a {
   color: var(--accent);
 }
+
+/* Daily routes (Routes tab): each rep's week is a set of day trips. */
+.day-pills {
+  margin-top: -4px;
+}
+
+.route-day {
+  margin-top: 16px;
+}
+
+.route-day:first-of-type {
+  margin-top: 4px;
+}
+
+.route-day-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  font-size: 14px;
+}
+
+.route-day-name {
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.route-day-today {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.route-day-totals {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text);
+}
+
+.route-day-flags {
+  margin: -2px 0 8px;
+}
+
+/* "Move to..." in a stop's edit row: sized like the compact buttons. */
+.plan-stop-day-select {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.plan-stop-day-select:hover:not(:disabled) {
+  border-color: var(--accent-border);
+}
+
+/* The day picker beside the account list only needs room for a day name. */
+.plan-add-stop select.plan-add-stop-day {
+  flex: 0 0 auto;
+  width: auto;
+}

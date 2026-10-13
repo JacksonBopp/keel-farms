@@ -2,13 +2,14 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import Base
 from app.db.models import Account, AccountType, PlanStatus, Rep, RepRole, RoutePlan, Visit
 from app.services import manager_control
+from app.services.distance import haversine_miles
 from app.services.manager_control import (
     PastWeekError,
     PlanApprovedError,
@@ -188,6 +189,74 @@ def test_suggest_week_only_covers_this_week_and_the_weeks_ahead(db_session, rep)
         suggest_week(db_session, WEEK_START - timedelta(days=1))
     with pytest.raises(WeekOutOfRangeError):
         suggest_week(db_session, WEEK_START + timedelta(weeks=3))
+
+
+def test_open_week_survives_another_request_opening_the_same_week_first(tmp_path):
+    # Two requests for a week nobody has opened yet: both see "no plan",
+    # then the second one's insert hits the unique week_start.
+    engine = create_engine(f"sqlite:///{tmp_path / 'race.db'}")
+    Base.metadata.create_all(engine)
+    make_session = sessionmaker(bind=engine)
+    db, rival = make_session(), make_session()
+    try:
+        test_rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+        db.add(test_rep)
+        db.flush()
+        _make_account(db, test_rep, "Account A")
+
+        real_flush = db.flush
+
+        def flush_after_the_rival_commits(*args, **kwargs):
+            # Autoflush also lands here; wait for the flush that inserts the plan.
+            if not any(isinstance(obj, RoutePlan) for obj in db.new):
+                return real_flush(*args, **kwargs)
+            db.flush = real_flush
+            now = manager_control._now()
+            rival.add(
+                RoutePlan(week_start=WEEK_START, as_of=WEEK_START, status=PlanStatus.DRAFT, created_at=now, updated_at=now)
+            )
+            rival.commit()
+            return real_flush(*args, **kwargs)
+
+        db.flush = flush_after_the_rival_commits
+
+        plan = open_week(db)
+
+        assert plan.week_start == WEEK_START
+        assert db.scalar(select(func.count()).select_from(RoutePlan)) == 1
+    finally:
+        db.close()
+        rival.close()
+        engine.dispose()
+
+
+def _queries_to_reopen_a_week(account_count: int) -> int:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    try:
+        test_rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+        db.add(test_rep)
+        db.flush()
+        for i in range(account_count):
+            _make_account(db, test_rep, f"Account {i}", lat=HOME_BASE_LAT + 0.01 * i)
+        open_week(db)
+        db.expire_all()
+
+        statements: list[str] = []
+        event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+        body = serialize_plan(db, open_week(db))
+        assert len(body["routes"]["Test Rep"]) == account_count
+        return len(statements)
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_reopening_a_week_does_not_query_once_per_stop():
+    # The Routes page was slow because every stop cost several queries;
+    # the count has to stay flat as a route grows.
+    assert _queries_to_reopen_a_week(12) == _queries_to_reopen_a_week(3)
 
 
 def test_get_plan_raises_when_missing(db_session):
@@ -519,7 +588,8 @@ def test_serialize_plan_reports_what_changed_and_removed_stops(db_session, rep):
     add_stop(db_session, plan.id, rep.id, extra.id)
     body = serialize_plan(db_session, plan)
 
-    assert body["changes"] == {"added": 1, "removed": 1, "moved": 2}
+    # One stop was moved (B ahead of A); A only shifted because of it.
+    assert body["changes"] == {"added": 1, "removed": 1, "moved": 1}
     assert [s["account_id"] for s in body["removed_stops"]] == [account_c.id]
     assert next(s for s in body["routes"]["Test Rep"] if s["account_id"] == extra.id)["manually_added"] is True
 
@@ -584,3 +654,189 @@ def test_serialize_plan_uses_osrm_road_distances_and_geometry_when_available(db_
     assert [s["distance_from_previous_miles"] for s in body["routes"]["Test Rep"]] == [1.5, 2.2]
     assert body["route_geometry"]["Test Rep"] == [[28.0, -82.1], [28.01, -82.1], [28.02, -82.1]]
     assert body["totals"]["by_rep"]["Test Rep"]["miles"] == 3.8
+
+
+# --- Daily routes ----------------------------------------------------------
+# Drivers work from a daily route, so a rep's week is stored and returned
+# as day trips. Twelve due accounts on the default schedule (10 stops a
+# day, Monday-Friday) need two days, Monday and Tuesday; how many land on
+# each is up to the route engine, so the tests read it from the plan.
+
+MONDAY, TUESDAY, WEDNESDAY, FRIDAY = (WEEK_START + timedelta(days=n) for n in (0, 1, 2, 4))
+
+
+def _two_day_plan(db, rep):
+    for i in range(12):
+        _make_account(db, rep, f"Account {i:02d}", lat=HOME_BASE_LAT + 0.01 * (i + 1))
+    return open_week(db)
+
+
+def _by_day(plan):
+    days: dict[date, list] = {}
+    for stop in _active(plan):
+        days.setdefault(stop.day_date, []).append(stop)
+    return days
+
+
+def test_open_week_gives_every_stop_a_day_and_numbers_the_week_day_by_day(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+
+    days = _by_day(plan)
+    assert list(days) == [MONDAY, TUESDAY]
+    assert sum(len(stops) for stops in days.values()) == 12
+    assert max(len(stops) for stops in days.values()) <= 10
+    # stop_order runs through Monday before Tuesday starts.
+    assert [s.day_date for s in _active(plan)] == [MONDAY] * len(days[MONDAY]) + [TUESDAY] * len(days[TUESDAY])
+
+
+def test_serialize_plan_returns_each_day_with_its_own_numbering_and_totals(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    on_monday, on_tuesday = (len(stops) for stops in _by_day(plan).values())
+
+    body = serialize_plan(db_session, plan)
+
+    stops = body["routes"]["Test Rep"]
+    assert [s["day_label"] for s in stops] == ["Mon Aug 31"] * on_monday + ["Tue Sep 1"] * on_tuesday
+    assert [s["day_stop_order"] for s in stops] == [*range(1, on_monday + 1), *range(1, on_tuesday + 1)]
+    assert [s["day"] for s in stops] == [1] * on_monday + [2] * on_tuesday
+
+    monday, tuesday = body["days_by_rep"]["Test Rep"]
+    assert (monday["day_date"], monday["stops"]) == (MONDAY.isoformat(), on_monday)
+    assert (tuesday["day_date"], tuesday["stops"]) == (TUESDAY.isoformat(), on_tuesday)
+    assert monday["usual_max_stops"] == 10
+    assert monday["is_usual_work_day"] is True
+    # Every day starts from Keel Farms, so Tuesday's first leg is measured
+    # from home rather than from Monday's last stop.
+    first_tuesday = stops[on_monday]
+    assert first_tuesday["distance_from_previous_miles"] == pytest.approx(
+        haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, first_tuesday["latitude"], first_tuesday["longitude"]),
+        abs=0.05,
+    )
+    totals = body["totals"]["by_rep"]["Test Rep"]
+    assert totals["miles"] == pytest.approx(monday["miles"] + tuesday["miles"], abs=0.11)
+    assert totals["stops"] == 12
+
+
+def test_suggest_week_is_grouped_by_day_the_same_way(db_session, rep):
+    for i in range(12):
+        _make_account(db_session, rep, f"Account {i:02d}", lat=HOME_BASE_LAT + 0.01 * (i + 1))
+
+    suggestion = suggest_week(db_session)
+
+    monday, tuesday = suggestion["days_by_rep"]["Test Rep"]
+    assert (monday["day_label"], tuesday["day_label"]) == ("Mon Aug 31", "Tue Sep 1")
+    assert monday["stops"] + tuesday["stops"] == 12
+    stops = suggestion["routes"]["Test Rep"]
+    assert [s["day_stop_order"] for s in stops] == [*range(1, monday["stops"] + 1), *range(1, tuesday["stops"] + 1)]
+
+
+def test_moving_a_stop_to_another_day_puts_it_at_the_end_of_that_day(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    on_monday, on_tuesday = (len(stops) for stops in _by_day(plan).values())
+    moved = _by_day(plan)[MONDAY][0]
+
+    plan = update_stop(db_session, plan.id, moved.id, day_date=TUESDAY)
+
+    days = _by_day(plan)
+    assert [len(days[MONDAY]), len(days[TUESDAY])] == [on_monday - 1, on_tuesday + 1]
+    assert days[TUESDAY][-1].id == moved.id
+    assert [s.stop_order for s in _active(plan)] == list(range(1, 13))
+
+
+def test_a_stop_can_be_moved_to_a_day_with_no_stops_yet(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    moved = _by_day(plan)[MONDAY][0]
+
+    plan = update_stop(db_session, plan.id, moved.id, day_date=FRIDAY)
+
+    assert [s.id for s in _by_day(plan)[FRIDAY]] == [moved.id]
+    labels = [d["day_label"] for d in serialize_plan(db_session, plan)["days_by_rep"]["Test Rep"]]
+    assert labels == ["Mon Aug 31", "Tue Sep 1", "Fri Sep 4"]
+
+
+def test_a_stop_cannot_be_moved_outside_the_week_of_its_plan(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    stop = _active(plan)[0]
+
+    with pytest.raises(ValueError, match="outside this plan's week"):
+        update_stop(db_session, plan.id, stop.id, day_date=WEEK_START + timedelta(days=7))
+
+
+def test_moving_a_stop_up_or_down_within_a_day_keeps_its_day(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    tuesday_before = _by_day(plan)[TUESDAY]
+    first, second = tuesday_before[:2]
+
+    # Positions count through the whole week, so the first stop on
+    # Tuesday sits right after the last one on Monday.
+    plan = update_stop(db_session, plan.id, second.id, position=first.stop_order)
+
+    tuesday = _by_day(plan)[TUESDAY]
+    assert [tuesday[0].id, tuesday[1].id] == [second.id, first.id]
+    assert len(tuesday) == len(tuesday_before)
+
+
+def test_an_added_stop_goes_on_the_chosen_day(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    on_tuesday = len(_by_day(plan)[TUESDAY])
+    extra = _make_account(db_session, rep, "Extra", lat=HOME_BASE_LAT + 0.2, days_ago=2)
+
+    plan = add_stop(db_session, plan.id, rep.id, extra.id, day_date=TUESDAY)
+
+    tuesday = _by_day(plan)[TUESDAY]
+    assert tuesday[-1].account_id == extra.id
+    assert len(tuesday) == on_tuesday + 1
+
+
+def test_an_added_stop_defaults_to_the_lightest_remaining_work_day(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    extra = _make_account(db_session, rep, "Extra", lat=HOME_BASE_LAT + 0.2, days_ago=2)
+
+    plan = add_stop(db_session, plan.id, rep.id, extra.id)
+
+    # Today is Thursday: Monday-Wednesday are gone, Thursday is empty.
+    added = next(s for s in _active(plan) if s.account_id == extra.id)
+    assert added.day_date == TODAY
+
+
+def test_a_restored_stop_returns_to_the_day_it_was_on(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    monday_before = _by_day(plan)[MONDAY]
+    stop = monday_before[0]
+    remove_stop(db_session, plan.id, stop.id)
+
+    plan = restore_stop(db_session, plan.id, stop.id)
+
+    monday = _by_day(plan)[MONDAY]
+    assert monday[-1].id == stop.id
+    assert len(monday) == len(monday_before)
+
+
+def test_reoptimize_reorders_within_each_day_and_never_moves_a_stop_to_another_day(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    before = {s.id: s.day_date for s in _active(plan)}
+    # Scramble Tuesday so there is something to re-order.
+    tuesday = _by_day(plan)[TUESDAY]
+    update_stop(db_session, plan.id, tuesday[-1].id, position=tuesday[0].stop_order)
+
+    plan = reoptimize_plan(db_session, plan.id)
+
+    assert {s.id: s.day_date for s in _active(plan)} == before
+    assert [s.stop_order for s in _active(plan)] == list(range(1, 13))
+
+
+def test_moving_one_stop_counts_as_one_move_however_many_others_shift(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    monday, tuesday = _by_day(plan).values()
+
+    # To another day: everything after it on Monday shifts up a place.
+    update_stop(db_session, plan.id, monday[0].id, day_date=TUESDAY)
+    assert serialize_plan(db_session, plan)["changes"]["moved"] == 1
+
+    # And the last stop of a long day to the front of that day.
+    update_stop(db_session, plan.id, tuesday[-1].id, position=tuesday[0].stop_order)
+    assert serialize_plan(db_session, plan)["changes"]["moved"] == 2
+
+    reset_plan(db_session, plan.id)
+    assert serialize_plan(db_session, plan)["changes"]["moved"] == 0
+

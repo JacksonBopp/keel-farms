@@ -76,6 +76,14 @@ export type RoutePlanDetail = {
 // The full weekly plan the backend returns (manager_control.serialize_plan).
 // RoutePlanStop/RoutePlanDetail above are the subset the old Plan tab reads.
 export type PlanStop = RoutePlanStop & {
+  // Drivers work from a daily route: each stop belongs to one day of the
+  // week. `day` numbers the rep's days 1, 2, 3...; `day_stop_order` is the
+  // stop's place within its day (`stop_order` is its place in the week).
+  // The date and label are null only on plans saved before days existed.
+  day: number
+  day_date: string | null
+  day_label: string | null
+  day_stop_order: number
   distance_from_previous_miles: number
   due_date: string | null
   reason: string
@@ -90,6 +98,21 @@ export type PlanTotals = {
   stops: number
   miles: number
   est_revenue: number
+}
+
+// One rep's day: what is shown above that day's stops.
+export type PlanDay = PlanTotals & {
+  day: number
+  day_date: string | null
+  day_label: string | null
+  // From the rep's own check-in history, so the page can flag a day that
+  // has been loaded past what the rep normally does, or a day they are
+  // usually off.
+  usual_max_stops: number
+  is_usual_work_day: boolean
+  // Road path for just this day; null when OSRM wasn't reachable, and
+  // always null on the live suggestion.
+  route_geometry: [number, number][] | null
 }
 
 export type RemovedPlanStop = {
@@ -119,6 +142,7 @@ export type WeekPlan = Omit<RoutePlanDetail, 'routes'> & {
   editable: boolean
   updated_at: string
   routes: Record<string, PlanStop[]>
+  days_by_rep: Record<string, PlanDay[]>
   // Road-following path per rep, as [lat, lon] pairs -- null when OSRM
   // wasn't reachable, in which case the map draws straight lines.
   route_geometry: Record<string, [number, number][] | null>
@@ -139,6 +163,10 @@ export type SuggestedStop = Pick<
   | 'latitude'
   | 'longitude'
   | 'stop_order'
+  | 'day'
+  | 'day_date'
+  | 'day_label'
+  | 'day_stop_order'
   | 'distance_from_previous_miles'
   | 'due_date'
   | 'reason'
@@ -150,6 +178,7 @@ export type WeekSuggestion = {
   week_start: string
   week_end: string
   routes: Record<string, SuggestedStop[]>
+  days_by_rep: Record<string, PlanDay[]>
   route_geometry: Record<string, [number, number][] | null>
   totals: { by_rep: Record<string, PlanTotals>; overall: PlanTotals }
 }
