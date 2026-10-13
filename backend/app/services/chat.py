@@ -28,6 +28,8 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.services.assistant_reference import build_reference
+from app.services.grading import GRADE_ORDER
 from app.services.prospecting import score_prospects
 from app.services.recommendation import recommend_daily_assignments
 from app.services.routing import generate_routes
@@ -60,12 +62,19 @@ def _build_context(
     total_stops_due = sum(len(route["stops"]) for route in routes.values())
     high_potential = [p for p in prospects if p["tier"] == "high_potential"]
 
+    # The reference explains what each grade means; this is the only
+    # place the model learns how many accounts are in each.
+    by_grade = ", ".join(
+        f"{letter}: {sum(1 for r in recommendations if r['grade'] == letter)}" for letter in GRADE_ORDER
+    )
+
     scope_line = f"Scope: {rep_filter} only" if rep_filter else "Scope: all reps"
     lines = [
         scope_line,
         f"Time window for account performance: last {lookback_days} days",
         f"Planning window for stops due: next {planning_days} days",
         f"Total active accounts in scope: {len(recommendations)}",
+        f"Accounts by grade: {by_grade}",
         f"Accounts flagged for review or on-demand only (chronic zero-sale): {len(needs_attention)}",
         f"Accounts recommended for increased visit frequency: {len(increase)}",
         f"Total stops due across reps in scope in the upcoming planning window: {total_stops_due}",
@@ -111,10 +120,16 @@ def generate_summary(
     )
     question = question or DEFAULT_QUESTION
 
+    # REFERENCE is standing background (what a grade or a status means);
+    # DATA is this moment's numbers. Keeping them apart, and saying which
+    # one numbers come from, stops the model quoting a rule's threshold as
+    # if it were a result.
     prompt = (
         "You are a helpful assistant for a small wine distributor's sales/delivery "
-        "management dashboard. Answer using ONLY the data below -- do not invent "
-        "numbers, accounts, or names that aren't listed here.\n\n"
+        "management dashboard. REFERENCE explains the dashboard's terms and rules. "
+        "DATA is the current situation. Take every count, account and name from DATA "
+        "ONLY -- do not invent numbers, accounts, or names that aren't listed there.\n\n"
+        f"REFERENCE:\n{build_reference()}\n\n"
         f"DATA:\n{context}\n\n"
         f"QUESTION: {question}\n\nANSWER:"
     )
