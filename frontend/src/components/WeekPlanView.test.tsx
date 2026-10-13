@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -18,7 +18,7 @@ import {
 } from '../api'
 import { downloadCsv } from '../csv'
 import { leafletMock } from '../test/leafletMock'
-import type { PlanStop, PlanWeek, SuggestedStop, WeekPlan, WeekSuggestion } from '../types'
+import type { PlanDay, PlanStop, PlanWeek, SuggestedStop, WeekPlan, WeekSuggestion } from '../types'
 import { WeekPlanView } from './WeekPlanView'
 
 vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
@@ -50,6 +50,10 @@ function stop(overrides: Partial<PlanStop>): PlanStop {
     latitude: 28.1,
     longitude: -82.2,
     stop_order: 1,
+    day: 1,
+    day_date: '2026-10-05',
+    day_label: 'Mon Oct 5',
+    day_stop_order: 1,
     locked: false,
     manually_added: false,
     distance_from_previous_miles: 4.2,
@@ -70,6 +74,10 @@ function suggestedStop(overrides: Partial<SuggestedStop>): SuggestedStop {
     latitude: 28.1,
     longitude: -82.2,
     stop_order: 1,
+    day: 1,
+    day_date: '2026-10-05',
+    day_label: 'Mon Oct 5',
+    day_stop_order: 1,
     distance_from_previous_miles: 3.1,
     due_date: '2026-10-07',
     reason: 'Coming due in 2 days.',
@@ -78,11 +86,38 @@ function suggestedStop(overrides: Partial<SuggestedStop>): SuggestedStop {
   }
 }
 
+// The per-day summaries the backend sends alongside the stops, worked out
+// from the stops so a test only has to describe its routes.
+function daysFrom(
+  routes: Record<string, SuggestedStop[]>,
+  dayOverrides: Partial<PlanDay> = {},
+): Record<string, PlanDay[]> {
+  return Object.fromEntries(
+    Object.entries(routes).map(([rep, stops]) => {
+      const byDay = new Map<string | null, SuggestedStop[]>()
+      for (const s of stops) byDay.set(s.day_date, [...(byDay.get(s.day_date) ?? []), s])
+      const days = [...byDay.entries()].map(([dayDate, dayStops], index) => ({
+        day: index + 1,
+        day_date: dayDate,
+        day_label: dayStops[0].day_label,
+        stops: dayStops.length,
+        miles: Math.round(dayStops.reduce((total, s) => total + s.distance_from_previous_miles, 0) * 10) / 10,
+        est_revenue: dayStops.reduce((total, s) => total + (s.avg_sale_per_stop ?? 0), 0),
+        usual_max_stops: 10,
+        is_usual_work_day: true,
+        route_geometry: null,
+        ...dayOverrides,
+      }))
+      return [rep, days]
+    }),
+  )
+}
+
 const UNCHANGED = { added: 0, removed: 0, moved: 0 }
 const EDITED = { added: 1, removed: 0, moved: 0 }
 
 function weekPlan(overrides: Partial<WeekPlan> = {}): WeekPlan {
-  return {
+  const plan: Omit<WeekPlan, 'days_by_rep'> = {
     id: 1,
     week_start: '2026-10-05',
     week_end: '2026-10-11',
@@ -112,10 +147,11 @@ function weekPlan(overrides: Partial<WeekPlan> = {}): WeekPlan {
     newly_due: [],
     ...overrides,
   }
+  return { ...plan, days_by_rep: overrides.days_by_rep ?? daysFrom(plan.routes) }
 }
 
 function weekSuggestion(overrides: Partial<WeekSuggestion> = {}): WeekSuggestion {
-  return {
+  const suggestion: Omit<WeekSuggestion, 'days_by_rep'> = {
     week_start: '2026-10-05',
     week_end: '2026-10-11',
     routes: {
@@ -132,6 +168,7 @@ function weekSuggestion(overrides: Partial<WeekSuggestion> = {}): WeekSuggestion
     },
     ...overrides,
   }
+  return { ...suggestion, days_by_rep: overrides.days_by_rep ?? daysFrom(suggestion.routes) }
 }
 
 const WEEKS: PlanWeek[] = [
@@ -547,6 +584,117 @@ describe('WeekPlanView', () => {
         expect.arrayContaining([expect.objectContaining({ rep: 'Rep A', account_name: 'Alpha Vineyard' })]),
         expect.any(Array),
       )
+    })
+  })
+
+  describe('daily routes', () => {
+    // Rep A drives Monday (Alpha) and Tuesday (Delta); Rep B only Monday.
+    const TUESDAY = { day: 2, day_date: '2026-10-06', day_label: 'Tue Oct 6' }
+    const twoDayRoutes = {
+      'Rep A': [
+        stop({}),
+        stop({ stop_id: 12, account_id: 3, account_name: 'Delta Bar', stop_order: 2, ...TUESDAY }),
+      ],
+      'Rep B': [stop({ stop_id: 11, account_id: 2, account_name: 'Beta Farm', city: 'Dover' })],
+    }
+
+    it('lists each rep\'s stops under the day they are driven, with that day\'s totals', async () => {
+      await renderPlanFirst({ routes: twoDayRoutes })
+
+      const tuesday = screen.getByRole('region', { name: 'Rep A, Tue Oct 6' })
+      expect(within(tuesday).getByRole('heading', { name: /tue oct 6/i })).toBeInTheDocument()
+      expect(within(tuesday).getByText('Delta Bar')).toBeInTheDocument()
+      expect(within(tuesday).queryByText('Alpha Vineyard')).not.toBeInTheDocument()
+      expect(within(tuesday).getByText(/1 stop · 4\.2 mi · est\. \$150/)).toBeInTheDocument()
+
+      const monday = screen.getByRole('region', { name: 'Rep A, Mon Oct 5' })
+      expect(within(monday).getByText('Alpha Vineyard')).toBeInTheDocument()
+    })
+
+    it('narrows the page to one day from the day pills', async () => {
+      await renderPlanFirst({ routes: twoDayRoutes })
+
+      await userEvent.click(screen.getByRole('button', { name: 'Tue Oct 6' }))
+
+      expect(screen.getByText('Delta Bar')).toBeInTheDocument()
+      expect(screen.queryByText('Alpha Vineyard')).not.toBeInTheDocument()
+      // Rep B is not driving on Tuesday, so that card drops out too.
+      expect(screen.queryByText('Beta Farm')).not.toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: 'All days' }))
+      expect(screen.getByText('Alpha Vineyard')).toBeInTheDocument()
+      expect(screen.getByText('Beta Farm')).toBeInTheDocument()
+    })
+
+    it('exports just the chosen day, numbered the way a driver works it', async () => {
+      await renderPlanFirst({ routes: twoDayRoutes })
+      await userEvent.click(screen.getByRole('button', { name: 'Tue Oct 6' }))
+
+      await userEvent.click(screen.getByRole('button', { name: /export csv/i }))
+
+      expect(mockedDownloadCsv).toHaveBeenCalledWith(
+        'keel-farms-plan-2026-10-06.csv',
+        [expect.objectContaining({ rep: 'Rep A', day: 'Tue Oct 6', stop_order: 1, account_name: 'Delta Bar' })],
+        expect.arrayContaining([{ key: 'day', header: 'Day' }]),
+      )
+    })
+
+    it('moves a stop to another day from its day list', async () => {
+      await renderPlanFirst({ routes: twoDayRoutes })
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedUpdateStop.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      await userEvent.selectOptions(
+        screen.getByRole('combobox', { name: /move alpha vineyard to another day/i }),
+        'Wed Oct 7',
+      )
+
+      expect(mockedUpdateStop).toHaveBeenCalledWith(1, 10, { day_date: '2026-10-07' })
+    })
+
+    it('keeps Up and Down inside a day', async () => {
+      await renderPlanFirst({ routes: twoDayRoutes })
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+
+      // Delta is second in the week but first (and only) on Tuesday.
+      expect(screen.getByRole('button', { name: /move delta bar up/i })).toBeDisabled()
+      expect(screen.getByRole('button', { name: /move delta bar down/i })).toBeDisabled()
+    })
+
+    it('adds a stop on the day the manager picks', async () => {
+      mockedFetchReps.mockResolvedValue([
+        { id: 7, name: 'Rep A', role: 'route_pedal', hire_date: null, tenure_days: null, tenure_label: null },
+      ] as never)
+      mockedFetchAccounts.mockResolvedValue([
+        { account_id: 8, account_name: 'New Account', city: 'Brandon', latitude: 28.0, longitude: -82.3 },
+      ] as never)
+      await renderPlanFirst({ routes: { 'Rep A': [stop({})] } })
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedAddStop.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: /account to add/i }), '8')
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: /day to add it on/i }), 'Thu Oct 8')
+      await userEvent.click(screen.getByRole('button', { name: /add stop/i }))
+
+      expect(mockedAddStop).toHaveBeenCalledWith(1, { rep_id: 7, account_id: 8, day_date: '2026-10-08' })
+    })
+
+    it('flags a day loaded past what the rep usually does, or on a day they are usually off', async () => {
+      const routes = { 'Rep A': [stop({})] }
+      await renderPlanFirst({
+        routes,
+        days_by_rep: daysFrom(routes, { stops: 12, usual_max_stops: 10, is_usual_work_day: false }),
+      })
+
+      expect(screen.getByText('Heavy day: usually up to 10 stops')).toBeInTheDocument()
+      expect(screen.getByText('Not a usual work day')).toBeInTheDocument()
+    })
+
+    it('shows no flags on a normal day', async () => {
+      await renderPlanFirst({ routes: twoDayRoutes })
+
+      expect(screen.queryByText(/heavy day/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/not a usual work day/i)).not.toBeInTheDocument()
     })
   })
 

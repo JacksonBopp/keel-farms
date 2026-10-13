@@ -13,7 +13,10 @@ each plan is seeded from, and still what the read-only Routes tab shows.
 This module is the only place a route ever gets written to the database.
 """
 
+from bisect import bisect_left
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
+from itertools import groupby
 
 import httpx
 from sqlalchemy import insert, select
@@ -29,7 +32,13 @@ from app.services.distance import (
     is_osrm_available,
 )
 from app.services.recommendation import recommend_daily_assignments
-from app.services.routing import _nearest_neighbor_order, due_stops_by_account, generate_routes
+from app.services.rep_schedule import DEFAULT_SCHEDULE, rep_schedules
+from app.services.routing import (
+    _nearest_neighbor_order,
+    day_label,
+    due_stops_by_account,
+    generate_routes,
+)
 
 DAYS_IN_WEEK = 7
 # How far ahead a manager can plan -- further out, a plan leans more and
@@ -107,13 +116,43 @@ def _require_draft(plan: RoutePlan) -> None:
         raise PlanApprovedError("Plan is approved and can no longer be edited.")
 
 
+def _day_sort_key(stop: RoutePlanStop) -> date:
+    # Stops saved before days were stored have no day; they sort last.
+    return stop.day_date or date.max
+
+
+def _week_order(stop: RoutePlanStop) -> tuple[date, int]:
+    return (_day_sort_key(stop), stop.stop_order)
+
+
 def _active_rep_stops(plan: RoutePlan, rep_id: int) -> list[RoutePlanStop]:
-    return sorted((s for s in plan.stops if s.rep_id == rep_id and not s.removed), key=lambda s: s.stop_order)
+    return sorted((s for s in plan.stops if s.rep_id == rep_id and not s.removed), key=_week_order)
 
 
 def _renumber(rep_stops: list[RoutePlanStop]) -> None:
-    for i, stop in enumerate(rep_stops, start=1):
+    """Numbers a rep's stops 1..n across the week with the days in date
+    order. The order passed in is kept within each day (the sort is
+    stable), so stop_order always reads day by day.
+    """
+    for i, stop in enumerate(sorted(rep_stops, key=_day_sort_key), start=1):
         stop.stop_order = i
+
+
+def _require_day_in_week(plan: RoutePlan, day_date: date) -> None:
+    if not plan.week_start <= day_date < plan.week_start + timedelta(days=DAYS_IN_WEEK):
+        raise ValueError(f"{day_date:%b %d} is outside this plan's week")
+
+
+def _lightest_day(db: Session, plan: RoutePlan, rep_id: int, rep_stops: list[RoutePlanStop]) -> date:
+    """Where a stop goes when the manager doesn't pick a day: the rep's
+    work day with the fewest stops, skipping days already gone by.
+    """
+    schedule = rep_schedules(db).get(rep_id, DEFAULT_SCHEDULE)
+    week = [plan.week_start + timedelta(days=i) for i in range(DAYS_IN_WEEK)]
+    work_days = [d for d in week if d.weekday() in schedule.weekdays] or week[:1]
+    candidates = [d for d in work_days if d >= _today()] or work_days
+    load = Counter(s.day_date for s in rep_stops)
+    return min(candidates, key=lambda d: (load[d], d))
 
 
 def _save(db: Session, plan: RoutePlan) -> RoutePlan:
@@ -160,6 +199,8 @@ def _populate_from_suggestion(db: Session, plan: RoutePlan) -> None:
             "account_id": stop["account_id"],
             "stop_order": stop["stop_order"],
             "original_stop_order": stop["stop_order"],
+            "day_date": date.fromisoformat(stop["day_date"]),
+            "original_day_date": date.fromisoformat(stop["day_date"]),
             "locked": False,
             "manually_added": False,
             "removed": False,
@@ -171,6 +212,34 @@ def _populate_from_suggestion(db: Session, plan: RoutePlan) -> None:
     # commit right after, which reloads plan.stops.
     if rows:
         db.execute(insert(RoutePlanStop), rows)
+
+
+def _day_summary(
+    day_number: int,
+    day_date: date | None,
+    stops: int,
+    miles: float,
+    est_revenue: float,
+    usual_max_stops: int,
+    weekdays: tuple[int, ...] | list[int],
+    route_geometry: list[list[float]] | None,
+) -> dict:
+    """One rep's day, as the Routes page shows it above that day's stops.
+    `usual_max_stops` and `is_usual_work_day` come from the rep's own
+    check-in history (rep_schedule.py) so a manager can see at a glance
+    when an edit has overloaded a day or used a day the rep is usually off.
+    """
+    return {
+        "day": day_number,
+        "day_date": day_date.isoformat() if day_date else None,
+        "day_label": day_label(day_date) if day_date else None,
+        "stops": stops,
+        "miles": round(miles, 1),
+        "est_revenue": round(est_revenue, 2),
+        "usual_max_stops": usual_max_stops,
+        "is_usual_work_day": day_date is None or day_date.weekday() in weekdays,
+        "route_geometry": route_geometry,
+    }
 
 
 def open_week(db: Session, day: date | None = None) -> RoutePlan:
@@ -239,23 +308,47 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
     routes: dict[str, list[dict]] = {}
     route_geometry: dict[str, list[list[float]] | None] = {}
     totals_by_rep: dict[str, dict] = {}
+    days_by_rep: dict[str, list[dict]] = {}
     for rep_name in sorted(suggested):
         rep_stops = suggested[rep_name]["stops"]
-        routes[rep_name] = [
-            {
-                "account_id": s["account_id"],
-                "account_name": s["account_name"],
-                "city": s["city"],
-                "latitude": s["latitude"],
-                "longitude": s["longitude"],
-                "stop_order": s["stop_order"],
-                "distance_from_previous_miles": s["distance_from_previous_miles"],
-                "due_date": s["due_date"],
-                "reason": s["reason"],
-                "avg_sale_per_stop": avg_sale_by_account.get(s["account_id"]),
-            }
-            for s in rep_stops
-        ]
+        rep_routes: list[dict] = []
+        rep_days: list[dict] = []
+        for day_number, day_group in groupby(rep_stops, key=lambda s: s["day"]):
+            day_stops = list(day_group)
+            for position, s in enumerate(day_stops, start=1):
+                rep_routes.append(
+                    {
+                        "account_id": s["account_id"],
+                        "account_name": s["account_name"],
+                        "city": s["city"],
+                        "latitude": s["latitude"],
+                        "longitude": s["longitude"],
+                        "stop_order": s["stop_order"],
+                        "day": day_number,
+                        "day_date": s["day_date"],
+                        "day_label": s["day_label"],
+                        "day_stop_order": position,
+                        "distance_from_previous_miles": s["distance_from_previous_miles"],
+                        "due_date": s["due_date"],
+                        "reason": s["reason"],
+                        "avg_sale_per_stop": avg_sale_by_account.get(s["account_id"]),
+                    }
+                )
+            rep_days.append(
+                _day_summary(
+                    day_number,
+                    date.fromisoformat(day_stops[0]["day_date"]),
+                    len(day_stops),
+                    sum(s["distance_from_previous_miles"] for s in day_stops),
+                    sum(avg_sale_by_account.get(s["account_id"]) or 0 for s in day_stops),
+                    suggested[rep_name]["stops_per_day"],
+                    suggested[rep_name]["weekdays"],
+                    # The suggestion only has one road path for the whole week.
+                    None,
+                )
+            )
+        routes[rep_name] = rep_routes
+        days_by_rep[rep_name] = rep_days
         route_geometry[rep_name] = suggested[rep_name]["route_geometry"]
         totals_by_rep[rep_name] = {
             "stops": len(rep_stops),
@@ -267,6 +360,7 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
         "week_start": week_start.isoformat(),
         "week_end": (week_start + timedelta(days=DAYS_IN_WEEK - 1)).isoformat(),
         "routes": routes,
+        "days_by_rep": days_by_rep,
         "route_geometry": route_geometry,
         "totals": {
             "by_rep": totals_by_rep,
@@ -307,9 +401,23 @@ def get_plan(db: Session, plan_id: int) -> RoutePlan:
     return _get_plan_or_raise(db, plan_id)
 
 
-def add_stop(db: Session, plan_id: int, rep_id: int, account_id: int, position: int | None = None) -> RoutePlan:
+def add_stop(
+    db: Session,
+    plan_id: int,
+    rep_id: int,
+    account_id: int,
+    position: int | None = None,
+    day_date: date | None = None,
+) -> RoutePlan:
+    """Adds a stop to a rep's week. With `day_date` it goes at the end of
+    that day; with `position` (its place in the rep's whole week) it
+    joins the day of the stop it lands next to; with neither it goes on
+    the rep's lightest remaining work day.
+    """
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
+    if day_date is not None:
+        _require_day_in_week(plan, day_date)
 
     if db.get(Rep, rep_id) is None:
         raise ValueError(f"Rep {rep_id} not found")
@@ -343,7 +451,14 @@ def add_stop(db: Session, plan_id: int, rep_id: int, account_id: int, position: 
         db.flush()
 
     rep_stops = [s for s in _active_rep_stops(plan, rep_id) if s.id != stop.id]
-    insert_at = len(rep_stops) if position is None else max(0, min(position - 1, len(rep_stops)))
+    insert_at = len(rep_stops)
+    if day_date is not None:
+        stop.day_date = day_date
+    elif position is not None and rep_stops:
+        insert_at = max(0, min(position - 1, len(rep_stops)))
+        stop.day_date = rep_stops[min(insert_at, len(rep_stops) - 1)].day_date
+    elif stop.day_date is None:
+        stop.day_date = _lightest_day(db, plan, rep_id, rep_stops)
     rep_stops.insert(insert_at, stop)
     _renumber(rep_stops)
 
@@ -351,8 +466,18 @@ def add_stop(db: Session, plan_id: int, rep_id: int, account_id: int, position: 
 
 
 def update_stop(
-    db: Session, plan_id: int, stop_id: int, locked: bool | None = None, position: int | None = None
+    db: Session,
+    plan_id: int,
+    stop_id: int,
+    locked: bool | None = None,
+    position: int | None = None,
+    day_date: date | None = None,
 ) -> RoutePlan:
+    """`day_date` moves the stop to the end of another day. `position` is
+    its place in the rep's whole week (1-based); the stop joins the day
+    of whichever stop holds that place now, so moving within a day keeps
+    the day and moving past a day's edge crosses into the next one.
+    """
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
     stop = _get_active_stop_or_raise(plan, stop_id)
@@ -360,8 +485,18 @@ def update_stop(
     if locked is not None:
         stop.locked = locked
 
+    if day_date is not None and day_date != stop.day_date:
+        _require_day_in_week(plan, day_date)
+        rep_stops = _active_rep_stops(plan, stop.rep_id)
+        rep_stops.remove(stop)
+        stop.day_date = day_date
+        rep_stops.append(stop)
+        _renumber(rep_stops)
+
     if position is not None:
         rep_stops = _active_rep_stops(plan, stop.rep_id)
+        target = rep_stops[max(0, min(position - 1, len(rep_stops) - 1))]
+        stop.day_date = target.day_date
         rep_stops.remove(stop)
         insert_at = max(0, min(position - 1, len(rep_stops)))
         rep_stops.insert(insert_at, stop)
@@ -384,7 +519,7 @@ def remove_stop(db: Session, plan_id: int, stop_id: int) -> RoutePlan:
 
 
 def restore_stop(db: Session, plan_id: int, stop_id: int) -> RoutePlan:
-    """Brings a removed stop back, at the end of its rep's route."""
+    """Brings a removed stop back, at the end of the day it was on."""
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
     stop = _get_stop_or_raise(plan, stop_id)
@@ -393,6 +528,8 @@ def restore_stop(db: Session, plan_id: int, stop_id: int) -> RoutePlan:
 
     rep_stops = _active_rep_stops(plan, stop.rep_id)
     stop.removed = False
+    if stop.day_date is None:
+        stop.day_date = _lightest_day(db, plan, stop.rep_id, rep_stops)
     rep_stops.append(stop)
     _renumber(rep_stops)
 
@@ -449,8 +586,12 @@ def reoptimize_plan(db: Session, plan_id: int) -> RoutePlan:
     rep_ids = {s.rep_id for s in plan.stops if not s.removed}
 
     def _run(client: httpx.Client | None) -> None:
+        # Each day is its own trip from Keel Farms, so each is re-ordered
+        # on its own; re-optimizing never moves a stop to another day.
         for rep_id in rep_ids:
-            merged = _reoptimize_rep_stops(_active_rep_stops(plan, rep_id), use_osrm, client)
+            merged: list[RoutePlanStop] = []
+            for _, day_stops in groupby(_active_rep_stops(plan, rep_id), key=lambda s: s.day_date):
+                merged.extend(_reoptimize_rep_stops(list(day_stops), use_osrm, client))
             _renumber(merged)
 
     if use_osrm:
@@ -509,16 +650,32 @@ def _route_legs(
     return [haversine_miles(*coords[i], *coords[i + 1]) for i in range(len(stops))], None
 
 
+def _longest_increasing_run(values: list[int]) -> int:
+    """Length of the longest increasing subsequence of `values`."""
+    tails: list[int] = []
+    for value in values:
+        index = bisect_left(tails, value)
+        if index == len(tails):
+            tails.append(value)
+        else:
+            tails[index] = value
+    return len(tails)
+
+
 def _moved_count(active_stops: list[RoutePlanStop]) -> int:
-    """How many suggested stops sit in a different position, relative to
-    the other suggested stops, than the original suggestion put them --
-    so removing or adding a stop doesn't count everything after it as
-    "moved".
+    """The fewest suggested stops a manager must have moved to get from
+    the original suggestion to this: every stop now on a different day,
+    plus, within each day, the stops out of their original order. Moving
+    one stop counts as one, however many others shift along because of
+    it, and adding or removing a stop moves nothing.
     """
     suggested = [s for s in active_stops if s.original_stop_order is not None]
-    current = sorted(suggested, key=lambda s: s.stop_order)
-    original = sorted(suggested, key=lambda s: s.original_stop_order)
-    return sum(1 for a, b in zip(current, original, strict=True) if a.id != b.id)
+    stayed = sorted((s for s in suggested if s.day_date == s.original_day_date), key=_week_order)
+    moved = len(suggested) - len(stayed)
+    for _, same_day in groupby(stayed, key=lambda s: s.day_date):
+        original_order = [s.original_stop_order for s in same_day]
+        moved += len(original_order) - _longest_increasing_run(original_order)
+    return moved
 
 
 def _stop_reason(stop: RoutePlanStop, due: dict | None, week_end: date) -> str:
@@ -562,45 +719,77 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
     routes: dict[str, list[dict]] = {}
     route_geometry: dict[str, list[list[float]] | None] = {}
     totals_by_rep: dict[str, dict] = {}
+    days_by_rep: dict[str, list[dict]] = {}
+    schedules = rep_schedules(db)
 
     def _build(client: httpx.Client | None) -> None:
         for rep_name in reps:
-            rep_stops = sorted((s for s in active if s.rep.name == rep_name), key=lambda s: s.stop_order)
-            leg_miles, geometry = _route_legs(rep_stops, use_osrm, client)
-            route_geometry[rep_name] = geometry
+            rep_stops = sorted((s for s in active if s.rep.name == rep_name), key=_week_order)
+            schedule = schedules.get(rep_stops[0].rep_id, DEFAULT_SCHEDULE)
 
-            rep_routes = []
-            for stop, miles in zip(rep_stops, leg_miles, strict=True):
-                account = stop.account
-                due = due_by_account.get(stop.account_id)
-                visited = any(plan.week_start <= v.visit_date <= week_end for v in account.visits)
-                still_due = due is not None and due["due_date"] <= week_end
-                rep_routes.append(
-                    {
-                        "stop_id": stop.id,
-                        "account_id": stop.account_id,
-                        "account_name": account.name,
-                        "city": account.city,
-                        "latitude": account.latitude,
-                        "longitude": account.longitude,
-                        "stop_order": stop.stop_order,
-                        "locked": stop.locked,
-                        "manually_added": stop.manually_added,
-                        "distance_from_previous_miles": round(miles, 1),
-                        "due_date": due["due_date"].isoformat() if due else None,
-                        "reason": _stop_reason(stop, due, week_end),
-                        "avg_sale_per_stop": avg_sale_by_account.get(stop.account_id),
-                        # A real visit was logged this week -- done.
-                        "visited_this_week": visited,
-                        # Suggested, not yet visited, but no longer due this
-                        # week (e.g. a pinned interval changed since).
-                        "no_longer_due": not visited and not stop.manually_added and not still_due,
-                    }
+            rep_routes: list[dict] = []
+            rep_days: list[dict] = []
+            week_geometry: list[list[float]] | None = []
+            # Each day is its own trip out from Keel Farms, so miles and
+            # the road path are worked out a day at a time.
+            for day_number, (day_date, day_group) in enumerate(groupby(rep_stops, key=lambda s: s.day_date), start=1):
+                day_stops = list(day_group)
+                leg_miles, geometry = _route_legs(day_stops, use_osrm, client)
+                if geometry is None:
+                    week_geometry = None
+                elif week_geometry is not None:
+                    week_geometry.extend(geometry)
+
+                for position, (stop, miles) in enumerate(zip(day_stops, leg_miles, strict=True), start=1):
+                    account = stop.account
+                    due = due_by_account.get(stop.account_id)
+                    visited = any(plan.week_start <= v.visit_date <= week_end for v in account.visits)
+                    still_due = due is not None and due["due_date"] <= week_end
+                    rep_routes.append(
+                        {
+                            "stop_id": stop.id,
+                            "account_id": stop.account_id,
+                            "account_name": account.name,
+                            "city": account.city,
+                            "latitude": account.latitude,
+                            "longitude": account.longitude,
+                            # Place in the rep's whole week, and within its day.
+                            "stop_order": stop.stop_order,
+                            "day": day_number,
+                            "day_date": day_date.isoformat() if day_date else None,
+                            "day_label": day_label(day_date) if day_date else None,
+                            "day_stop_order": position,
+                            "locked": stop.locked,
+                            "manually_added": stop.manually_added,
+                            "distance_from_previous_miles": round(miles, 1),
+                            "due_date": due["due_date"].isoformat() if due else None,
+                            "reason": _stop_reason(stop, due, week_end),
+                            "avg_sale_per_stop": avg_sale_by_account.get(stop.account_id),
+                            # A real visit was logged this week -- done.
+                            "visited_this_week": visited,
+                            # Suggested, not yet visited, but no longer due this
+                            # week (e.g. a pinned interval changed since).
+                            "no_longer_due": not visited and not stop.manually_added and not still_due,
+                        }
+                    )
+                rep_days.append(
+                    _day_summary(
+                        day_number,
+                        day_date,
+                        len(day_stops),
+                        sum(leg_miles),
+                        sum(avg_sale_by_account.get(s.account_id) or 0 for s in day_stops),
+                        schedule.stops_per_day,
+                        schedule.weekdays,
+                        geometry,
+                    )
                 )
             routes[rep_name] = rep_routes
+            days_by_rep[rep_name] = rep_days
+            route_geometry[rep_name] = week_geometry
             totals_by_rep[rep_name] = {
                 "stops": len(rep_stops),
-                "miles": round(sum(leg_miles), 1),
+                "miles": round(sum(d["miles"] for d in rep_days), 1),
                 "est_revenue": round(sum(avg_sale_by_account.get(s.account_id) or 0 for s in rep_stops), 2),
             }
 
@@ -649,6 +838,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
         "updated_at": plan.updated_at.isoformat(),
         "approved_at": plan.approved_at.isoformat() if plan.approved_at else None,
         "routes": routes,
+        "days_by_rep": days_by_rep,
         "route_geometry": route_geometry,
         "totals": {
             "by_rep": totals_by_rep,
