@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
@@ -188,6 +188,74 @@ def test_suggest_week_only_covers_this_week_and_the_weeks_ahead(db_session, rep)
         suggest_week(db_session, WEEK_START - timedelta(days=1))
     with pytest.raises(WeekOutOfRangeError):
         suggest_week(db_session, WEEK_START + timedelta(weeks=3))
+
+
+def test_open_week_survives_another_request_opening_the_same_week_first(tmp_path):
+    # Two requests for a week nobody has opened yet: both see "no plan",
+    # then the second one's insert hits the unique week_start.
+    engine = create_engine(f"sqlite:///{tmp_path / 'race.db'}")
+    Base.metadata.create_all(engine)
+    make_session = sessionmaker(bind=engine)
+    db, rival = make_session(), make_session()
+    try:
+        test_rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+        db.add(test_rep)
+        db.flush()
+        _make_account(db, test_rep, "Account A")
+
+        real_flush = db.flush
+
+        def flush_after_the_rival_commits(*args, **kwargs):
+            # Autoflush also lands here; wait for the flush that inserts the plan.
+            if not any(isinstance(obj, RoutePlan) for obj in db.new):
+                return real_flush(*args, **kwargs)
+            db.flush = real_flush
+            now = manager_control._now()
+            rival.add(
+                RoutePlan(week_start=WEEK_START, as_of=WEEK_START, status=PlanStatus.DRAFT, created_at=now, updated_at=now)
+            )
+            rival.commit()
+            return real_flush(*args, **kwargs)
+
+        db.flush = flush_after_the_rival_commits
+
+        plan = open_week(db)
+
+        assert plan.week_start == WEEK_START
+        assert db.scalar(select(func.count()).select_from(RoutePlan)) == 1
+    finally:
+        db.close()
+        rival.close()
+        engine.dispose()
+
+
+def _queries_to_reopen_a_week(account_count: int) -> int:
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    try:
+        test_rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+        db.add(test_rep)
+        db.flush()
+        for i in range(account_count):
+            _make_account(db, test_rep, f"Account {i}", lat=HOME_BASE_LAT + 0.01 * i)
+        open_week(db)
+        db.expire_all()
+
+        statements: list[str] = []
+        event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+        body = serialize_plan(db, open_week(db))
+        assert len(body["routes"]["Test Rep"]) == account_count
+        return len(statements)
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_reopening_a_week_does_not_query_once_per_stop():
+    # The Routes page was slow because every stop cost several queries;
+    # the count has to stay flat as a route grows.
+    assert _queries_to_reopen_a_week(12) == _queries_to_reopen_a_week(3)
 
 
 def test_get_plan_raises_when_missing(db_session):

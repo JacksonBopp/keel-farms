@@ -16,8 +16,9 @@ This module is the only place a route ever gets written to the database.
 from datetime import date, datetime, timedelta, timezone
 
 import httpx
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import insert, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.models import Account, PlanStatus, Rep, RoutePlan, RoutePlanStop
@@ -152,21 +153,24 @@ def _populate_from_suggestion(db: Session, plan: RoutePlan) -> None:
     )
 
     reps_by_name = {rep.name: rep for rep in db.query(Rep).all()}
-    for rep_name, route in routes.items():
-        rep = reps_by_name[rep_name]
-        for stop in route["stops"]:
-            db.add(
-                RoutePlanStop(
-                    plan_id=plan.id,
-                    rep_id=rep.id,
-                    account_id=stop["account_id"],
-                    stop_order=stop["stop_order"],
-                    original_stop_order=stop["stop_order"],
-                    locked=False,
-                    manually_added=False,
-                    removed=False,
-                )
-            )
+    rows = [
+        {
+            "plan_id": plan.id,
+            "rep_id": reps_by_name[rep_name].id,
+            "account_id": stop["account_id"],
+            "stop_order": stop["stop_order"],
+            "original_stop_order": stop["stop_order"],
+            "locked": False,
+            "manually_added": False,
+            "removed": False,
+        }
+        for rep_name, route in routes.items()
+        for stop in route["stops"]
+    ]
+    # One batched insert rather than a round trip per stop; both callers
+    # commit right after, which reloads plan.stops.
+    if rows:
+        db.execute(insert(RoutePlanStop), rows)
 
 
 def open_week(db: Session, day: date | None = None) -> RoutePlan:
@@ -194,7 +198,13 @@ def open_week(db: Session, day: date | None = None) -> RoutePlan:
         updated_at=now,
     )
     db.add(plan)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # Another request opened this same week a moment ago (week_start
+        # is unique) -- use the plan it made instead of failing.
+        db.rollback()
+        return db.execute(select(RoutePlan).where(RoutePlan.week_start == week_start)).scalar_one()
     _populate_from_suggestion(db, plan)
 
     db.commit()
@@ -216,15 +226,15 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
             f"Suggestions are only available for this week and up to {WEEKS_AHEAD_LIMIT} weeks ahead"
         )
 
+    recommendations = recommend_daily_assignments(db, as_of=week_start)
     suggested = generate_routes(
         db,
         as_of=week_start,
         planning_days=DAYS_IN_WEEK - 1,
         planned_visits=planned_visits_before(db, week_start),
+        recommendations=recommendations,
     )
-    avg_sale_by_account = {
-        r["account_id"]: r["avg_sale_per_stop"] for r in recommend_daily_assignments(db, as_of=week_start)
-    }
+    avg_sale_by_account = {r["account_id"]: r["avg_sale_per_stop"] for r in recommendations}
 
     routes: dict[str, list[dict]] = {}
     route_geometry: dict[str, list[list[float]] | None] = {}
@@ -531,10 +541,19 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
     week_end = plan.week_start + timedelta(days=DAYS_IN_WEEK - 1)
     is_past = plan.week_start < current_week
 
-    due_by_account = due_stops_by_account(db, plan.as_of, planned_visits_before(db, plan.week_start))
-    avg_sale_by_account = {
-        r["account_id"]: r["avg_sale_per_stop"] for r in recommend_daily_assignments(db, as_of=plan.as_of)
-    }
+    # One query for every stop's account, visits and rep, instead of one
+    # per stop below. Held in a local so the loaded rows stay in the session.
+    loaded_stops = db.execute(  # noqa: F841
+        select(RoutePlanStop)
+        .where(RoutePlanStop.plan_id == plan.id)
+        .options(selectinload(RoutePlanStop.account).selectinload(Account.visits), selectinload(RoutePlanStop.rep))
+    ).scalars().all()
+
+    recommendations = recommend_daily_assignments(db, as_of=plan.as_of)
+    due_by_account = due_stops_by_account(
+        db, plan.as_of, planned_visits_before(db, plan.week_start), recommendations
+    )
+    avg_sale_by_account = {r["account_id"]: r["avg_sale_per_stop"] for r in recommendations}
 
     active = [s for s in plan.stops if not s.removed]
     reps = sorted({s.rep.name for s in active})
