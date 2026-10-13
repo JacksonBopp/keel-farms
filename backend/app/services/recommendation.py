@@ -49,7 +49,9 @@ def recommend_daily_assignments(
     cutoff = as_of - timedelta(days=lookback_days)
 
     accounts = db.execute(
-        select(Account).options(selectinload(Account.visits), selectinload(Account.route_snapshot), selectinload(Account.rep))
+        select(Account)
+        .where(Account.is_active)
+        .options(selectinload(Account.visits), selectinload(Account.route_snapshot), selectinload(Account.rep))
     ).scalars().all()
     last_year_sales = sales_by_account_for_year(db, as_of.year - 1)
     results = []

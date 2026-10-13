@@ -383,7 +383,12 @@ def due_stops_by_account(
     # they still show up in the Accounts/Performance tables, just not here.
     # Visits and reps loaded up front: _due_stop reads both for every
     # account, and one lazy query each is what made the Routes page slow.
-    query = select(Account).options(selectinload(Account.visits), selectinload(Account.rep))
+    # Inactive accounts (Manage Accounts tab) are never routed.
+    query = (
+        select(Account)
+        .where(Account.is_active)
+        .options(selectinload(Account.visits), selectinload(Account.rep))
+    )
     accounts = [a for a in db.execute(query).scalars().all() if a.latitude is not None and a.longitude is not None]
 
     result: dict[int, dict] = {}

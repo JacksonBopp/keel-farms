@@ -259,6 +259,29 @@ export type RepInfo = {
   tenure_label: string | null
 }
 
+export type AccountType = 'liquor_store' | 'restaurant' | 'grocery' | 'bar' | 'other'
+
+// The Accounts tab: every account (active and inactive), with its
+// current grade/rank -- not the live-recommendations shape above.
+export type AccountRecord = {
+  id: number
+  name: string
+  account_type: AccountType
+  city: string
+  street_address: string | null
+  zip_code: string | null
+  rep_id: number
+  rep_name: string
+  is_active: boolean
+  created_at: string
+  updated_at: string
+  override_interval_days: number | null
+  override_weekday: number | null
+  override_grade: AccountGrade | null
+  grade: AccountGrade | null
+  grade_action: string | null
+}
+
 export type ProspectTier = 'high_potential' | 'some_potential' | 'low_signal'
 
 export type Prospect = {

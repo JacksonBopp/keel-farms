@@ -376,6 +376,17 @@ def test_accounts_outside_service_radius_get_no_route_stop(db_session):
     assert sorted(names) == ["Far Away", "Nearby"]
 
 
+def test_a_deactivated_account_gets_no_route_stop(db_session):
+    rep = _new_rep(db_session)
+    _make_account(db_session, rep, "Active Account", HOME_BASE_LAT + 0.1, HOME_BASE_LON)
+    inactive = _make_account(db_session, rep, "Closed Store", HOME_BASE_LAT + 0.12, HOME_BASE_LON)
+    inactive.is_active = False
+    db_session.commit()
+
+    names = [s["account_name"] for s in generate_routes(db_session, as_of=TODAY)["Test Rep"]["stops"]]
+    assert names == ["Active Account"]
+
+
 def test_stops_are_split_into_days_by_direction_from_home(db_session):
     rep = _new_rep(db_session)
     # 10 stops north and 4 south of home: more than one day's worth, so

@@ -1,5 +1,7 @@
 import type {
   AccountRecommendation,
+  AccountRecord,
+  AccountType,
   ActivationCandidate,
   ChatSummaryResponse,
   DataSource,
@@ -179,7 +181,7 @@ export async function applyRouteImport(
 
 export async function updateAccountOverride(
   accountId: number,
-  body: { override_interval_days: number | null; override_weekday: number | null },
+  body: { override_interval_days?: number | null; override_weekday?: number | null; override_grade?: string | null },
 ): Promise<void> {
   const res = await fetch(`${API_BASE_URL}/api/accounts/${accountId}/override`, {
     method: 'PATCH',
@@ -190,6 +192,49 @@ export async function updateAccountOverride(
     const errorBody = await res.json().catch(() => null)
     throw new Error(errorBody?.detail ?? `Failed to update override (${res.status})`)
   }
+}
+
+export async function fetchAccountRecords(): Promise<AccountRecord[]> {
+  const res = await fetch(`${API_BASE_URL}/api/accounts`)
+  if (!res.ok) {
+    throw new Error(`Failed to load accounts (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function createAccount(body: {
+  name: string
+  account_type: AccountType
+  city: string
+  rep_id: number
+  street_address?: string | null
+  zip_code?: string | null
+  latitude?: number | null
+  longitude?: number | null
+}): Promise<AccountRecord> {
+  const res = await fetch(`${API_BASE_URL}/api/accounts`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => null)
+    throw new Error(errorBody?.detail ?? `Failed to create account (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function setAccountStatus(accountId: number, isActive: boolean): Promise<AccountRecord> {
+  const res = await fetch(`${API_BASE_URL}/api/accounts/${accountId}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ is_active: isActive }),
+  })
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => null)
+    throw new Error(errorBody?.detail ?? `Failed to update account status (${res.status})`)
+  }
+  return res.json()
 }
 
 async function planRequest<T = RoutePlanDetail>(url: string, method: string, body?: unknown): Promise<T> {
