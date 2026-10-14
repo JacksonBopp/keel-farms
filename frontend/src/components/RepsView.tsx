@@ -1,0 +1,205 @@
+import { useEffect, useState } from 'react'
+import { createRep, fetchReps, updateRep } from '../api'
+import type { RepInfo } from '../types'
+
+const ROLE_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: 'Unknown' },
+  { value: 'sales_upsell', label: 'Sales / Upsell' },
+  { value: 'route_pedal', label: 'Route / Pedal' },
+]
+
+function RoleSelect({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+      {ROLE_OPTIONS.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+function RepRow({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
+  const [name, setName] = useState(rep.name)
+  const [role, setRole] = useState(rep.role ?? '')
+  const [hireDate, setHireDate] = useState(rep.hire_date ?? '')
+  const [agentCode, setAgentCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // Only what was edited is sent. Saving also tells the app a manager has
+  // reviewed this rep (it clears "needs a name").
+  const changes = {
+    ...(name.trim() !== rep.name ? { name: name.trim() } : {}),
+    ...(role !== (rep.role ?? '') ? { role: role || null } : {}),
+    ...(hireDate !== (rep.hire_date ?? '') ? { hire_date: hireDate || null } : {}),
+    ...(agentCode.trim() ? { agent_code: agentCode.trim() } : {}),
+  }
+  const dirty = Object.keys(changes).length > 0
+
+  async function save(body: Parameters<typeof updateRep>[1]) {
+    setBusy(true)
+    setError(null)
+    try {
+      await updateRep(rep.id, body)
+      onChange()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <tr className={rep.is_active ? undefined : 'account-row-inactive'}>
+      <td>
+        <input type="text" value={name} onChange={(e) => setName(e.target.value)} aria-label={`Name of ${rep.name}`} />
+        {rep.needs_review && <span className="badge badge-review">Needs a name</span>}
+      </td>
+      <td>
+        <RoleSelect value={role} onChange={setRole} label={`Role of ${rep.name}`} />
+      </td>
+      <td>
+        {rep.agent_code ?? (
+          <input
+            type="text"
+            placeholder="e.g. 0005"
+            value={agentCode}
+            onChange={(e) => setAgentCode(e.target.value)}
+            aria-label={`Agent code for ${rep.name}`}
+            size={6}
+          />
+        )}
+      </td>
+      <td>
+        <input type="date" value={hireDate} onChange={(e) => setHireDate(e.target.value)} aria-label={`Hire date of ${rep.name}`} />
+      </td>
+      <td>
+        <span className={`badge ${rep.is_active ? 'badge-increase_frequency' : 'badge-review'}`}>
+          {rep.is_active ? 'Active' : 'Left'}
+        </span>
+      </td>
+      <td>
+        <button className="sort-direction-toggle" onClick={() => save(changes)} disabled={busy || !dirty || !name.trim()}>
+          Save
+        </button>
+        <button className="sort-direction-toggle" onClick={() => save({ is_active: !rep.is_active })} disabled={busy}>
+          {rep.is_active ? 'Mark as left' : 'Mark as active'}
+        </button>
+        {error && <div className="dashboard-hint data-source-error">{error}</div>}
+      </td>
+    </tr>
+  )
+}
+
+export function RepsView() {
+  const [reps, setReps] = useState<RepInfo[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const [newName, setNewName] = useState('')
+  const [newRole, setNewRole] = useState('')
+  const [newCode, setNewCode] = useState('')
+  const [newHireDate, setNewHireDate] = useState('')
+  const [adding, setAdding] = useState(false)
+
+  function load() {
+    fetchReps()
+      .then((result) => {
+        setReps(result)
+        setError(null)
+      })
+      .catch((err: Error) => setError(err.message))
+  }
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  async function handleAdd() {
+    if (!newName.trim()) return
+    setAdding(true)
+    setError(null)
+    try {
+      await createRep({
+        name: newName.trim(),
+        role: newRole || null,
+        agent_code: newCode.trim() || null,
+        hire_date: newHireDate || null,
+      })
+      setNewName('')
+      setNewRole('')
+      setNewCode('')
+      setNewHireDate('')
+      load()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  if (error && !reps) {
+    return (
+      <div className="dashboard-empty">
+        <p>Could not load reps: {error}</p>
+      </div>
+    )
+  }
+
+  if (!reps) {
+    return <div className="dashboard-empty">Loading reps...</div>
+  }
+
+  return (
+    <div className="dashboard">
+      <p className="dashboard-hint">
+        Reps are matched to Mobisoft surveys by agent code. A new code in an import is added as "Agent NNNN" for you to
+        name here -- its visits are already counted. You can add a new hire before their first survey, but you don't
+        have to. An agent code can be set once and not changed. A rep marked as left keeps their visit history; their
+        accounts move to the rep the sponsor's route sheet names on the next import.
+      </p>
+
+      <div className="filters data-source-add-form">
+        <input type="text" placeholder="Rep name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+        <RoleSelect value={newRole} onChange={setNewRole} label="Role of the new rep" />
+        <input
+          type="text"
+          placeholder="Agent code (optional)"
+          value={newCode}
+          onChange={(e) => setNewCode(e.target.value)}
+          aria-label="Agent code of the new rep"
+        />
+        <input type="date" value={newHireDate} onChange={(e) => setNewHireDate(e.target.value)} aria-label="Hire date of the new rep" />
+        <button className="export-button" onClick={handleAdd} disabled={adding || !newName.trim()}>
+          Add rep
+        </button>
+      </div>
+
+      {error && <div className="dashboard-hint data-source-error">{error}</div>}
+
+      {reps.length === 0 ? (
+        <p className="dashboard-hint">No reps yet.</p>
+      ) : (
+        <table className="accounts-management-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Role</th>
+              <th>Agent code</th>
+              <th>Hire date</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {reps.map((rep) => (
+              // Keyed on the values too, so a reload resets the row's fields.
+              <RepRow key={`${rep.id}-${rep.name}-${rep.role}-${rep.hire_date}-${rep.agent_code}`} rep={rep} onChange={load} />
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}

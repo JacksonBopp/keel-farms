@@ -9,6 +9,7 @@ import { MapView } from './components/MapView'
 import { PlanView } from './components/PlanView'
 import { ProspectsView } from './components/ProspectsView'
 import { RepPerformanceView } from './components/RepPerformanceView'
+import { RepsView } from './components/RepsView'
 import { ImportsView } from './components/ImportsView'
 import { Icon, type IconName } from './components/ui/Icon'
 import { WeekPlanView } from './components/WeekPlanView'
@@ -17,6 +18,7 @@ type Tab =
   | 'accounts'
   | 'manage-accounts'
   | 'imports'
+  | 'reps'
   | 'routes'
   | 'plan'
   | 'prospects'
@@ -30,6 +32,7 @@ const ALL_TABS: { key: Tab; label: string }[] = [
   { key: 'accounts', label: 'Accounts' },
   { key: 'manage-accounts', label: 'Manage Accounts' },
   { key: 'imports', label: 'Imports' },
+  { key: 'reps', label: 'Reps' },
   { key: 'routes', label: 'Routes' },
   { key: 'plan', label: 'Plan' },
   { key: 'prospects', label: 'Prospects' },
@@ -60,6 +63,7 @@ const NAV_GROUPS: { label: string; tabs: { key: Tab; icon: IconName }[] }[] = [
       { key: 'accounts', icon: 'list' },
       { key: 'manage-accounts', icon: 'clipboard' },
       { key: 'imports', icon: 'upload' },
+      { key: 'reps', icon: 'users' },
       { key: 'routes', icon: 'route' },
       // The Plan tab is hidden: its features now live on the Routes tab
       // (weekly plans). PlanView stays in place until the new page has been
@@ -193,6 +197,7 @@ function App() {
               {tab === 'accounts' && <Dashboard />}
               {tab === 'manage-accounts' && <AccountsManagementView />}
               {tab === 'imports' && <ImportsView />}
+              {tab === 'reps' && <RepsView />}
               {tab === 'routes' && <WeekPlanView />}
               {tab === 'plan' && <PlanView />}
               {tab === 'prospects' && <ProspectsView />}

@@ -451,3 +451,17 @@ export async function rejectSurveyChange(surveyId: string): Promise<SurveyDecisi
   return decideSurvey(surveyId, 'reject')
 }
 
+export async function createRep(body: {
+  name: string
+  role?: string | null
+  hire_date?: string | null
+  agent_code?: string | null
+}): Promise<RepInfo> {
+  const res = await fetch(`${API_BASE_URL}/api/reps`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return jsonOrError(res, 'Failed to add rep')
+}
+
