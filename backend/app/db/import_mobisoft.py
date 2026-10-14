@@ -23,17 +23,24 @@ The export file itself (.csv or .xlsx) is parsed and checked by
 mobisoft_reader.py. Rows it can't use are listed in
 mobisoft_row_problems.csv rather than silently skipped. A row from an
 agent code the database doesn't know yet is still imported, under a new
-rep for a manager to name (see ensure_reps). Every run is also recorded in the database
+rep for a manager to name (see ensure_reps).
+
+A visit is one account on one day (AGENTS D8): a rep may file several
+surveys on one visit, so they're combined, with the day's largest invoice
+as its order (see combine_day). Surveys of Type "Call" are stored as calls,
+never visits (AGENTS D9, D21). Every run is also recorded in the database
 (ImportBatch, with its ImportRowProblems) so the app can show the import
 history and the rows that need fixing.
 """
 
 import csv
 import hashlib
+import json
 import re
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
+from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -42,8 +49,18 @@ import openpyxl
 import xlrd
 
 from app.db.base import Base, SessionLocal, engine
-from app.db.mobisoft_reader import ColumnMap, SurveyRow, read_survey_export
-from app.db.models import Account, AccountType, ImportBatch, ImportRowProblem, Rep, RepRole, Visit
+from app.db.mobisoft_reader import COLUMN_MAP_PATH, ColumnMap, SurveyRow, read_survey_export
+from app.db.models import (
+    Account,
+    AccountType,
+    Call,
+    ImportBatch,
+    ImportRowProblem,
+    Rep,
+    RepRole,
+    SourceRow,
+    Visit,
+)
 from app.db.source_rows import IncomingRow, reconcile
 from app.services.account_matching import NameIndex, NameMatch
 
@@ -549,6 +566,127 @@ def survey_records(rows: list[SurveyRow]) -> list[IncomingRow]:
     ]
 
 
+SAME_DAY_RULES = ("max", "sum")
+
+
+def same_day_invoice_rule(path: Path = COLUMN_MAP_PATH) -> str:
+    """How a visit's invoices combine into its order value (AGENTS D8):
+    "max" takes the largest -- the sponsor says a rep may file another
+    survey on the same visit to record the updated total -- and "sum"
+    adds them. Set as "same_day_invoices" in sources/mobisoft_surveys.json.
+    """
+    rule = json.loads(path.read_text(encoding="utf-8")).get("same_day_invoices", "max")
+    if rule not in SAME_DAY_RULES:
+        raise ValueError(f"same_day_invoices must be one of {SAME_DAY_RULES}, not {rule!r}")
+    return rule
+
+
+def is_call(survey: dict) -> bool:
+    """survey: survey_values() output. A survey is all calls or all visits."""
+    return all(line["contact_type"] == "call" for line in survey["lines"])
+
+
+@dataclass(frozen=True)
+class DayVisit:
+    agent_code: str
+    sale_amount: float
+    is_new_pod: bool
+    several_invoices: bool
+
+
+def combine_day(surveys: list[dict], rule: str, assigned_code: str | None = None) -> DayVisit:
+    """One account's visit surveys on one day (survey_values() output)
+    combined into the one visit they describe (AGENTS D8).
+
+    The same invoice number is often on several of the day's surveys (the
+    rep re-filed it), so each invoice counts once, at its largest amount.
+
+    A few days have surveys from two reps, usually both filing the same
+    order (decision sheet A4j). The visit goes to the rep who recorded the
+    day's largest order; on a tie, to whoever filed more surveys that day;
+    still tied, to the account's assigned rep (assigned_code), else the
+    lowest agent code.
+    """
+    invoices: dict[str, float] = {}
+    best_order: dict[str, float] = {}
+    surveys_by_rep: Counter = Counter()
+    for survey in surveys:
+        code = survey["agent_code"]
+        surveys_by_rep[code] += 1
+        for line in survey["lines"]:
+            if line["invoice_no"]:
+                amount = line["invoice_amount"]
+                invoices[line["invoice_no"]] = max(amount, invoices.get(line["invoice_no"], 0.0))
+                best_order[code] = max(amount, best_order.get(code, 0.0))
+    if not invoices:
+        sale_amount = 0.0
+    elif rule == "max":
+        sale_amount = max(invoices.values())
+    else:
+        sale_amount = round(sum(invoices.values()), 2)
+    return DayVisit(
+        agent_code=min(
+            surveys_by_rep,
+            key=lambda c: (-best_order.get(c, 0.0), -surveys_by_rep[c], c != assigned_code, c),
+        ),
+        sale_amount=sale_amount,
+        is_new_pod=any(is_new_pod(tuple(line["incentives"])) for s in surveys for line in s["lines"]),
+        several_invoices=len(invoices) > 1,
+    )
+
+
+def record_contacts(
+    db, new_survey_ids: set[str], accounts_by_name: dict[str, Account], reps_by_code: dict[str, Rep], rule: str
+) -> tuple[int, int, int]:
+    """Visits and calls for the surveys stored for the first time by this
+    import. A visit is one account-day: a new survey on a day that already
+    has a visit recomputes that visit from all the day's stored surveys
+    instead of adding a second one. Surveys held for review (changed in
+    Mobisoft) keep their stored values until a person accepts them.
+    Returns (visits added, visits updated, calls added).
+    """
+    stored = [row.field_values for row in db.query(SourceRow).filter_by(source=IMPORT_SOURCE)]
+    new = sorted((s for s in stored if s["survey_id"] in new_survey_ids), key=lambda s: s["survey_id"])
+
+    calls_added = 0
+    for survey in new:
+        if is_call(survey):
+            db.add(
+                Call(
+                    account=accounts_by_name[survey["cust_name"]],
+                    rep=reps_by_code[survey["agent_code"]],
+                    call_date=date.fromisoformat(survey["visit_date"]),
+                    survey_id=survey["survey_id"],
+                )
+            )
+            calls_added += 1
+
+    surveys_by_day: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for survey in sorted(stored, key=lambda s: s["survey_id"]):
+        if not is_call(survey):
+            surveys_by_day[(survey["cust_code"], survey["visit_date"])].append(survey)
+    existing = {(v.account_id, v.visit_date): v for v in db.query(Visit).all()}
+
+    added = updated = 0
+    for day_key in sorted({(s["cust_code"], s["visit_date"]) for s in new if not is_call(s)}):
+        surveys = surveys_by_day[day_key]
+        account = accounts_by_name[surveys[0]["cust_name"]]
+        day = combine_day(surveys, rule, account.rep.agent_code)
+        visit_date = date.fromisoformat(day_key[1])
+        visit = existing.get((account.id, visit_date))
+        if visit is None:
+            visit = Visit(account=account, visit_date=visit_date, dwell_minutes=None)
+            db.add(visit)
+            added += 1
+        else:
+            updated += 1
+        visit.rep = reps_by_code[day.agent_code]
+        visit.sale_amount = day.sale_amount
+        visit.is_new_pod = day.is_new_pod
+        visit.several_invoices = day.several_invoices
+    return added, updated, calls_added
+
+
 def load_sponsor_rep_assignments(path: Path) -> tuple[dict[str, str], NameIndex]:
     """Account name -> the Rep column's raw text, from the "ABCD" sheet of
     the sponsor's route workbook. Empty if the file isn't present.
@@ -785,51 +923,16 @@ def import_data() -> None:
 
         # Every Mobisoft export is the full history (AGENTS D13): compare it
         # survey by survey with what's stored. Only surveys seen for the
-        # first time become visits -- a survey whose values changed in
-        # Mobisoft is held for review instead of adding a second visit, and
+        # first time add to the visits (one per account-day) and calls -- a
+        # survey whose values changed in Mobisoft is held for review, and
         # one that vanished from the export is flagged rather than deleted.
         comparison = reconcile(db, IMPORT_SOURCE, batch, survey_records(rows), export.surveys_in_file)
-        new_surveys = set(comparison.new)
-
-        # Backstop for a database filled before rows were stored: its visits
-        # already exist, so every row now counts as "new". Compare counts
-        # per fingerprint, as the importer used to, and only insert the
-        # delta -- two genuinely separate same-day zero-sale visits at the
-        # same account share a fingerprint, so a plain "exists?" check
-        # wouldn't do.
-        existing_visit_counts: Counter = Counter()
-        for visit in db.query(Visit).all():
-            existing_visit_counts[
-                (visit.account_id, visit.rep_id, visit.visit_date, visit.sale_amount, visit.is_new_pod)
-            ] += 1
-
-        batch_visit_counts: Counter = Counter()
-        visits_added = 0
-        for row in rows:
-            if row.survey_id not in new_surveys:
-                continue
-            account = accounts_by_name[row.cust_name]
-            rep = reps_by_code[row.agent_code]
-            visit_date = row.visit_date
-            sale_amount = row.invoice_amount
-            new_pod = is_new_pod(row.incentives)
-            fingerprint = (account.id, rep.id, visit_date, sale_amount, new_pod)
-
-            batch_visit_counts[fingerprint] += 1
-            if batch_visit_counts[fingerprint] > existing_visit_counts[fingerprint]:
-                db.add(
-                    Visit(
-                        account=account,
-                        rep=rep,
-                        visit_date=visit_date,
-                        sale_amount=sale_amount,
-                        dwell_minutes=None,
-                        is_new_pod=new_pod,
-                    )
-                )
-                visits_added += 1
-
+        visits_added, visits_updated, calls_added = record_contacts(
+            db, set(comparison.new), accounts_by_name, reps_by_code, same_day_invoice_rule()
+        )
         batch.visits_added = visits_added
+        batch.visits_updated = visits_updated
+        batch.calls_added = calls_added
         db.commit()
 
         all_accounts = db.query(Account).all()
@@ -888,7 +991,8 @@ def import_data() -> None:
         linked = methods["exact"] + methods["store_number"] + methods["fuzzy"]
         print(
             f"Imported {new_account_count} new accounts ({len(all_accounts)} total), "
-            f"{visits_added} new visits ({len(rows)} rows processed).\n"
+            f"{visits_added} new visits, {visits_updated} updated by a new survey on the same day, "
+            f"{calls_added} new calls ({len(rows)} rows processed).\n"
             f"New agent codes, added as reps for a manager to name: {', '.join(new_codes) or 'none'}.\n"
             f"Compared with stored surveys: {batch.records_new} new, {batch.records_unchanged} unchanged, "
             f"{batch.records_changed} changed (held for review), {batch.records_missing} no longer in the export.\n"

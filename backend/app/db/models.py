@@ -190,6 +190,10 @@ class DataSource(Base):
 
 
 class Visit(Base):
+    """An in-person visit. From Mobisoft, one per account per day: a rep
+    may file several surveys on one visit, e.g. to record an updated order
+    total (AGENTS D8). Phone calls are not visits -- see Call."""
+
     __tablename__ = "visits"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -205,9 +209,34 @@ class Visit(Base):
     # incentive tags on the row (see import_mobisoft.py). Defaults False
     # for the synthetic seed data, which has no equivalent concept.
     is_new_pod: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # True when the day's surveys carry more than one invoice number.
+    # sale_amount is then the largest of them (or their sum -- the
+    # "same_day_invoices" rule in sources/mobisoft_surveys.json) until the
+    # sponsor says whether the second is a revision or an extra order
+    # (decision sheet A4h).
+    several_invoices: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     account: Mapped["Account"] = relationship(back_populates="visits")
     rep: Mapped["Rep"] = relationship(back_populates="visits")
+
+
+class Call(Base):
+    """A phone call logged in Mobisoft (a survey of Type "Call"). Kept out
+    of visits, so it never counts as a stop, resets "days since last
+    visit", or lowers the order rate -- calls never carry an order
+    (AGENTS D9, D21)."""
+
+    __tablename__ = "calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
+    rep_id: Mapped[int] = mapped_column(ForeignKey("reps.id"), nullable=False)
+    call_date: Mapped[date] = mapped_column(Date, nullable=False)
+    # The Mobisoft survey (DocNum) it came from.
+    survey_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+
+    account: Mapped["Account"] = relationship()
+    rep: Mapped["Rep"] = relationship()
 
 
 class RouteSnapshot(Base):
@@ -322,6 +351,10 @@ class ImportBatch(Base):
     rows_used: Mapped[int] = mapped_column(Integer, nullable=False)
     rows_left_out: Mapped[int] = mapped_column(Integer, nullable=False)
     visits_added: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Existing visits whose day got another survey in this file (e.g. a
+    # later re-filing of the order total), so their values were recomputed.
+    visits_updated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    calls_added: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # How the file compared with the records already stored (see
     # SourceRow; for Mobisoft a record is one survey): first seen /
     # identical / different (held for review) / newly missing from the

@@ -14,7 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import import_mobisoft
-from app.db.models import Account, AccountType, ImportBatch, Rep, RepRole, SourceRow, Visit
+from app.db.models import Account, AccountType, Call, ImportBatch, Rep, RepRole, SourceRow, Visit
 from tests.mobisoft_fixture import FIXTURE, fixture_as_xlsx
 
 MOBISOFT_HEADER = [
@@ -181,7 +181,7 @@ def test_import_reads_every_quirk_of_the_synthetic_export(import_env, monkeypatc
     try:
         assert "Synthetic Spirits, Inc." in {a.name for a in db.query(Account).all()}
         visits = db.query(Visit).all()
-        assert len(visits) == 8  # one per usable row, as before this change
+        assert len(visits) == 5  # one per account-day; the call isn't a visit
         assert max(v.sale_amount for v in visits) == 150.0
     finally:
         db.close()
@@ -202,8 +202,9 @@ def test_each_import_is_recorded_with_the_rows_it_left_out(import_env, monkeypat
         assert batch.filename == FIXTURE.name
         assert batch.file_sha256 == hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
         assert (batch.rows_in_file, batch.rows_used, batch.rows_left_out) == (12, 8, 4)
-        assert batch.visits_added == 8
-        # 8 usable rows are 7 surveys: survey 5004 carries two invoices.
+        assert (batch.visits_added, batch.visits_updated, batch.calls_added) == (5, 0, 1)
+        # 8 usable rows are 7 surveys (survey 5004 carries two invoices):
+        # 5 visit days -- 5001 and 5002 are one visit -- and 1 call.
         assert (batch.records_new, batch.records_unchanged, batch.records_changed, batch.records_missing) == (7, 0, 0, 0)
         assert [(p.line, p.severity) for p in batch.problems] == [
             (9, "error"), (10, "error"), (12, "error"), (13, "error"), (14, "note"),
@@ -285,7 +286,7 @@ def test_the_same_data_as_csv_then_xlsx_is_unchanged(import_env, monkeypatch):
         batch = db.query(ImportBatch).order_by(ImportBatch.id.desc()).first()
         assert (batch.records_new, batch.records_unchanged, batch.records_changed) == (0, 7, 0)
         assert batch.visits_added == 0
-        assert db.query(Visit).count() == 8
+        assert db.query(Visit).count() == 5
     finally:
         db.close()
 
@@ -369,9 +370,150 @@ def test_import_accepts_the_xlsx_export(import_env, monkeypatch):
 
     db = import_env["session_local"]()
     try:
-        assert db.query(Visit).count() == 8
+        assert db.query(Visit).count() == 5
     finally:
         db.close()
+
+
+def _visits_by_account(import_env) -> dict[str, list[Visit]]:
+    db = import_env["session_local"]()
+    visits: dict[str, list[Visit]] = {}
+    for v in db.query(Visit).order_by(Visit.visit_date).all():
+        visits.setdefault(v.account.name, []).append(v)
+    db.close()
+    return visits
+
+
+def test_surveys_filed_on_one_visit_become_one_visit_at_its_largest_order(import_env, monkeypatch):
+    monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", FIXTURE)
+
+    import_mobisoft.import_data()
+
+    visits = _visits_by_account(import_env)
+    # Surveys 5001 and 5002 re-file invoice 9001 on the same day: one visit,
+    # the order counted once; New POD is on one of them.
+    shop = visits["Synthetic Bottle Shop"]
+    assert [(v.visit_date.isoformat(), v.sale_amount, v.is_new_pod) for v in shop] == [
+        ("2026-03-02", 150.0, True), ("2026-03-16", 0.0, False),
+    ]
+    # Survey 5004 carries invoices 9002 ($80) and 9003 ($120): the largest
+    # counts, and the visit is flagged until the sponsor answers A4h.
+    (tavern,) = visits["Synthetic Tavern"]
+    assert (tavern.sale_amount, tavern.several_invoices) == (120.0, True)
+    assert not any(v.several_invoices for name, vs in visits.items() if name != "Synthetic Tavern" for v in vs)
+
+
+def test_the_sum_rule_adds_a_days_invoices(import_env, monkeypatch):
+    monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", FIXTURE)
+    monkeypatch.setattr(import_mobisoft, "same_day_invoice_rule", lambda: "sum")
+
+    import_mobisoft.import_data()
+
+    assert _visits_by_account(import_env)["Synthetic Tavern"][0].sale_amount == 200.0
+    assert _visits_by_account(import_env)["Synthetic Bottle Shop"][0].sale_amount == 150.0  # 9001 once
+
+
+def test_a_call_is_stored_as_a_call_not_a_visit(import_env, monkeypatch):
+    monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", FIXTURE)
+
+    import_mobisoft.import_data()
+
+    assert "Synthetic Market" not in _visits_by_account(import_env)
+    db = import_env["session_local"]()
+    try:
+        (call,) = db.query(Call).all()
+        assert (call.account.name, call.call_date.isoformat(), call.survey_id) == ("Synthetic Market", "2026-07-24", "5005")
+        assert call.rep.agent_code == "0003"
+    finally:
+        db.close()
+
+
+def test_a_new_survey_on_a_day_that_already_has_a_visit_updates_that_visit(import_env):
+    import_mobisoft.import_data()
+    refiled = {"CustName": "Bottles Pub", "ActiveAgent": "0001", "DocDate": "01152026", "InvocieAmount": "130.00", "Incentive": ""}
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [*BOTTLES_PUB_ROWS, refiled])
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        batch = db.query(ImportBatch).order_by(ImportBatch.id.desc()).first()
+        assert (batch.records_new, batch.visits_added, batch.visits_updated) == (1, 0, 1)
+        assert [(v.visit_date.isoformat(), v.sale_amount) for v in db.query(Visit).order_by(Visit.visit_date)] == [
+            ("2026-01-15", 130.0), ("2026-01-22", 0.0),
+        ]
+        assert db.query(Visit).filter_by(several_invoices=True).count() == 1  # 9001 and 9003 that day
+    finally:
+        db.close()
+
+
+def _survey(survey_id, agent_code, *lines):
+    return {
+        "survey_id": survey_id,
+        "agent_code": agent_code,
+        "lines": [
+            {"invoice_no": no, "invoice_amount": amount, "contact_type": "visit", "incentives": []}
+            for no, amount in lines
+        ],
+    }
+
+
+def test_a_day_with_two_reps_goes_to_the_rep_who_took_the_largest_order():
+    day = import_mobisoft.combine_day(
+        [_survey("1", "0001", (None, 0.0)), _survey("2", "0001", (None, 0.0)), _survey("3", "0003", ("9", 40.0))],
+        "max",
+    )
+    assert (day.agent_code, day.sale_amount, day.several_invoices) == ("0003", 40.0, False)
+
+
+def test_a_day_with_two_reps_and_no_order_goes_to_who_filed_more():
+    surveys = [_survey("1", "0003", (None, 0.0)), _survey("2", "0002", (None, 0.0)), _survey("3", "0003", (None, 0.0))]
+    assert import_mobisoft.combine_day(surveys, "max", assigned_code="0002").agent_code == "0003"
+
+
+def test_two_reps_filing_the_same_order_credits_the_accounts_assigned_rep():
+    surveys = [_survey("1", "0002", ("9", 80.0)), _survey("2", "0004", ("9", 80.0))]
+
+    assert import_mobisoft.combine_day(surveys, "max", assigned_code="0004").agent_code == "0004"
+    assert import_mobisoft.combine_day(surveys, "max", assigned_code="0002").agent_code == "0002"
+    # Neither is the assigned rep: the lower agent code.
+    assert import_mobisoft.combine_day(surveys, "max", assigned_code="0001").agent_code == "0002"
+    assert import_mobisoft.combine_day(surveys, "max").agent_code == "0002"
+
+
+def test_a_ride_along_visit_is_one_visit_credited_to_the_accounts_rep(import_env):
+    """Agent 0003 owns the account (most of its surveys); on one day 0001
+    rode along and both filed the same invoice."""
+    usual = {"CustName": "Ride Along Bar", "ActiveAgent": "0003", "InvocieAmount": "0", "Incentive": ""}
+    together = {"CustName": "Ride Along Bar", "DocDate": "03042026", "InvoiceDocNum": "7777", "InvocieAmount": "50", "Incentive": ""}
+    _write_mobisoft_csv(
+        import_mobisoft.MOBISOFT_CSV,
+        [
+            {**usual, "DocDate": "02032026"},
+            {**usual, "DocDate": "02172026"},
+            {**together, "ActiveAgent": "0001"},
+            {**together, "ActiveAgent": "0003"},
+        ],
+    )
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        visit = db.query(Visit).filter_by(sale_amount=50.0).one()
+        assert (visit.rep.agent_code, visit.several_invoices) == ("0003", False)
+        assert db.query(Visit).count() == 3
+    finally:
+        db.close()
+
+
+def test_an_unknown_same_day_rule_is_refused(tmp_path):
+    config = tmp_path / "surveys.json"
+    config.write_text('{"same_day_invoices": "average"}', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="same_day_invoices"):
+        import_mobisoft.same_day_invoice_rule(config)
+    assert import_mobisoft.same_day_invoice_rule() == "max"
 
 
 NEW_AGENT_ROWS = [
