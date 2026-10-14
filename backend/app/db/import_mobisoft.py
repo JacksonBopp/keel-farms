@@ -709,6 +709,9 @@ def record_contacts(
     Mobisoft) keep their stored values until a person accepts them.
     Returns (visits added, visits updated, calls added).
     """
+    # The app's sessions don't autoflush (app.db.base): without this, the
+    # surveys reconcile() just added wouldn't be in the query below.
+    db.flush()
     stored = [row.field_values for row in db.query(SourceRow).filter_by(source=IMPORT_SOURCE)]
     new = sorted((s for s in stored if s["survey_id"] in new_survey_ids), key=lambda s: s["survey_id"])
 

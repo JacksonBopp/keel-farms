@@ -82,7 +82,7 @@ def import_env(tmp_path, monkeypatch):
     _write_empty_pinata_csv(pinata_csv)
 
     engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}")
-    session_local = sessionmaker(bind=engine)
+    session_local = sessionmaker(bind=engine, autoflush=False)  # as app.db.base configures it
 
     monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", mobisoft_csv)
     monkeypatch.setattr(import_mobisoft, "PINATA_CSV", pinata_csv)
