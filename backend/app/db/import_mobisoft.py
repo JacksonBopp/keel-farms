@@ -22,10 +22,13 @@ so dropping in a newer customer list fills them in without a reset.
 The export file itself (.csv or .xlsx) is parsed and checked by
 mobisoft_reader.py. Rows it can't use -- and rows from an agent code this
 importer doesn't know -- are listed in mobisoft_row_problems.csv rather
-than silently skipped.
+than silently skipped. Every run is also recorded in the database
+(ImportBatch, with its ImportRowProblems) so the app can show the import
+history and the rows that need fixing.
 """
 
 import csv
+import hashlib
 import re
 import time
 from collections import Counter
@@ -39,7 +42,7 @@ import xlrd
 
 from app.db.base import Base, SessionLocal, engine
 from app.db.mobisoft_reader import SurveyRow, read_survey_export
-from app.db.models import Account, AccountType, Rep, RepRole, Visit
+from app.db.models import Account, AccountType, ImportBatch, ImportRowProblem, Rep, RepRole, Visit
 from app.services.account_matching import NameIndex, NameMatch
 
 DATA_DIR = Path(__file__).resolve().parents[3] / "backend" / "data" / "raw"
@@ -53,6 +56,8 @@ GEOCODE_CACHE_CSV = DATA_DIR / "geocode_cache.csv"
 SPONSOR_ROUTE_SHEET = DATA_DIR / "sponsor" / "2026 Route Optimization.xlsx"
 REP_REVIEW_CSV_OUT = DATA_DIR / "rep_assignment_review.csv"
 ROW_PROBLEMS_CSV_OUT = DATA_DIR / "mobisoft_row_problems.csv"
+# ImportBatch.source for this importer.
+IMPORT_SOURCE = "mobisoft_surveys"
 
 # Specification 1.1.2 -- candidate near-duplicate account names (e.g.
 # "Publix #1681" vs "Publix1681") are flagged for manual review, not
@@ -443,22 +448,37 @@ def find_fuzzy_duplicate_pairs(
     return pairs
 
 
-def load_valid_rows(path: Path) -> tuple[list[SurveyRow], list[tuple[int, str]]]:
-    """The export's usable rows, plus (line, problem) for every row left
-    out -- rows mobisoft_reader.py rejects, and rows from an agent code not
-    in AGENT_CODES (a new rep needs a name and role before their visits
-    can be attributed).
+@dataclass(frozen=True)
+class RowProblem:
+    line: int
+    # "error": the row was left out. "note": imported, but worth a look.
+    severity: str
+    message: str
+    raw_cells: dict[str, str]
+
+
+def load_valid_rows(path: Path) -> tuple[list[SurveyRow], list[RowProblem]]:
+    """The export's usable rows, plus a RowProblem for every row left out --
+    rows mobisoft_reader.py rejects, and rows from an agent code not in
+    AGENT_CODES (a new rep needs a name and role before their visits can be
+    attributed) -- and a note for every row the reader had to realign.
     """
     result = read_survey_export(path.name, path.read_bytes())
-    problems = [(e.row_number, e.message) for e in result.errors]
+    problems = [RowProblem(e.row_number, "error", e.message, e.raw) for e in result.errors]
     rows = []
     for row in result.rows:
         if row.agent_code in AGENT_CODES:
             rows.append(row)
         else:
-            problems.append((row.row_number, f"Unknown agent code {row.agent_code} -- add it to AGENT_INFO"))
-    problems += [(n, "Customer name contained a comma; row realigned") for n in result.realigned_rows]
-    return rows, sorted(problems)
+            message = f"Unknown agent code {row.agent_code} -- add it to AGENT_INFO"
+            problems.append(RowProblem(row.row_number, "error", message, row.raw))
+    realigned = set(result.realigned_rows)
+    problems += [
+        RowProblem(row.row_number, "note", "Customer name contained a comma; row realigned", row.raw)
+        for row in result.rows
+        if row.row_number in realigned
+    ]
+    return rows, sorted(problems, key=lambda p: (p.line, p.severity))
 
 
 def load_sponsor_rep_assignments(path: Path) -> tuple[dict[str, str], NameIndex]:
@@ -680,6 +700,24 @@ def import_data() -> None:
                 )
                 visits_added += 1
 
+        # Recorded in the same transaction as the visits, so the history
+        # can never claim a run that didn't land (or miss one that did).
+        rows_left_out = sum(1 for p in row_problems if p.severity == "error")
+        db.add(
+            ImportBatch(
+                source=IMPORT_SOURCE,
+                filename=MOBISOFT_CSV.name,
+                file_sha256=hashlib.sha256(MOBISOFT_CSV.read_bytes()).hexdigest(),
+                rows_in_file=len(rows) + rows_left_out,
+                rows_used=len(rows),
+                rows_left_out=rows_left_out,
+                visits_added=visits_added,
+                problems=[
+                    ImportRowProblem(line=p.line, severity=p.severity, message=p.message, raw_cells=p.raw_cells)
+                    for p in row_problems
+                ],
+            )
+        )
         db.commit()
 
         all_accounts = db.query(Account).all()
@@ -724,8 +762,8 @@ def import_data() -> None:
 
         with open(ROW_PROBLEMS_CSV_OUT, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
-            writer.writerow(["line", "problem"])
-            writer.writerows(row_problems)
+            writer.writerow(["line", "severity", "problem"])
+            writer.writerows((p.line, p.severity, p.message) for p in row_problems)
 
         duplicate_pairs = find_fuzzy_duplicate_pairs(all_accounts)
         with open(DUPLICATE_REVIEW_CSV_OUT, "w", newline="", encoding="utf-8") as f:
@@ -739,7 +777,8 @@ def import_data() -> None:
         print(
             f"Imported {new_account_count} new accounts ({len(all_accounts)} total), "
             f"{visits_added} new visits ({len(rows)} rows processed).\n"
-            f"Rows noted or left out: {len(row_problems)} (see {ROW_PROBLEMS_CSV_OUT}).\n"
+            f"Rows left out: {rows_left_out}; imported with a note: {len(row_problems) - rows_left_out} "
+            f"(see {ROW_PROBLEMS_CSV_OUT}, and import_row_problems in the database).\n"
             f"Matched to QuickBooks: {linked} of {len(matches)} "
             f"({dict(methods)}); {len(needs_review)} listed in {MATCHING_REVIEW_CSV_OUT}.\n"
             f"Placed on the map this run: {newly_placed} ({geocoder.lookups} new geocoder lookups). "

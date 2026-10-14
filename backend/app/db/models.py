@@ -2,6 +2,7 @@ import enum
 from datetime import date, datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     Date,
     DateTime,
@@ -287,6 +288,54 @@ class RoutePlanStop(Base):
     plan: Mapped["RoutePlan"] = relationship(back_populates="stops")
     rep: Mapped["Rep"] = relationship()
     account: Mapped["Account"] = relationship()
+
+
+class ImportBatch(Base):
+    """One run of an importer over one source file -- the import history a
+    manager sees, and what each run did. A run is recorded even when it
+    changed nothing, so re-importing the same file is visible rather than
+    silent (AGENTS D13).
+    """
+
+    __tablename__ = "import_batches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Which kind of file this was, e.g. "mobisoft_surveys".
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    filename: Mapped[str] = mapped_column(String, nullable=False)
+    # The exact file contents, so an identical re-upload can be recognized.
+    file_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(tz=timezone.utc)
+    )
+    rows_in_file: Mapped[int] = mapped_column(Integer, nullable=False)
+    rows_used: Mapped[int] = mapped_column(Integer, nullable=False)
+    rows_left_out: Mapped[int] = mapped_column(Integer, nullable=False)
+    visits_added: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    problems: Mapped[list["ImportRowProblem"]] = relationship(
+        back_populates="batch", cascade="all, delete-orphan", order_by="ImportRowProblem.line"
+    )
+
+
+class ImportRowProblem(Base):
+    """A row an import left out (severity "error") or imported with a caveat
+    ("note"), with its cells exactly as the file had them -- so the problem
+    can be shown in the app and fixed at the source, not just logged.
+    """
+
+    __tablename__ = "import_row_problems"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("import_batches.id"), nullable=False, index=True)
+    # Line in the file, counting the header as 1.
+    line: Mapped[int] = mapped_column(Integer, nullable=False)
+    severity: Mapped[str] = mapped_column(String, nullable=False)
+    message: Mapped[str] = mapped_column(String, nullable=False)
+    # Export column name -> cell text.
+    raw_cells: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    batch: Mapped["ImportBatch"] = relationship(back_populates="problems")
 
 
 class MonthlySales(Base):

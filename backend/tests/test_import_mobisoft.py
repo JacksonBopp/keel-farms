@@ -5,6 +5,7 @@ monkeypatched to an isolated temp SQLite database.
 """
 
 import csv
+import hashlib
 import zlib
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import import_mobisoft
-from app.db.models import Account, AccountType, Rep, Visit
+from app.db.models import Account, AccountType, ImportBatch, Rep, Visit
 from tests.mobisoft_fixture import FIXTURE, fixture_as_xlsx
 
 MOBISOFT_HEADER = [
@@ -189,6 +190,42 @@ def test_import_reads_every_quirk_of_the_synthetic_export(import_env, monkeypatc
     assert "realigned" in problems[14]
 
 
+def test_each_import_is_recorded_with_the_rows_it_left_out(import_env, monkeypatch):
+    monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", FIXTURE)
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        batch = db.query(ImportBatch).one()
+        assert batch.source == "mobisoft_surveys"
+        assert batch.filename == FIXTURE.name
+        assert batch.file_sha256 == hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
+        assert (batch.rows_in_file, batch.rows_used, batch.rows_left_out) == (12, 8, 4)
+        assert batch.visits_added == 8
+        assert [(p.line, p.severity) for p in batch.problems] == [
+            (9, "error"), (10, "error"), (12, "error"), (13, "error"), (14, "note"),
+        ]
+        # The cells are kept as the file had them, so the row can be shown and fixed.
+        assert batch.problems[0].raw_cells["InvocieAmount"] == "4082026"
+    finally:
+        db.close()
+
+
+def test_a_rerun_is_recorded_as_its_own_batch(import_env):
+    import_mobisoft.import_data()
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        first, second = db.query(ImportBatch).order_by(ImportBatch.id).all()
+        assert first.file_sha256 == second.file_sha256  # the same file, imported twice
+        assert (first.visits_added, second.visits_added) == (2, 0)
+        assert second.problems == []
+    finally:
+        db.close()
+
+
 def test_import_accepts_the_xlsx_export(import_env, monkeypatch):
     xlsx = import_env["tmp_path"] / "export.xlsx"
     xlsx.write_bytes(fixture_as_xlsx())  # dates and codes lose their leading zeros
@@ -218,6 +255,13 @@ def test_rows_from_an_unknown_agent_code_are_listed_not_imported(import_env):
     finally:
         db.close()
     assert "Unknown agent code 0009" in _row_problems(import_env)[0]["problem"]
+
+    db = import_env["session_local"]()
+    try:
+        problem = db.query(ImportBatch).one().problems[0]
+        assert (problem.severity, problem.raw_cells["ActiveAgent"]) == ("error", "0009")
+    finally:
+        db.close()
 
 
 def test_find_fuzzy_duplicate_pairs_flags_similar_names_of_the_same_type():
