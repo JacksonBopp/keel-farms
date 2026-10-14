@@ -180,9 +180,12 @@ def parse_store_key(name: str) -> tuple[str, int] | None:
 
 def build_pinata_address_book(path: Path) -> dict[tuple[str, int], str]:
     """Store-number -> street address, built from Piñata gig reports that
-    happen to carry a real address for the location they demoed at.
+    happen to carry a real address for the location they demoed at. Empty
+    if the file isn't present (e.g. on a server that only gets uploads).
     """
     book: dict[tuple[str, int], str] = {}
+    if not path.exists():
+        return book
     with open(path, encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             key = parse_store_key(row.get("LOCATION_NAME", ""))
@@ -219,6 +222,7 @@ class GeocodeCache:
                     )
 
     def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["query", "lat", "lon"])

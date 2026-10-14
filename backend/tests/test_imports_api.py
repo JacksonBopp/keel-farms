@@ -26,7 +26,7 @@ from tests.mobisoft_fixture import FIXTURE, fixture_as_xlsx
 def env(tmp_path, monkeypatch):
     engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
-    session_local = sessionmaker(bind=engine)
+    session_local = sessionmaker(bind=engine, autoflush=False)  # as app.db.base configures it
 
     def override_get_db():
         db = session_local()
@@ -183,3 +183,19 @@ def test_an_apply_that_fails_part_way_saves_nothing(env, monkeypatch):
 
 def test_problems_of_an_unknown_import_is_a_404(env):
     assert env["client"].get("/api/imports/999/problems").status_code == 404
+
+
+def test_an_upload_works_on_a_server_with_none_of_the_other_source_files(env, monkeypatch, tmp_path):
+    """A deployed server gets uploads but has no data/raw folder: no Piñata,
+    QuickBooks or route-sheet files, and no folder for the geocode cache."""
+    missing = tmp_path / "no_data_raw"
+    for name in ("PINATA_CSV", "QUICKBOOKS_CUSTOMERS_XLS", "SPONSOR_ROUTE_SHEET"):
+        monkeypatch.setattr(import_mobisoft, name, missing / "file")
+    monkeypatch.setattr(import_mobisoft, "GEOCODE_CACHE_CSV", missing / "geocode_cache.csv")
+
+    assert env["client"].post("/api/imports/mobisoft/preview", json=FIXTURE_BODY).status_code == 200
+    res = env["client"].post("/api/imports/mobisoft/apply", json=FIXTURE_BODY)
+
+    assert res.status_code == 200
+    assert _count(env, Visit) == 5
+
