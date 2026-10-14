@@ -312,6 +312,14 @@ class ImportBatch(Base):
     rows_used: Mapped[int] = mapped_column(Integer, nullable=False)
     rows_left_out: Mapped[int] = mapped_column(Integer, nullable=False)
     visits_added: Mapped[int] = mapped_column(Integer, nullable=False)
+    # How the file compared with the records already stored (see
+    # SourceRow; for Mobisoft a record is one survey): first seen /
+    # identical / different (held for review) / newly missing from the
+    # export (flagged, not deleted).
+    records_new: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    records_unchanged: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    records_changed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    records_missing: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     problems: Mapped[list["ImportRowProblem"]] = relationship(
         back_populates="batch", cascade="all, delete-orphan", order_by="ImportRowProblem.line"
@@ -336,6 +344,49 @@ class ImportRowProblem(Base):
     raw_cells: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     batch: Mapped["ImportBatch"] = relationship(back_populates="problems")
+
+
+class SourceRowStatus(str, enum.Enum):
+    ACTIVE = "active"
+    # A later upload had different values for this row. The stored values
+    # stay in use; the new ones wait in pending_field_values for a person.
+    CHANGED = "changed"
+    # The row is no longer in the (full-history) export -- possibly deleted
+    # in Mobisoft. Flagged for a person; nothing built from it is deleted.
+    MISSING = "missing"
+
+
+class SourceRow(Base):
+    """One record of a source, as the system currently believes it -- keyed
+    by the record's stable identity in that source, so a re-upload of the
+    full history can be compared record by record (AGENTS D4, D13).
+
+    For Mobisoft a record is one survey, keyed by its DocNum. A survey spans
+    one file row per invoice (a few carry two or three), so its invoices are
+    kept together here: editing any of them -- even an invoice number -- shows
+    up as a change to the survey, not as one survey deleted and another added.
+
+    field_values holds the parsed fields (dates, amounts, codes) and is what
+    comparisons use, so the same data uploaded as .csv and as .xlsx -- whose
+    raw cell text differs -- compares as unchanged. raw_cells keeps each file
+    row's cell text, for showing a person.
+    """
+
+    __tablename__ = "source_rows"
+    __table_args__ = (UniqueConstraint("source", "row_key", name="uq_source_rows_source_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    row_key: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default=SourceRowStatus.ACTIVE.value)
+    field_values: Mapped[dict] = mapped_column(JSON, nullable=False)
+    # One {column: cell text} per file row of the record.
+    raw_cells: Mapped[list] = mapped_column(JSON, nullable=False)
+    pending_field_values: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    pending_raw_cells: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    first_batch_id: Mapped[int] = mapped_column(ForeignKey("import_batches.id"), nullable=False)
+    # The latest import whose file contained this row.
+    last_seen_batch_id: Mapped[int] = mapped_column(ForeignKey("import_batches.id"), nullable=False)
 
 
 class MonthlySales(Base):

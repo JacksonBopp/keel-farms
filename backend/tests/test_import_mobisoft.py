@@ -14,7 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import import_mobisoft
-from app.db.models import Account, AccountType, ImportBatch, Rep, Visit
+from app.db.models import Account, AccountType, ImportBatch, Rep, SourceRow, Visit
 from tests.mobisoft_fixture import FIXTURE, fixture_as_xlsx
 
 MOBISOFT_HEADER = [
@@ -203,6 +203,8 @@ def test_each_import_is_recorded_with_the_rows_it_left_out(import_env, monkeypat
         assert batch.file_sha256 == hashlib.sha256(FIXTURE.read_bytes()).hexdigest()
         assert (batch.rows_in_file, batch.rows_used, batch.rows_left_out) == (12, 8, 4)
         assert batch.visits_added == 8
+        # 8 usable rows are 7 surveys: survey 5004 carries two invoices.
+        assert (batch.records_new, batch.records_unchanged, batch.records_changed, batch.records_missing) == (7, 0, 0, 0)
         assert [(p.line, p.severity) for p in batch.problems] == [
             (9, "error"), (10, "error"), (12, "error"), (13, "error"), (14, "note"),
         ]
@@ -222,6 +224,138 @@ def test_a_rerun_is_recorded_as_its_own_batch(import_env):
         assert first.file_sha256 == second.file_sha256  # the same file, imported twice
         assert (first.visits_added, second.visits_added) == (2, 0)
         assert second.problems == []
+    finally:
+        db.close()
+
+
+BOTTLES_PUB_ROWS = [
+    {"CustName": "Bottles Pub", "ActiveAgent": "0001", "DocDate": "01152026", "InvocieAmount": "100.00", "Incentive": ""},
+    {"CustName": "Bottles Pub", "ActiveAgent": "0001", "DocDate": "01222026", "InvocieAmount": "0.00", "Incentive": "New POD"},
+]
+
+
+def test_a_corrected_amount_is_held_for_review_instead_of_adding_a_second_visit(import_env):
+    """Before stored rows, a corrected amount in a re-export had a new
+    fingerprint, so it was imported as an extra visit next to the old one."""
+    import_mobisoft.import_data()
+    corrected = [{**BOTTLES_PUB_ROWS[0], "InvocieAmount": "110.00"}, BOTTLES_PUB_ROWS[1]]
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, corrected)
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert sorted(v.sale_amount for v in db.query(Visit).all()) == [0.0, 100.0]
+        batch = db.query(ImportBatch).order_by(ImportBatch.id.desc()).first()
+        assert (batch.records_changed, batch.visits_added) == (1, 0)
+        row = db.query(SourceRow).filter_by(status="changed").one()
+        stored, pending = row.field_values["lines"][0], row.pending_field_values["lines"][0]
+        assert (stored["invoice_amount"], pending["invoice_amount"]) == (100.0, 110.0)
+    finally:
+        db.close()
+
+
+def test_a_row_dropped_from_the_export_is_flagged_and_its_visit_kept(import_env):
+    import_mobisoft.import_data()
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, BOTTLES_PUB_ROWS[:1])
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert db.query(Visit).count() == 2
+        assert db.query(ImportBatch).order_by(ImportBatch.id.desc()).first().records_missing == 1
+        assert db.query(SourceRow).filter_by(status="missing").count() == 1
+    finally:
+        db.close()
+
+
+def test_the_same_data_as_csv_then_xlsx_is_unchanged(import_env, monkeypatch):
+    """The raw text differs (Excel drops leading zeros), the values don't."""
+    monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", FIXTURE)
+    import_mobisoft.import_data()
+    xlsx = import_env["tmp_path"] / "export.xlsx"
+    xlsx.write_bytes(fixture_as_xlsx())
+    monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", xlsx)
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        batch = db.query(ImportBatch).order_by(ImportBatch.id.desc()).first()
+        assert (batch.records_new, batch.records_unchanged, batch.records_changed) == (0, 7, 0)
+        assert batch.visits_added == 0
+        assert db.query(Visit).count() == 8
+    finally:
+        db.close()
+
+
+def test_a_survey_with_two_invoices_is_stored_as_one_record(import_env, monkeypatch):
+    monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", FIXTURE)
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        survey = db.query(SourceRow).filter_by(row_key="5004").one()
+        assert [line["invoice_no"] for line in survey.field_values["lines"]] == ["9002", "9003"]
+        assert len(survey.raw_cells) == 2  # one entry per file row
+        assert db.query(SourceRow).count() == 7
+    finally:
+        db.close()
+
+
+def test_an_edited_invoice_number_is_a_change_not_a_new_survey(import_env):
+    """Keyed by survey, an edited invoice number is held for review instead
+    of looking like one survey deleted and another added."""
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [{**BOTTLES_PUB_ROWS[0], "InvoiceDocNum": "9001"}])
+    import_mobisoft.import_data()
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [{**BOTTLES_PUB_ROWS[0], "InvoiceDocNum": "9101"}])
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        batch = db.query(ImportBatch).order_by(ImportBatch.id.desc()).first()
+        counts = (batch.records_new, batch.records_changed, batch.records_missing, batch.visits_added)
+        assert counts == (0, 1, 0, 0)
+        assert db.query(Visit).count() == 1
+    finally:
+        db.close()
+
+
+def test_a_survey_whose_rows_disagree_is_left_out(import_env):
+    _write_mobisoft_csv(
+        import_mobisoft.MOBISOFT_CSV,
+        [
+            {**BOTTLES_PUB_ROWS[0], "DocNum": "7000"},
+            {**BOTTLES_PUB_ROWS[1], "DocNum": "7000"},  # same survey, different date
+        ],
+    )
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert db.query(Visit).count() == 0
+        assert db.query(SourceRow).count() == 0
+    finally:
+        db.close()
+    problems = _row_problems(import_env)
+    assert [p["severity"] for p in problems] == ["error", "error"]
+    assert "disagree on customer, date or rep" in problems[0]["problem"]
+
+
+def test_a_survey_whose_row_became_unreadable_is_not_flagged_missing(import_env):
+    import_mobisoft.import_data()
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [BOTTLES_PUB_ROWS[0], {**BOTTLES_PUB_ROWS[1], "DocDate": "13012026"}])
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert db.query(ImportBatch).order_by(ImportBatch.id.desc()).first().records_missing == 0
+        assert db.query(SourceRow).filter_by(status="missing").count() == 0
     finally:
         db.close()
 
