@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.db.import_mobisoft import IMPORT_SOURCE, ImportOutcome, run_import
 from app.db.models import ImportBatch, SourceRow
+from app.db.survey_changes import accept_change, reject_change
 
 MAX_UPLOAD_BYTES = 10_000_000
 
@@ -181,8 +182,9 @@ def describe_changes(stored: dict, pending: dict) -> list[str]:
 
 def surveys_for_review(db: Session, status: str) -> list[dict]:
     """Stored Mobisoft surveys a person should look at: "changed" (the
-    latest export has different values -- held, not applied) or "missing"
-    (no longer in the export -- flagged, not deleted). Oldest visit first."""
+    latest export has different values -- held, not applied), "rejected"
+    (such a change, turned down -- can still be accepted) or "missing" (no
+    longer in the export -- flagged, not deleted). Oldest visit first."""
     rows = db.execute(
         select(SourceRow).where(SourceRow.source == IMPORT_SOURCE, SourceRow.status == status)
     ).scalars().all()
@@ -200,4 +202,32 @@ def surveys_for_review(db: Session, status: str) -> list[dict]:
         for row in rows
     ]
     return sorted(result, key=lambda r: (r["visit_date"], r["survey_id"]))
+
+
+def _decide(db: Session, decide) -> dict:
+    def run() -> dict:
+        try:
+            result = decide()
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        return result
+
+    return _locked(run)
+
+
+def accept_survey(db: Session, survey_id: str) -> dict:
+    """Apply a changed survey's new values; its visits/call are recomputed."""
+    return _decide(db, lambda: {"survey_id": survey_id, "effects": accept_change(db, survey_id)})
+
+
+def reject_survey(db: Session, survey_id: str) -> dict:
+    """Keep the stored values; the same change won't be flagged again."""
+
+    def decide() -> dict:
+        reject_change(db, survey_id)
+        return {"survey_id": survey_id, "effects": []}
+
+    return _decide(db, decide)
 

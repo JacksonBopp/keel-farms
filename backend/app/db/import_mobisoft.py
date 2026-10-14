@@ -61,7 +61,7 @@ from app.db.models import (
     SourceRow,
     Visit,
 )
-from app.db.source_rows import IncomingRow, reconcile
+from app.db.source_rows import IncomingRow, held_keys, reconcile
 from app.services.account_matching import NameIndex, NameMatch
 
 DATA_DIR = Path(__file__).resolve().parents[3] / "backend" / "data" / "raw"
@@ -755,11 +755,15 @@ def record_contacts(
             added += 1
         else:
             updated += 1
-        visit.rep = reps_by_code[day.agent_code]
-        visit.sale_amount = day.sale_amount
-        visit.is_new_pod = day.is_new_pod
-        visit.several_invoices = day.several_invoices
+        set_visit_values(visit, day, reps_by_code)
     return added, updated, calls_added
+
+
+def set_visit_values(visit: Visit, day: DayVisit, reps_by_code: dict[str, Rep]) -> None:
+    visit.rep = reps_by_code[day.agent_code]
+    visit.sale_amount = day.sale_amount
+    visit.is_new_pod = day.is_new_pod
+    visit.several_invoices = day.several_invoices
 
 
 def load_sponsor_rep_assignments(path: Path) -> tuple[dict[str, str], NameIndex]:
@@ -889,17 +893,22 @@ def run_import(db, filename: str, content: bytes, *, geocode: bool = True) -> Im
     qb_customers, qb_index = load_quickbooks_customers(QUICKBOOKS_CUSTOMERS_XLS)
     geocoder = GeocodeCache(GEOCODE_CACHE_CSV)
 
-    reps_by_code, new_codes = ensure_reps(db, {row.agent_code for row in rows})
+    # A survey whose values changed in Mobisoft is held for review, so its
+    # new values mustn't create an account or a rep yet -- accepting the
+    # change does that (survey_changes.py).
+    held = held_keys(db, IMPORT_SOURCE, survey_records(rows))
+    used_rows = [row for row in rows if row.survey_id not in held]
+    reps_by_code, new_codes = ensure_reps(db, {row.agent_code for row in used_rows})
     # One note per new agent code, on its first row, so the import's
     # review lists the reps a manager needs to name.
     for code in new_codes:
-        first = next(row for row in rows if row.agent_code == code)
+        first = next(row for row in used_rows if row.agent_code == code)
         message = (
             f"New agent code {code} -- its visits were imported under the rep "
             f"'{placeholder_rep_name(code)}' until a manager names them"
         )
         row_problems.append(RowProblem(first.row_number, "note", message, first.raw))
-    accounts_by_code, new_account_count, account_notes = ensure_accounts(db, rows, reps_by_code)
+    accounts_by_code, new_account_count, account_notes = ensure_accounts(db, used_rows, reps_by_code)
     row_problems += account_notes
     row_problems.sort(key=lambda p: (p.line, p.severity))
     # Every account, not only Mobisoft's -- the QuickBooks link, map pin

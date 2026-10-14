@@ -402,6 +402,10 @@ class SourceRowStatus(str, enum.Enum):
     # The row is no longer in the (full-history) export -- possibly deleted
     # in Mobisoft. Flagged for a person; nothing built from it is deleted.
     MISSING = "missing"
+    # A person turned the change down: the stored values stay, and the
+    # declined values are kept in pending_field_values so the same change
+    # isn't flagged again on the next upload (a different one is).
+    REJECTED = "rejected"
 
 
 class SourceRow(Base):
