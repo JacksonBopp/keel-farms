@@ -1,0 +1,188 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  applyMobisoftImport,
+  fetchImportProblems,
+  fetchImports,
+  fetchReps,
+  fetchSurveysForReview,
+  previewMobisoftImport,
+  updateRep,
+} from '../api'
+import type { ImportBatchRecord, ImportPreview, RepInfo, SurveyReviewItem } from '../types'
+import { ImportsView } from './ImportsView'
+
+vi.mock('../api')
+
+const mocked = {
+  apply: vi.mocked(applyMobisoftImport),
+  problems: vi.mocked(fetchImportProblems),
+  imports: vi.mocked(fetchImports),
+  reps: vi.mocked(fetchReps),
+  surveys: vi.mocked(fetchSurveysForReview),
+  preview: vi.mocked(previewMobisoftImport),
+  updateRep: vi.mocked(updateRep),
+}
+
+const COUNTS = {
+  filename: 'surveys.xlsx',
+  file_sha256: 'abc',
+  rows_in_file: 12,
+  rows_used: 8,
+  rows_left_out: 4,
+  surveys_new: 7,
+  surveys_unchanged: 0,
+  surveys_changed: 0,
+  surveys_missing: 0,
+  visits_added: 5,
+  visits_updated: 0,
+  calls_added: 1,
+}
+
+function preview(overrides: Partial<ImportPreview> = {}): ImportPreview {
+  return {
+    ...COUNTS,
+    new_accounts: 5,
+    new_agent_codes: [],
+    already_imported_at: null,
+    problems: [
+      { line: 9, severity: 'error', message: 'An amount on a row with no invoice' },
+      { line: 14, severity: 'note', message: 'Customer name contained a comma; row realigned' },
+    ],
+    ...overrides,
+  }
+}
+
+function batch(overrides: Partial<ImportBatchRecord> = {}): ImportBatchRecord {
+  return { ...COUNTS, id: 1, source: 'mobisoft_surveys', imported_at: '2026-10-14T15:00:00Z', ...overrides }
+}
+
+function rep(overrides: Partial<RepInfo>): RepInfo {
+  return {
+    id: 1,
+    name: 'Carlos',
+    role: 'sales_upsell',
+    hire_date: null,
+    tenure_days: null,
+    tenure_label: null,
+    agent_code: '0001',
+    is_active: true,
+    needs_review: false,
+    ...overrides,
+  }
+}
+
+function survey(overrides: Partial<SurveyReviewItem>): SurveyReviewItem {
+  return {
+    survey_id: '5004',
+    status: 'changed',
+    customer: 'Synthetic Tavern',
+    visit_date: '2026-03-03',
+    agent_code: '0002',
+    changes: ['invoice 9003 amount: 120.0 -> 125.0'],
+    first_import_id: 1,
+    last_seen_import_id: 2,
+    ...overrides,
+  }
+}
+
+async function chooseFile(content = 'abc') {
+  const input = await screen.findByLabelText('Choose file')
+  await userEvent.upload(input, new File([content], 'surveys.xlsx'))
+}
+
+beforeEach(() => {
+  mocked.imports.mockResolvedValue([])
+  mocked.reps.mockResolvedValue([])
+  mocked.surveys.mockResolvedValue([])
+})
+
+afterEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('ImportsView', () => {
+  it('previews a file, then imports it once confirmed', async () => {
+    mocked.preview.mockResolvedValue(preview())
+    mocked.apply.mockResolvedValue({ ...preview(), batch_id: 1 })
+    render(<ImportsView />)
+
+    await chooseFile()
+
+    const panel = await screen.findByLabelText('Import preview')
+    expect(mocked.preview).toHaveBeenCalledWith('surveys.xlsx', 'YWJj') // "abc", base64
+    expect(within(panel).getByText(/add 7 new survey\(s\) -- 5 visit\(s\), 1 call\(s\)/)).toBeInTheDocument()
+    expect(within(panel).getByText('1 row(s) left out, 1 imported with a note')).toBeInTheDocument()
+    expect(mocked.apply).not.toHaveBeenCalled()
+
+    await userEvent.click(within(panel).getByRole('button', { name: 'Import' }))
+
+    expect(mocked.apply).toHaveBeenCalledWith('surveys.xlsx', 'YWJj')
+    expect(await screen.findByText(/Imported surveys.xlsx: 7 new survey/)).toBeInTheDocument()
+    await waitFor(() => expect(mocked.imports).toHaveBeenCalledTimes(2)) // the page reloads
+  })
+
+  it("won't import a file that was already imported", async () => {
+    mocked.preview.mockResolvedValue(preview({ already_imported_at: '2026-10-01T09:30:00Z' }))
+    render(<ImportsView />)
+
+    await chooseFile()
+
+    const panel = await screen.findByLabelText('Import preview')
+    expect(within(panel).getByText(/already imported on/)).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Import' })).toBeDisabled()
+  })
+
+  it('shows why a file was refused', async () => {
+    mocked.preview.mockRejectedValue(new Error('Missing required column(s): DocNum'))
+    render(<ImportsView />)
+
+    await chooseFile()
+
+    expect(await screen.findByText('Missing required column(s): DocNum')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Import preview')).not.toBeInTheDocument()
+  })
+
+  it('lists only the reps that need a name, and saves a name and role', async () => {
+    mocked.reps.mockResolvedValue([rep({}), rep({ id: 5, name: 'Agent 0009', role: null, agent_code: '0009', needs_review: true })])
+    mocked.updateRep.mockResolvedValue(rep({ id: 5, name: 'Dana' }))
+    render(<ImportsView />)
+
+    const nameInput = await screen.findByLabelText('Name for agent 0009')
+    expect(screen.getByText('New reps to name (1)')).toBeInTheDocument()
+    await userEvent.clear(nameInput)
+    await userEvent.type(nameInput, 'Dana')
+    await userEvent.selectOptions(screen.getByLabelText('Role for agent 0009'), 'route_pedal')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(mocked.updateRep).toHaveBeenCalledWith(5, { name: 'Dana', role: 'route_pedal' })
+  })
+
+  it('shows changed and missing surveys with what changed', async () => {
+    mocked.surveys.mockImplementation(async (status) =>
+      status === 'changed'
+        ? [survey({})]
+        : [survey({ survey_id: '5010', status: 'missing', customer: 'Synthetic Spirits, Inc.', changes: [] })],
+    )
+    render(<ImportsView />)
+
+    expect(await screen.findByText('Changed in Mobisoft (1)')).toBeInTheDocument()
+    expect(screen.getByText('invoice 9003 amount: 120.0 -> 125.0')).toBeInTheDocument()
+    expect(screen.getByText('No longer in the export (1)')).toBeInTheDocument()
+    expect(screen.getByText('Synthetic Spirits, Inc.')).toBeInTheDocument()
+  })
+
+  it("shows an import's problem rows on request", async () => {
+    mocked.imports.mockResolvedValue([batch()])
+    mocked.problems.mockResolvedValue([
+      { line: 9, severity: 'error', message: 'An amount on a row with no invoice', raw_cells: { InvocieAmount: '4082026' } },
+    ])
+    render(<ImportsView />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Problem rows' }))
+
+    expect(mocked.problems).toHaveBeenCalledWith(1)
+    expect(await screen.findByText('1 row(s) left out, 0 imported with a note')).toBeInTheDocument()
+  })
+})

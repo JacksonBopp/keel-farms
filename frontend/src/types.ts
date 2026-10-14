@@ -391,3 +391,63 @@ export type ChatSummaryResponse = {
   question: string
   answer: string
 }
+
+// Mobisoft uploads (backend/app/services/mobisoft_upload.py). "Surveys"
+// are Mobisoft survey records; every export is the full history, so each
+// one is compared with what's stored.
+export type ImportCounts = {
+  filename: string
+  file_sha256: string
+  rows_in_file: number
+  rows_used: number
+  rows_left_out: number
+  surveys_new: number
+  surveys_unchanged: number
+  // Held for a person to review -- not applied.
+  surveys_changed: number
+  // No longer in the export -- flagged, never deleted.
+  surveys_missing: number
+  visits_added: number
+  visits_updated: number
+  calls_added: number
+}
+
+export type ImportBatchRecord = ImportCounts & {
+  id: number
+  source: string
+  imported_at: string
+}
+
+export type ImportProblem = {
+  line: number
+  // "error": the row was left out; "note": imported, but worth a look.
+  severity: 'error' | 'note'
+  message: string
+}
+
+export type ImportProblemDetail = ImportProblem & {
+  // The row's cells exactly as the file had them.
+  raw_cells: Record<string, string>
+}
+
+export type ImportPreview = ImportCounts & {
+  new_accounts: number
+  new_agent_codes: string[]
+  // Set when this exact file was imported before -- applying it is refused.
+  already_imported_at: string | null
+  problems: ImportProblem[]
+}
+
+export type ImportApplyResult = ImportPreview & { batch_id: number }
+
+export type SurveyReviewItem = {
+  survey_id: string
+  status: 'changed' | 'missing'
+  customer: string
+  visit_date: string
+  agent_code: string
+  // What the latest export has differently, in words; empty for "missing".
+  changes: string[]
+  first_import_id: number
+  last_seen_import_id: number
+}

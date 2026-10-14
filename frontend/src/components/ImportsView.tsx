@@ -1,0 +1,386 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  applyMobisoftImport,
+  fetchImportProblems,
+  fetchImports,
+  fetchReps,
+  fetchSurveysForReview,
+  previewMobisoftImport,
+  updateRep,
+} from '../api'
+import type { ImportBatchRecord, ImportPreview, ImportProblem, ImportProblemDetail, RepInfo, SurveyReviewItem } from '../types'
+
+const ROLE_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: 'Unknown' },
+  { value: 'sales_upsell', label: 'Sales / Upsell' },
+  { value: 'route_pedal', label: 'Route / Pedal' },
+]
+
+function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
+// The export is usually .xlsx (not text), so it's sent base64-encoded.
+function readAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+    reader.onerror = () => reject(new Error('Could not read that file.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+function ProblemList({ problems }: { problems: ImportProblem[] }) {
+  const errors = problems.filter((p) => p.severity === 'error').length
+  if (problems.length === 0) return <p className="dashboard-hint">Every row was read without a problem.</p>
+  return (
+    <details className="data-source-warning-details">
+      <summary>
+        {errors} row(s) left out, {problems.length - errors} imported with a note
+      </summary>
+      <ul>
+        {problems.map((p) => (
+          <li key={`${p.line}-${p.severity}-${p.message}`}>
+            Line {p.line} ({p.severity === 'error' ? 'left out' : 'note'}): {p.message}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
+function UploadPanel({ onImported }: { onImported: () => void }) {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [pending, setPending] = useState<{ filename: string; contentBase64: string; preview: ImportPreview } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+
+  async function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    setPending(null)
+    try {
+      const contentBase64 = await readAsBase64(file)
+      const preview = await previewMobisoftImport(file.name, contentBase64)
+      setPending({ filename: file.name, contentBase64, preview })
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  async function handleApply() {
+    if (!pending) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await applyMobisoftImport(pending.filename, pending.contentBase64)
+      setPending(null)
+      setMessage(
+        `Imported ${result.filename}: ${result.surveys_new} new survey(s), ${result.visits_added} visit(s) added, ` +
+          `${result.visits_updated} updated, ${result.calls_added} call(s) added.`,
+      )
+      onImported()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const preview = pending?.preview
+  return (
+    <section className="route-card data-source-card">
+      <div className="route-stop-header">
+        <span className="route-stop-name">Upload a Mobisoft export</span>
+      </div>
+      <p className="dashboard-hint">
+        Choose the Sales Surveys export (.xlsx or .csv). Each export is the full history: you'll see what it would
+        change before anything is saved.
+      </p>
+      <div className="data-source-actions">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".xlsx,.csv"
+          onChange={handleFileChosen}
+          disabled={busy}
+          id="mobisoft-upload"
+          className="data-source-file-input"
+        />
+        <label htmlFor="mobisoft-upload" className="sort-direction-toggle">
+          {busy && !pending ? 'Checking file...' : 'Choose file'}
+        </label>
+      </div>
+      {error && <div className="dashboard-hint data-source-error">{error}</div>}
+      {message && <div className="dashboard-hint">{message}</div>}
+
+      {preview && (
+        <div className="dashboard-hint" aria-label="Import preview">
+          <strong>{preview.filename} would:</strong>
+          <ul>
+            <li>
+              add {preview.surveys_new} new survey(s) -- {preview.visits_added} visit(s), {preview.calls_added} call(s)
+              {preview.visits_updated > 0 && `, and update ${preview.visits_updated} visit(s) with a new survey on the same day`}
+            </li>
+            <li>leave {preview.surveys_unchanged} survey(s) as they are</li>
+            <li>hold {preview.surveys_changed} changed survey(s) for review (not applied)</li>
+            <li>flag {preview.surveys_missing} survey(s) no longer in the export (not deleted)</li>
+            <li>add {preview.new_accounts} new account(s)</li>
+            {preview.new_agent_codes.length > 0 && (
+              <li>add a rep to name for new agent code(s) {preview.new_agent_codes.join(', ')}</li>
+            )}
+          </ul>
+          <ProblemList problems={preview.problems} />
+          {preview.already_imported_at && (
+            <div className="data-source-error">
+              This exact file was already imported on {formatDateTime(preview.already_imported_at)} -- importing it
+              again isn't allowed.
+            </div>
+          )}
+          <div className="data-source-actions">
+            <button className="export-button" onClick={handleApply} disabled={busy || Boolean(preview.already_imported_at)}>
+              Import
+            </button>
+            <button className="sort-direction-toggle" onClick={() => setPending(null)} disabled={busy}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function RepToName({ rep, onSaved }: { rep: RepInfo; onSaved: () => void }) {
+  const [name, setName] = useState(rep.name)
+  const [role, setRole] = useState(rep.role ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function handleSave() {
+    setBusy(true)
+    setError(null)
+    try {
+      await updateRep(rep.id, { name: name.trim(), role: role || null })
+      onSaved()
+    } catch (err) {
+      setError((err as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <tr>
+      <td>{rep.agent_code ?? '--'}</td>
+      <td>
+        <input type="text" value={name} onChange={(e) => setName(e.target.value)} aria-label={`Name for agent ${rep.agent_code}`} />
+      </td>
+      <td>
+        <select value={role} onChange={(e) => setRole(e.target.value)} aria-label={`Role for agent ${rep.agent_code}`}>
+          {ROLE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </td>
+      <td>
+        <button className="sort-direction-toggle" onClick={handleSave} disabled={busy || !name.trim()}>
+          Save
+        </button>
+        {error && <div className="dashboard-hint data-source-error">{error}</div>}
+      </td>
+    </tr>
+  )
+}
+
+function SurveyList({ title, hint, surveys }: { title: string; hint: string; surveys: SurveyReviewItem[] }) {
+  if (surveys.length === 0) return null
+  return (
+    <section className="route-card data-source-card">
+      <div className="route-stop-header">
+        <span className="route-stop-name">
+          {title} ({surveys.length})
+        </span>
+      </div>
+      <p className="dashboard-hint">{hint}</p>
+      <table className="accounts-management-table">
+        <thead>
+          <tr>
+            <th>Survey</th>
+            <th>Customer</th>
+            <th>Visit date</th>
+            <th>Agent</th>
+            {surveys.some((s) => s.changes.length > 0) && <th>What changed</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {surveys.map((s) => (
+            <tr key={s.survey_id}>
+              <td>{s.survey_id}</td>
+              <td>{s.customer}</td>
+              <td>{s.visit_date}</td>
+              <td>{s.agent_code}</td>
+              {s.changes.length > 0 && <td>{s.changes.join('; ')}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
+function HistoryRow({ batch }: { batch: ImportBatchRecord }) {
+  const [problems, setProblems] = useState<ImportProblemDetail[] | null>(null)
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function toggle() {
+    setOpen(!open)
+    if (problems === null) {
+      try {
+        setProblems(await fetchImportProblems(batch.id))
+      } catch (err) {
+        setError((err as Error).message)
+      }
+    }
+  }
+
+  return (
+    <>
+      <tr>
+        <td>{formatDateTime(batch.imported_at)}</td>
+        <td>{batch.filename}</td>
+        <td>
+          {batch.rows_used} of {batch.rows_in_file}
+        </td>
+        <td>
+          {batch.surveys_new} / {batch.surveys_unchanged} / {batch.surveys_changed} / {batch.surveys_missing}
+        </td>
+        <td>
+          {batch.visits_added} added, {batch.visits_updated} updated
+        </td>
+        <td>{batch.calls_added}</td>
+        <td>
+          <button className="sort-direction-toggle" onClick={toggle} aria-expanded={open}>
+            {open ? 'Hide' : 'Problem rows'}
+          </button>
+        </td>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={7}>
+            {error && <div className="dashboard-hint data-source-error">{error}</div>}
+            {problems && <ProblemList problems={problems} />}
+          </td>
+        </tr>
+      )}
+    </>
+  )
+}
+
+export function ImportsView() {
+  const [history, setHistory] = useState<ImportBatchRecord[] | null>(null)
+  const [repsToName, setRepsToName] = useState<RepInfo[]>([])
+  const [changed, setChanged] = useState<SurveyReviewItem[]>([])
+  const [missing, setMissing] = useState<SurveyReviewItem[]>([])
+  const [error, setError] = useState<string | null>(null)
+
+  function load() {
+    Promise.all([fetchImports(), fetchReps(), fetchSurveysForReview('changed'), fetchSurveysForReview('missing')])
+      .then(([imports, reps, changedSurveys, missingSurveys]) => {
+        setHistory(imports)
+        setRepsToName(reps.filter((r) => r.needs_review))
+        setChanged(changedSurveys)
+        setMissing(missingSurveys)
+        setError(null)
+      })
+      .catch((err: Error) => setError(err.message))
+  }
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  return (
+    <div className="dashboard">
+      <UploadPanel onImported={load} />
+      {error && <div className="dashboard-hint data-source-error">Could not load imports: {error}</div>}
+
+      {repsToName.length > 0 && (
+        <section className="route-card data-source-card">
+          <div className="route-stop-header">
+            <span className="route-stop-name">New reps to name ({repsToName.length})</span>
+          </div>
+          <p className="dashboard-hint">
+            These agent codes first appeared in an import. Their visits are already counted; naming them here updates
+            every visit and account they're on.
+          </p>
+          <table className="accounts-management-table">
+            <thead>
+              <tr>
+                <th>Agent code</th>
+                <th>Name</th>
+                <th>Role</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {repsToName.map((rep) => (
+                <RepToName key={rep.id} rep={rep} onSaved={load} />
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      <SurveyList
+        title="Changed in Mobisoft"
+        hint="The latest export has different values for these surveys. They're held, not applied -- the app still uses the values it had."
+        surveys={changed}
+      />
+      <SurveyList
+        title="No longer in the export"
+        hint="These surveys were in an earlier export but not the latest one -- possibly deleted in Mobisoft. Their visits are kept."
+        surveys={missing}
+      />
+
+      <section className="route-card data-source-card">
+        <div className="route-stop-header">
+          <span className="route-stop-name">Import history</span>
+        </div>
+        {history === null ? (
+          !error && <p className="dashboard-hint">Loading imports...</p>
+        ) : history.length === 0 ? (
+          <p className="dashboard-hint">No imports yet.</p>
+        ) : (
+          <table className="accounts-management-table">
+            <thead>
+              <tr>
+                <th>Imported</th>
+                <th>File</th>
+                <th>Rows used</th>
+                <th>Surveys new / unchanged / changed / missing</th>
+                <th>Visits</th>
+                <th>Calls</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((batch) => (
+                <HistoryRow key={batch.id} batch={batch} />
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </div>
+  )
+}

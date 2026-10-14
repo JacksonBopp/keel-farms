@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.import_mobisoft import IMPORT_SOURCE, ImportOutcome, run_import
-from app.db.models import ImportBatch
+from app.db.models import ImportBatch, SourceRow
 
 MAX_UPLOAD_BYTES = 10_000_000
 
@@ -141,3 +141,63 @@ def import_problems(db: Session, batch_id: int) -> list[dict] | None:
         {"line": p.line, "severity": p.severity, "message": p.message, "raw_cells": p.raw_cells}
         for p in batch.problems
     ]
+
+
+_SURVEY_FIELD_LABELS = {"cust_code": "customer code", "cust_name": "customer name", "agent_code": "agent code", "visit_date": "date"}
+_LINE_FIELD_LABELS = {
+    "invoice_amount": "amount",
+    "invoice_date": "invoice date",
+    "contact_type": "type",
+    "incentives": "tags",
+    "sku_flavor": "flavour",
+    "demo_requested": "demo requested",
+}
+
+
+def describe_changes(stored: dict, pending: dict) -> list[str]:
+    """What differs between a survey as stored and as the latest export
+    has it (survey_values() output), in words a manager can check."""
+    changes = [
+        f"{label}: {stored.get(field)} -> {pending.get(field)}"
+        for field, label in _SURVEY_FIELD_LABELS.items()
+        if stored.get(field) != pending.get(field)
+    ]
+    old = {line["invoice_no"]: line for line in stored["lines"]}
+    new = {line["invoice_no"]: line for line in pending["lines"]}
+    for invoice_no in sorted(old.keys() | new.keys(), key=lambda n: (n is not None, n or "")):
+        name = f"invoice {invoice_no}" if invoice_no else "no order"
+        if invoice_no not in new:
+            changes.append(f"{name} removed")
+        elif invoice_no not in old:
+            changes.append(f"{name} added ({new[invoice_no]['invoice_amount']})")
+        else:
+            changes += [
+                f"{name} {label}: {old[invoice_no].get(field)} -> {new[invoice_no].get(field)}"
+                for field, label in _LINE_FIELD_LABELS.items()
+                if old[invoice_no].get(field) != new[invoice_no].get(field)
+            ]
+    return changes
+
+
+def surveys_for_review(db: Session, status: str) -> list[dict]:
+    """Stored Mobisoft surveys a person should look at: "changed" (the
+    latest export has different values -- held, not applied) or "missing"
+    (no longer in the export -- flagged, not deleted). Oldest visit first."""
+    rows = db.execute(
+        select(SourceRow).where(SourceRow.source == IMPORT_SOURCE, SourceRow.status == status)
+    ).scalars().all()
+    result = [
+        {
+            "survey_id": row.row_key,
+            "status": row.status,
+            "customer": row.field_values["cust_name"],
+            "visit_date": row.field_values["visit_date"],
+            "agent_code": row.field_values["agent_code"],
+            "changes": describe_changes(row.field_values, row.pending_field_values) if row.pending_field_values else [],
+            "first_import_id": row.first_batch_id,
+            "last_seen_import_id": row.last_seen_batch_id,
+        }
+        for row in rows
+    ]
+    return sorted(result, key=lambda r: (r["visit_date"], r["survey_id"]))
+

@@ -7,6 +7,10 @@ import type {
   DataSource,
   DataSourceKind,
   DataSourceRefreshResult,
+  ImportApplyResult,
+  ImportBatchRecord,
+  ImportPreview,
+  ImportProblemDetail,
   PlanWeek,
   Prospect,
   RepInfo,
@@ -15,6 +19,7 @@ import type {
   RouteImportFormatReport,
   RouteImportResult,
   RoutesByRep,
+  SurveyReviewItem,
   WeekPlan,
   WeekSuggestion,
 } from './types'
@@ -380,3 +385,55 @@ export async function fetchChatSummary(vars: ChatSummaryVariables = {}): Promise
   }
   return res.json()
 }
+
+async function jsonOrError<T>(res: Response, fallback: string): Promise<T> {
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(typeof body?.detail === 'string' ? body.detail : `${fallback} (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function updateRep(
+  repId: number,
+  changes: { name?: string; role?: string | null; hire_date?: string | null; is_active?: boolean; agent_code?: string | null },
+): Promise<RepInfo> {
+  const res = await fetch(`${API_BASE_URL}/api/reps/${repId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(changes),
+  })
+  return jsonOrError(res, 'Failed to update rep')
+}
+
+async function mobisoftUpload<T>(action: 'preview' | 'apply', filename: string, contentBase64: string): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}/api/imports/mobisoft/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, content_base64: contentBase64 }),
+  })
+  return jsonOrError(res, action === 'preview' ? 'Could not check the file' : 'Import failed')
+}
+
+export async function previewMobisoftImport(filename: string, contentBase64: string): Promise<ImportPreview> {
+  return mobisoftUpload('preview', filename, contentBase64)
+}
+
+export async function applyMobisoftImport(filename: string, contentBase64: string): Promise<ImportApplyResult> {
+  return mobisoftUpload('apply', filename, contentBase64)
+}
+
+export async function fetchImports(): Promise<ImportBatchRecord[]> {
+  return jsonOrError(await fetch(`${API_BASE_URL}/api/imports`), 'Failed to load import history')
+}
+
+export async function fetchImportProblems(importId: number): Promise<ImportProblemDetail[]> {
+  return jsonOrError(await fetch(`${API_BASE_URL}/api/imports/${importId}/problems`), 'Failed to load problem rows')
+}
+
+export async function fetchSurveysForReview(status: 'changed' | 'missing'): Promise<SurveyReviewItem[]> {
+  const url = new URL(`${API_BASE_URL}/api/imports/mobisoft/surveys`)
+  url.searchParams.set('status', status)
+  return jsonOrError(await fetch(url), 'Failed to load surveys to review')
+}
+
