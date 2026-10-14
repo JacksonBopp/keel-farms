@@ -145,6 +145,68 @@ def test_reps_endpoint(client):
     assert data[0]["name"] == "Test Rep"
 
 
+def test_renaming_a_rep_shows_on_its_accounts_and_recommendations(client):
+    rep_id = client.get("/api/reps").json()[0]["id"]
+
+    res = client.patch(f"/api/reps/{rep_id}", json={"name": "Dana", "role": "sales_upsell"})
+
+    assert res.status_code == 200
+    assert (res.json()["name"], res.json()["role"], res.json()["hire_date"]) == ("Dana", "sales_upsell", "2020-01-01")
+    assert {a["rep_name"] for a in client.get("/api/accounts").json()} == {"Dana"}
+    assert {a["rep_name"] for a in client.get("/api/recommendations/accounts").json()} == {"Dana"}
+
+
+def test_a_rep_can_be_added_with_an_agent_code(client):
+    res = client.post("/api/reps", json={"name": "New Hire", "agent_code": "5"})
+
+    assert res.status_code == 200
+    body = res.json()
+    assert (body["agent_code"], body["role"], body["is_active"], body["needs_review"]) == ("0005", None, True, False)
+    assert "New Hire" in {r["name"] for r in client.get("/api/reps").json()}
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        ({"name": "  "}, 422),
+        ({"name": "test rep"}, 409),  # same name as "Test Rep", ignoring case
+        ({"name": "X", "agent_code": "12345"}, 422),
+        ({"name": "X", "agent_code": "00a1"}, 422),
+        ({"name": "X", "role": "manager"}, 422),
+    ],
+)
+def test_adding_a_rep_rejects_invalid_values(client, body, status):
+    assert client.post("/api/reps", json=body).status_code == status
+
+
+def test_an_agent_code_belongs_to_one_rep(client):
+    client.post("/api/reps", json={"name": "First", "agent_code": "0007"})
+
+    assert client.post("/api/reps", json={"name": "Second", "agent_code": "7"}).status_code == 409
+
+
+def test_an_agent_code_can_be_set_once_but_not_changed(client):
+    rep_id = client.get("/api/reps").json()[0]["id"]
+
+    assert client.patch(f"/api/reps/{rep_id}", json={"agent_code": "0006"}).json()["agent_code"] == "0006"
+    assert client.patch(f"/api/reps/{rep_id}", json={"agent_code": "6"}).status_code == 200  # same code
+    res = client.patch(f"/api/reps/{rep_id}", json={"agent_code": "0008"})
+    assert res.status_code == 409
+    assert client.get("/api/reps").json()[0]["agent_code"] == "0006"
+
+
+def test_a_rep_can_be_marked_as_left_and_role_cleared(client):
+    rep_id = client.get("/api/reps").json()[0]["id"]
+
+    body = client.patch(f"/api/reps/{rep_id}", json={"is_active": False, "role": None}).json()
+
+    assert (body["is_active"], body["role"], body["name"]) == (False, None, "Test Rep")
+
+
+def test_editing_a_missing_rep_is_a_404(client):
+    assert client.patch("/api/reps/999", json={"name": "Nobody"}).status_code == 404
+
+
 def test_reps_performance_endpoint(client):
     res = client.get("/api/reps/performance")
     assert res.status_code == 200
