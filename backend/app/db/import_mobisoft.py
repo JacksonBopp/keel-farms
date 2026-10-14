@@ -18,6 +18,11 @@ on a client-facing map is worse than a missing one, so nothing is guessed.
 
 Every run also re-checks existing accounts that are missing an address,
 so dropping in a newer customer list fills them in without a reset.
+
+The export file itself (.csv or .xlsx) is parsed and checked by
+mobisoft_reader.py. Rows it can't use -- and rows from an agent code this
+importer doesn't know -- are listed in mobisoft_row_problems.csv rather
+than silently skipped.
 """
 
 import csv
@@ -25,7 +30,6 @@ import re
 import time
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -34,6 +38,7 @@ import openpyxl
 import xlrd
 
 from app.db.base import Base, SessionLocal, engine
+from app.db.mobisoft_reader import SurveyRow, read_survey_export
 from app.db.models import Account, AccountType, Rep, RepRole, Visit
 from app.services.account_matching import NameIndex, NameMatch
 
@@ -47,6 +52,7 @@ MATCHING_REVIEW_CSV_OUT = DATA_DIR / "account_matching_review.csv"
 GEOCODE_CACHE_CSV = DATA_DIR / "geocode_cache.csv"
 SPONSOR_ROUTE_SHEET = DATA_DIR / "sponsor" / "2026 Route Optimization.xlsx"
 REP_REVIEW_CSV_OUT = DATA_DIR / "rep_assignment_review.csv"
+ROW_PROBLEMS_CSV_OUT = DATA_DIR / "mobisoft_row_problems.csv"
 
 # Specification 1.1.2 -- candidate near-duplicate account names (e.g.
 # "Publix #1681" vs "Publix1681") are flagged for manual review, not
@@ -384,33 +390,12 @@ def load_quickbooks_customers(path: Path) -> tuple[dict[str, QuickBooksCustomer]
     return customers, NameIndex(aliases)
 
 
-def parse_mobisoft_date(raw: str) -> date | None:
-    raw = raw.strip()
-    if len(raw) != 8 or not raw.isdigit():
-        return None
-    try:
-        # MMDDYYYY, a calendar date with no time zone to speak of.
-        return date(int(raw[4:]), int(raw[:2]), int(raw[2:4]))
-    except ValueError:
-        return None
-
-
-def parse_amount(raw: str) -> float:
-    raw = (raw or "").strip()
-    if not raw:
-        return 0.0
-    try:
-        return float(raw)
-    except ValueError:
-        return 0.0
-
-
-def is_new_pod(incentive: str) -> bool:
+def is_new_pod(incentives: tuple[str, ...]) -> bool:
     """Incentive is a comma-separated set of tags on the row (e.g. "New
-    POD,Fast Start Activation"), not a single value -- a plain equality
-    check would miss most of them. Specification 2.3.1.
+    POD,Fast Start Activation"), which the reader splits into a tuple --
+    "New POD" is one tag among them. Specification 2.3.1.
     """
-    return "new pod" in (incentive or "").lower()
+    return any(tag.lower() == "new pod" for tag in incentives)
 
 
 def normalize_account_name(name: str) -> str:
@@ -458,21 +443,22 @@ def find_fuzzy_duplicate_pairs(
     return pairs
 
 
-def load_valid_rows(path: Path) -> list[dict]:
-    """Reads the CSV, dropping rows that aren't real data -- e.g. an
-    embedded duplicate header row found mid-file in the current export
-    (ActiveAgent literally appears as a value), or rows with an
-    unparseable visit date.
+def load_valid_rows(path: Path) -> tuple[list[SurveyRow], list[tuple[int, str]]]:
+    """The export's usable rows, plus (line, problem) for every row left
+    out -- rows mobisoft_reader.py rejects, and rows from an agent code not
+    in AGENT_CODES (a new rep needs a name and role before their visits
+    can be attributed).
     """
+    result = read_survey_export(path.name, path.read_bytes())
+    problems = [(e.row_number, e.message) for e in result.errors]
     rows = []
-    with open(path, encoding="utf-8-sig") as f:
-        for row in csv.DictReader(f):
-            if row.get("ActiveAgent") not in AGENT_CODES:
-                continue
-            if parse_mobisoft_date(row.get("DocDate", "")) is None:
-                continue
+    for row in result.rows:
+        if row.agent_code in AGENT_CODES:
             rows.append(row)
-    return rows
+        else:
+            problems.append((row.row_number, f"Unknown agent code {row.agent_code} -- add it to AGENT_INFO"))
+    problems += [(n, "Customer name contained a comma; row realigned") for n in result.realigned_rows]
+    return rows, sorted(problems)
 
 
 def load_sponsor_rep_assignments(path: Path) -> tuple[dict[str, str], NameIndex]:
@@ -568,7 +554,7 @@ def import_data() -> None:
     pinata_book = build_pinata_address_book(PINATA_CSV)
     qb_customers, qb_index = load_quickbooks_customers(QUICKBOOKS_CUSTOMERS_XLS)
     geocoder = GeocodeCache(GEOCODE_CACHE_CSV)
-    rows = load_valid_rows(MOBISOFT_CSV)
+    rows, row_problems = load_valid_rows(MOBISOFT_CSV)
 
     # An account's "assigned rep" (Account.rep_id) is the agent who shows
     # up most often across its rows -- real accounts are sometimes visited
@@ -578,8 +564,7 @@ def import_data() -> None:
     # per-account simplification.
     agents_by_customer: dict[str, Counter] = {}
     for row in rows:
-        cust_name = row["CustName"].strip()
-        agents_by_customer.setdefault(cust_name, Counter())[row["ActiveAgent"]] += 1
+        agents_by_customer.setdefault(row.cust_name, Counter())[row.agent_code] += 1
     primary_agent_by_customer = {name: counts.most_common(1)[0][0] for name, counts in agents_by_customer.items()}
 
     db = SessionLocal()
@@ -674,12 +659,11 @@ def import_data() -> None:
         batch_visit_counts: Counter = Counter()
         visits_added = 0
         for row in rows:
-            cust_name = row["CustName"].strip()
-            account = accounts_by_name[cust_name]
-            rep = reps_by_code[row["ActiveAgent"]]
-            visit_date = parse_mobisoft_date(row["DocDate"])
-            sale_amount = parse_amount(row.get("InvocieAmount", ""))
-            new_pod = is_new_pod(row.get("Incentive", ""))
+            account = accounts_by_name[row.cust_name]
+            rep = reps_by_code[row.agent_code]
+            visit_date = row.visit_date
+            sale_amount = row.invoice_amount
+            new_pod = is_new_pod(row.incentives)
             fingerprint = (account.id, rep.id, visit_date, sale_amount, new_pod)
 
             batch_visit_counts[fingerprint] += 1
@@ -738,6 +722,11 @@ def import_data() -> None:
                 )
                 writer.writerow([name, sheet_rep, note])
 
+        with open(ROW_PROBLEMS_CSV_OUT, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["line", "problem"])
+            writer.writerows(row_problems)
+
         duplicate_pairs = find_fuzzy_duplicate_pairs(all_accounts)
         with open(DUPLICATE_REVIEW_CSV_OUT, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
@@ -750,6 +739,7 @@ def import_data() -> None:
         print(
             f"Imported {new_account_count} new accounts ({len(all_accounts)} total), "
             f"{visits_added} new visits ({len(rows)} rows processed).\n"
+            f"Rows noted or left out: {len(row_problems)} (see {ROW_PROBLEMS_CSV_OUT}).\n"
             f"Matched to QuickBooks: {linked} of {len(matches)} "
             f"({dict(methods)}); {len(needs_review)} listed in {MATCHING_REVIEW_CSV_OUT}.\n"
             f"Placed on the map this run: {newly_placed} ({geocoder.lookups} new geocoder lookups). "

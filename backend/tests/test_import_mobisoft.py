@@ -5,6 +5,7 @@ monkeypatched to an isolated temp SQLite database.
 """
 
 import csv
+import zlib
 from pathlib import Path
 
 import pytest
@@ -13,15 +14,36 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db import import_mobisoft
 from app.db.models import Account, AccountType, Rep, Visit
+from tests.mobisoft_fixture import FIXTURE, fixture_as_xlsx
 
-MOBISOFT_HEADER = ["CustName", "ActiveAgent", "DocDate", "InvocieAmount", "Incentive"]
+MOBISOFT_HEADER = [
+    "CustCode", "DocDate", "DocNum", "ActiveAgent", "CustName", "InvoiceDocNum", "InvocieAmount", "Incentive",
+]
 
 
 def _write_mobisoft_csv(path: Path, rows: list[dict]) -> None:
+    """Rows give CustName, ActiveAgent, DocDate, InvocieAmount and Incentive.
+    The identity columns the reader requires are filled in deterministically:
+    the customer code from the name, the survey number from the row's
+    position, and an invoice number for any row with a sale."""
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=MOBISOFT_HEADER)
         writer.writeheader()
-        writer.writerows(rows)
+        for i, row in enumerate(rows, start=1):
+            has_sale = float(row.get("InvocieAmount") or 0) > 0
+            writer.writerow(
+                {
+                    "CustCode": str(zlib.crc32(row["CustName"].encode()) % 100_000),
+                    "DocNum": str(5000 + i),
+                    "InvoiceDocNum": str(9000 + i) if has_sale else "0",
+                    **row,
+                }
+            )
+
+
+def _row_problems(import_env) -> list[dict]:
+    with open(import_env["tmp_path"] / "mobisoft_row_problems.csv", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
 
 
 def _write_empty_pinata_csv(path: Path) -> None:
@@ -72,6 +94,7 @@ def import_env(tmp_path, monkeypatch):
     monkeypatch.setattr(import_mobisoft, "QUICKBOOKS_CUSTOMERS_XLS", tmp_path / "no_customers.xls")
     monkeypatch.setattr(import_mobisoft, "SPONSOR_ROUTE_SHEET", tmp_path / "no_sponsor_sheet.xlsx")
     monkeypatch.setattr(import_mobisoft, "REP_REVIEW_CSV_OUT", tmp_path / "rep_assignment_review.csv")
+    monkeypatch.setattr(import_mobisoft, "ROW_PROBLEMS_CSV_OUT", tmp_path / "mobisoft_row_problems.csv")
     monkeypatch.setattr(import_mobisoft, "engine", engine)
     monkeypatch.setattr(import_mobisoft, "SessionLocal", session_local)
 
@@ -142,6 +165,59 @@ def test_import_writes_review_csvs(import_env):
 
     assert import_env["review_csv"].exists()
     assert import_env["duplicate_csv"].exists()
+    assert _row_problems(import_env) == []
+
+
+def test_import_reads_every_quirk_of_the_synthetic_export(import_env, monkeypatch):
+    """The synthetic export (see tests/fixtures/README.md): bad rows are
+    listed, not imported; the row with a comma in its customer name is
+    realigned instead of storing its invoice date as a sale."""
+    monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", FIXTURE)
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert "Synthetic Spirits, Inc." in {a.name for a in db.query(Account).all()}
+        visits = db.query(Visit).all()
+        assert len(visits) == 8  # one per usable row, as before this change
+        assert max(v.sale_amount for v in visits) == 150.0
+    finally:
+        db.close()
+    problems = {int(p["line"]): p["problem"] for p in _row_problems(import_env)}
+    assert sorted(problems) == [9, 10, 12, 13, 14]
+    assert "realigned" in problems[14]
+
+
+def test_import_accepts_the_xlsx_export(import_env, monkeypatch):
+    xlsx = import_env["tmp_path"] / "export.xlsx"
+    xlsx.write_bytes(fixture_as_xlsx())  # dates and codes lose their leading zeros
+    monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", xlsx)
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert db.query(Visit).count() == 8
+    finally:
+        db.close()
+
+
+def test_rows_from_an_unknown_agent_code_are_listed_not_imported(import_env):
+    _write_mobisoft_csv(
+        import_mobisoft.MOBISOFT_CSV,
+        [{"CustName": "New Rep Bar", "ActiveAgent": "0009", "DocDate": "01152026", "InvocieAmount": "50", "Incentive": ""}],
+    )
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert db.query(Account).count() == 0
+        assert db.query(Visit).count() == 0
+    finally:
+        db.close()
+    assert "Unknown agent code 0009" in _row_problems(import_env)[0]["problem"]
 
 
 def test_find_fuzzy_duplicate_pairs_flags_similar_names_of_the_same_type():

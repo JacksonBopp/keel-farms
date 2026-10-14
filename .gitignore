@@ -38,3 +38,6 @@ local docs/
 *.xlsx
 *.xls
 *.csv
+# Synthetic test fixtures: real column names, made-up values only -- never
+# real sponsor data (see backend/tests/fixtures/README.md).
+!backend/tests/fixtures/*.csv
