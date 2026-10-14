@@ -27,7 +27,7 @@ const mockedAddStop = vi.mocked(addPlanStop)
 const mockedReoptimize = vi.mocked(reoptimizePlan)
 const mockedApprove = vi.mocked(approvePlan)
 
-const REPS: RepInfo[] = [{ id: 1, name: 'Rep A', role: 'route_pedal', hire_date: null, tenure_days: null, tenure_label: null }]
+const REPS: RepInfo[] = [{ id: 1, name: 'Rep A', role: 'route_pedal', hire_date: null, tenure_days: null, tenure_label: null, agent_code: null, is_active: true, needs_review: false }]
 
 function account(overrides: Partial<AccountRecommendation> = {}): AccountRecommendation {
   return {

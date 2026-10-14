@@ -78,3 +78,45 @@ def test_overrides_survive_the_round_trip(monkeypatch):
     assert missing == ["Gone"]
     assert db.query(Account).filter_by(name="Kept").one().override_interval_days == 21
     db.close()
+
+
+def test_reps_survive_the_round_trip(monkeypatch):
+    """A manager's names, roles and "has left" -- and each rep's agent
+    code -- live only in the database, so a rebuild must keep them."""
+    session_factory = None
+
+    def fresh_database():
+        nonlocal session_factory
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        session_factory = sessionmaker(bind=engine)
+        monkeypatch.setattr(rebuild_local, "SessionLocal", session_factory)
+
+    fresh_database()
+    db = session_factory()
+    db.add_all(
+        [
+            Rep(
+                name="Dana",
+                role=RepRole.ROUTE_PEDAL,
+                hire_date=date(2026, 5, 1),
+                agent_code="0005",
+            ),
+            Rep(name="Agent 0007", role=None, needs_review=True, agent_code="0007"),
+            Rep(name="Left", role=RepRole.SALES_UPSELL, is_active=False),
+        ]
+    )
+    db.commit()
+    db.close()
+
+    saved = rebuild_local.save_reps()
+    fresh_database()
+    rebuild_local.restore_reps(saved)
+
+    db = session_factory()
+    reps = {r.name: r for r in db.query(Rep).all()}
+    assert reps["Dana"].agent_code == "0005"
+    assert (reps["Dana"].role, reps["Dana"].hire_date) == (RepRole.ROUTE_PEDAL, date(2026, 5, 1))
+    assert (reps["Agent 0007"].role, reps["Agent 0007"].needs_review) == (None, True)
+    assert reps["Left"].is_active is False
+    db.close()

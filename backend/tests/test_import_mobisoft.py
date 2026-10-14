@@ -14,7 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import import_mobisoft
-from app.db.models import Account, AccountType, ImportBatch, Rep, SourceRow, Visit
+from app.db.models import Account, AccountType, ImportBatch, Rep, RepRole, SourceRow, Visit
 from tests.mobisoft_fixture import FIXTURE, fixture_as_xlsx
 
 MOBISOFT_HEADER = [
@@ -113,7 +113,7 @@ def test_import_is_idempotent_on_a_second_run(import_env):
 
     db = import_env["session_local"]()
     try:
-        assert db.query(Rep).count() == 4  # the 4 placeholder agent codes, not doubled
+        assert db.query(Rep).count() == 4  # the 4 known reps, not doubled
         assert db.query(Account).count() == 1
         assert db.query(Visit).count() == 2
     finally:
@@ -374,26 +374,65 @@ def test_import_accepts_the_xlsx_export(import_env, monkeypatch):
         db.close()
 
 
-def test_rows_from_an_unknown_agent_code_are_listed_not_imported(import_env):
-    _write_mobisoft_csv(
-        import_mobisoft.MOBISOFT_CSV,
-        [{"CustName": "New Rep Bar", "ActiveAgent": "0009", "DocDate": "01152026", "InvocieAmount": "50", "Incentive": ""}],
-    )
+NEW_AGENT_ROWS = [
+    {"CustName": "New Rep Bar", "ActiveAgent": "0009", "DocDate": "01152026", "InvocieAmount": "50", "Incentive": ""},
+    {"CustName": "New Rep Bar", "ActiveAgent": "0009", "DocDate": "01292026", "InvocieAmount": "0", "Incentive": ""},
+]
+
+
+def test_an_unknown_agent_code_gets_a_placeholder_rep_and_its_visits_are_imported(import_env):
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, NEW_AGENT_ROWS)
 
     import_mobisoft.import_data()
 
     db = import_env["session_local"]()
     try:
-        assert db.query(Account).count() == 0
-        assert db.query(Visit).count() == 0
+        rep = db.query(Rep).filter_by(agent_code="0009").one()
+        assert (rep.name, rep.role, rep.needs_review, rep.is_active) == ("Agent 0009", None, True, True)
+        assert db.query(Account).one().rep is rep
+        assert [v.rep for v in db.query(Visit).all()] == [rep, rep]
+        batch = db.query(ImportBatch).one()
+        assert batch.rows_left_out == 0
+        assert [(p.line, p.severity) for p in batch.problems] == [(2, "note")]
     finally:
         db.close()
-    assert "Unknown agent code 0009" in _row_problems(import_env)[0]["problem"]
+    assert "New agent code 0009" in _row_problems(import_env)[0]["problem"]
+
+
+def test_a_placeholder_rep_is_created_once(import_env):
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, NEW_AGENT_ROWS)
+
+    import_mobisoft.import_data()
+    import_mobisoft.import_data()
 
     db = import_env["session_local"]()
     try:
-        problem = db.query(ImportBatch).one().problems[0]
-        assert (problem.severity, problem.raw_cells["ActiveAgent"]) == ("error", "0009")
+        assert db.query(Rep).filter_by(name="Agent 0009").count() == 1
+        assert db.query(ImportBatch).order_by(ImportBatch.id.desc()).first().problems == []
+    finally:
+        db.close()
+
+
+def test_naming_a_placeholder_rep_shows_on_its_visits_and_survives_the_next_import(import_env):
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, NEW_AGENT_ROWS)
+    import_mobisoft.import_data()
+    db = import_env["session_local"]()
+    rep = db.query(Rep).filter_by(agent_code="0009").one()
+    rep.name, rep.role, rep.needs_review = "Dana", RepRole.ROUTE_PEDAL, False
+    db.commit()
+    db.close()
+
+    _write_mobisoft_csv(
+        import_mobisoft.MOBISOFT_CSV,
+        [*NEW_AGENT_ROWS, {"CustName": "New Rep Bar", "ActiveAgent": "0009", "DocDate": "02122026", "InvocieAmount": "75", "Incentive": ""}],
+    )
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert {v.rep.name for v in db.query(Visit).all()} == {"Dana"}
+        assert db.query(Visit).count() == 3
+        assert db.query(Rep).filter_by(needs_review=True).count() == 0
     finally:
         db.close()
 
@@ -427,30 +466,51 @@ def test_find_fuzzy_duplicate_pairs_ignores_different_account_types():
     assert pairs == []
 
 
-def test_reps_get_real_names_keyed_by_agent_code(import_env):
+def test_the_known_reps_are_created_keyed_by_agent_code(import_env):
     import_mobisoft.import_data()
 
     db = import_env["session_local"]()
     try:
-        names = {rep.agent_code: rep.name for rep in db.query(Rep).all()}
-        assert names["0001"] == "Carlos"
-        assert names["0002"] == "Mohamed"
-        assert names["0003"] == "Peter"
+        reps = {rep.agent_code: rep for rep in db.query(Rep).all()}
+        assert {code: rep.name for code, rep in reps.items()} == {
+            "0001": "Carlos", "0002": "Mohamed", "0003": "Peter", "0004": "Former rep (0004)",
+        }
+        assert [code for code, rep in reps.items() if not rep.is_active] == ["0004"]
+        assert not any(rep.needs_review for rep in reps.values())
     finally:
         db.close()
 
 
-def test_placeholder_rep_from_an_older_import_is_renamed_not_duplicated(import_env):
+def test_a_managers_changes_to_a_rep_are_not_overwritten_by_the_next_import(import_env):
+    import_mobisoft.import_data()
+    db = import_env["session_local"]()
+    carlos = db.query(Rep).filter_by(agent_code="0001").one()
+    carlos.name, carlos.role = "Carlos R.", RepRole.ROUTE_PEDAL
+    db.commit()
+    db.close()
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        rep = db.query(Rep).filter_by(agent_code="0001").one()
+        assert (rep.name, rep.role) == ("Carlos R.", RepRole.ROUTE_PEDAL)
+        assert db.query(Rep).count() == 4
+    finally:
+        db.close()
+
+
+def test_a_rep_already_in_the_database_without_a_code_gets_it_not_a_duplicate(import_env):
+    """The route-sheet import creates reps by name, with no agent code."""
     from app.db.base import Base
-    from app.db.models import RepRole
 
     session_local = import_env["session_local"]
     Base.metadata.create_all(session_local.kw["bind"])
     db = session_local()
-    legacy = Rep(name="Agent 0002 (long-distance route)", role=RepRole.ROUTE_PEDAL)
-    db.add(legacy)
+    existing = Rep(name="Mohamed", role=RepRole.ROUTE_PEDAL)
+    db.add(existing)
     db.commit()
-    legacy_id = legacy.id
+    existing_id = existing.id
     db.close()
 
     import_mobisoft.import_data()
@@ -458,9 +518,7 @@ def test_placeholder_rep_from_an_older_import_is_renamed_not_duplicated(import_e
     db = session_local()
     try:
         assert db.query(Rep).count() == 4
-        renamed = db.get(Rep, legacy_id)
-        assert renamed.name == "Mohamed"
-        assert renamed.agent_code == "0002"
+        assert db.get(Rep, existing_id).agent_code == "0002"
     finally:
         db.close()
 
@@ -613,13 +671,38 @@ def test_inactive_rep_accounts_move_to_the_rep_the_sponsor_sheet_names(import_en
         assert owners["Old Route Bar"] == "Peter"
         assert owners["Unsure Bar"] == "Former rep (0004)"  # "Carlos??" isn't guessed at
         # History keeps its real rep -- only ownership moves.
-        assert {v.rep.agent_code for v in db.query(Visit).all()} == {"0004"}
+        assert {v.rep.name for v in db.query(Visit).all()} == {"Former rep (0004)"}
     finally:
         db.close()
 
     with open(import_env["tmp_path"] / "rep_assignment_review.csv", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert [(r["account_name"], r["sponsor_sheet_rep"]) for r in rows] == [("Unsure Bar", "Carlos??")]
+
+
+def test_accounts_of_a_rep_marked_as_left_move_on_the_next_import(import_env, monkeypatch):
+    _write_mobisoft_csv(
+        import_mobisoft.MOBISOFT_CSV,
+        [{"CustName": "Moved Bar", "ActiveAgent": "0003", "DocDate": "01152026", "InvocieAmount": "50", "Incentive": ""}],
+    )
+    sheet = import_env["tmp_path"] / "sponsor.xlsx"
+    _write_sponsor_sheet(sheet, [["Moved Bar", "", "C", "Carlos", ""]])
+    monkeypatch.setattr(import_mobisoft, "SPONSOR_ROUTE_SHEET", sheet)
+    import_mobisoft.import_data()
+    db = import_env["session_local"]()
+    assert db.query(Account).one().rep.name == "Peter"
+    db.query(Rep).filter_by(agent_code="0003").one().is_active = False
+    db.commit()
+    db.close()
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert db.query(Account).one().rep.name == "Carlos"
+        assert db.query(Visit).one().rep.name == "Peter"  # history keeps its real rep
+    finally:
+        db.close()
 
 
 def test_pinata_address_is_tried_when_the_quickbooks_address_cannot_be_placed(import_env, monkeypatch):

@@ -38,10 +38,13 @@ def list_reps(db: Session, as_of: date | None = None) -> list[dict]:
         {
             "id": rep.id,
             "name": rep.name,
-            "role": rep.role.value,
+            "role": rep.role.value if rep.role else None,
             "hire_date": rep.hire_date.isoformat() if rep.hire_date else None,
             "tenure_days": (as_of - rep.hire_date).days if rep.hire_date else None,
             "tenure_label": tenure_label(rep.hire_date, as_of) if rep.hire_date else None,
+            "agent_code": rep.agent_code,
+            "is_active": rep.is_active,
+            "needs_review": rep.needs_review,
         }
         for rep in reps
     ]
