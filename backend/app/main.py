@@ -7,6 +7,7 @@ from app.api.routes import (
     chat,
     data_sources,
     health,
+    imports,
     plans,
     prospects,
     recommendations,
@@ -35,3 +36,4 @@ app.include_router(activations.router, prefix="/api")
 app.include_router(data_sources.router, prefix="/api")
 app.include_router(accounts.router, prefix="/api")
 app.include_router(plans.router, prefix="/api")
+app.include_router(imports.router, prefix="/api")
