@@ -226,7 +226,10 @@ class TestCsvUploadImporter:
         stats = refresh_data_source(db_session, csv_source, approve=True)
 
         assert stats["created"] == 1
-        assert db_session.query(Account).filter_by(name="Route Store").one().override_interval_days == 7
+        account = db_session.query(Account).filter_by(name="Route Store").one()
+        # The sheet's frequency is history, not a manager's pinned interval (AGENTS D24).
+        assert account.override_interval_days is None
+        assert account.route_snapshot.source_service_frequency == "Weekly"
 
     def test_imports_a_row_with_explicit_coordinates(self, db_session, csv_source):
         csv_source.uploaded_content = (

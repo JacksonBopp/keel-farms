@@ -191,6 +191,7 @@ describe('DataSourcesView', () => {
         changed_accounts: 1,
         matched_accounts: 3,
         review_items: [],
+        grade_differences: ['Existing Store: sheet says A, the app has D -- $20/month'],
         new_account_details: ['New Store: address: 100 Main St; rep: Carlos; frequency: Weekly'],
         changed_account_details: ['Existing Store: route metrics: grade A, action Maintain'],
         summary_lines: [],
@@ -215,6 +216,8 @@ describe('DataSourcesView', () => {
     expect(await screen.findByText(/Existing Store: route metrics/i)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /1 new account\(s\) would be added/i }))
     expect(await screen.findByText(/New Store: address/i)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /1 account\(s\) are graded differently in the sheet/i }))
+    expect(await screen.findByText(/Existing Store: sheet says A, the app has D/i)).toBeInTheDocument()
     expect(mockedRefresh).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: /approve and import/i }))
     await waitFor(() => expect(mockedRefresh).toHaveBeenCalledWith(1, true))

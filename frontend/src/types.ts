@@ -290,6 +290,10 @@ export type AccountRecord = {
   override_grade: AccountGrade | null
   grade: AccountGrade | null
   grade_action: string | null
+  // The sponsor's route-sheet grade and the date it was imported -- history
+  // only; the grade above comes from visits.
+  sheet_grade: string | null
+  sheet_grade_date: string | null
 }
 
 export type ProspectTier = 'high_potential' | 'some_potential' | 'low_signal'
@@ -333,6 +337,9 @@ export type RouteImportChangeSummary = {
   changed_accounts: number
   matched_accounts: number
   review_items: string[]
+  // Accounts the sheet grades differently from the app -- for review only;
+  // importing the sheet never changes a grade.
+  grade_differences: string[]
   new_account_details: string[]
   changed_account_details: string[]
   summary_lines: string[]
@@ -360,7 +367,6 @@ export type RouteImportResult = {
     created: number
     updated: number
     rep_updates: number
-    cadence_updates: number
     review_rows: number
   }
   review_items: { account_name: string; field: string; value: string; candidate: string; note: string }[]

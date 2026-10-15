@@ -10,7 +10,7 @@ as every other test file's `db_session` fixture, just wired through
 FastAPI's dependency_overrides instead of called directly).
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -644,3 +644,18 @@ def test_legacy_create_plan_opens_the_week_instead_of_duplicating(plans_client):
     assert first["id"] == second["id"]
     assert first["week_start"] == WEEK_START
     assert plans_client.post("/api/plans", json={"planning_days": 0}).status_code == 422
+
+
+def test_account_records_show_the_route_sheet_grade_as_dated_history(client):
+    from app.db.models import RouteSnapshot
+
+    db = next(app.dependency_overrides[get_db]())
+    account = db.query(Account).one()
+    db.add(RouteSnapshot(account=account, source_file="sheet.csv", source_grade="D",
+                         imported_at=datetime(2026, 7, 23, 12, 0, tzinfo=timezone.utc)))
+    db.commit()
+
+    (record,) = client.get("/api/accounts").json()
+
+    assert (record["sheet_grade"], record["sheet_grade_date"]) == ("D", "2026-07-23")
+    assert record["grade"] == "A"  # the grade still comes from its visits
