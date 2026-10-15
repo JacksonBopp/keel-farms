@@ -19,25 +19,70 @@ D splits into two actions the same way the sponsor's sheet does: an
 account that sold meaningfully last year but has fallen to D is "Drop"
 (their D/Drop accounts had a median of $1,158 in 2025 sales); one that was
 always small is "Call Only" (median $180). Neither gets a standing route
-stop. Brand-new accounts with no visits aren't graded at all -- they stay
-"visit now" so a new store is never dropped before it's been worked.
+stop.
+
+New accounts (AGENTS D24) are graded "TBD" for their first 60 days,
+counted from their first visit -- every Mobisoft export is the full
+history, so that date holds however and whenever the data was loaded.
+Their visits come every 14 days if they ordered on the first visit and
+every 30 if they didn't: in the 2026 export, 26 of 36 new accounts that
+ordered on their first visit became C or better, while 119 of 134 that
+didn't ended at D. An account with no visits at all stays "visit now".
+After 60 days, an account younger than the window is graded on its sales
+over its real age, not the full window.
+
+Grades come from the account's own visits. The sponsor's route sheet is a
+dated snapshot of their hand-made grades, not a source of grades (D24).
+The cutoffs and periods live in grading_policy.json.
 """
 
+import json
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.models import Account, MonthlySales
 
-GRADE_LOOKBACK_DAYS = 150
+POLICY_PATH = Path(__file__).with_name("grading_policy.json")
+
+
+@dataclass(frozen=True)
+class GradingPolicy:
+    window_days: int
+    # Minimum average monthly sales for each grade, best first; below C is D.
+    thresholds: tuple[tuple[str, float], ...]
+    # A D account with at least this much last-year (QuickBooks) revenue
+    # has fallen off rather than always being small -- the sponsor's "Drop".
+    drop_last_year_sales: float
+    new_account_days: int
+    new_interval_ordered: int
+    new_interval_no_order: int
+
+    @classmethod
+    def load(cls, path: Path = POLICY_PATH) -> "GradingPolicy":
+        config = json.loads(path.read_text(encoding="utf-8"))
+        floors = config["monthly_sales_floors"]
+        intervals = config["new_account_visit_interval_days"]
+        return cls(
+            window_days=int(config["window_days"]),
+            thresholds=tuple((letter, float(floors[letter])) for letter in ("A", "B", "C")),
+            drop_last_year_sales=float(config["drop_if_last_year_sales_at_least"]),
+            new_account_days=int(config["new_account_days"]),
+            new_interval_ordered=int(intervals["ordered_on_first_visit"]),
+            new_interval_no_order=int(intervals["no_order_on_first_visit"]),
+        )
+
+
+POLICY = GradingPolicy.load()
+GRADE_LOOKBACK_DAYS = POLICY.window_days
 DAYS_PER_MONTH = 30.44
-# Minimum average monthly sales for each grade; anything below C is D.
-GRADE_THRESHOLDS: tuple[tuple[str, float], ...] = (("A", 400.0), ("B", 240.0), ("C", 60.0))
-# A D account with at least this much last-year (QuickBooks) revenue has
-# fallen off rather than always being small -- the sponsor's "Drop".
-DROP_LAST_YEAR_SALES = 500.0
+GRADE_THRESHOLDS = POLICY.thresholds
+DROP_LAST_YEAR_SALES = POLICY.drop_last_year_sales
+# A new account's grade until it has NEW_ACCOUNT_DAYS of history.
+TBD = "TBD"
 
 # grade -> (action, service frequency, visit interval in days)
 GRADE_PLAYBOOK: dict[str, tuple[str, str, int | None]] = {
@@ -45,12 +90,14 @@ GRADE_PLAYBOOK: dict[str, tuple[str, str, int | None]] = {
     "B": ("Maintain", "Bi-Weekly", 14),
     "C": ("Monitor", "Monthly", 30),
 }
+# The letters a grade can be measured as (and a manager can pin) -- TBD isn't one.
 GRADE_ORDER = ["A", "B", "C", "D"]
+FREQUENCY_LABELS = {7: "Weekly", 14: "Bi-Weekly", 30: "Monthly"}
 
 
 @dataclass(frozen=True)
 class AccountGrade:
-    grade: str | None  # None for a brand-new account with no visits yet
+    grade: str  # A | B | C | D | TBD (a new account -- see the module docstring)
     action: str  # Grow | Maintain | Monitor | Call Only | Drop | New account
     service_frequency: str  # Weekly | Bi-Weekly | Monthly | Call Only | Drop | Visit now
     interval_days: int | None  # None = no standing route stop
@@ -82,10 +129,26 @@ def _band(letter: str) -> str:
     return f"${floors[letter]:,.0f}-{floors[upper] - 1:,.0f}/month"
 
 
-def _monthly_sales(account: Account, as_of: date) -> float:
-    since = as_of - timedelta(days=GRADE_LOOKBACK_DAYS)
+def _monthly_sales(account: Account, as_of: date, days: int = GRADE_LOOKBACK_DAYS) -> float:
+    """Average monthly sales over the `days` days ending on as_of."""
+    since = as_of - timedelta(days=days)
     window_sales = sum(v.sale_amount for v in account.visits if since < v.visit_date <= as_of)
-    return round(window_sales / (GRADE_LOOKBACK_DAYS / DAYS_PER_MONTH), 2)
+    return round(window_sales / (days / DAYS_PER_MONTH), 2)
+
+
+def _new_account_grade(account: Account, first: date, age: int, as_of: date, last_year_sales: float | None) -> AccountGrade:
+    ordered = any(v.sale_amount > 0 for v in account.visits if v.visit_date == first)
+    interval = POLICY.new_interval_ordered if ordered else POLICY.new_interval_no_order
+    frequency = FREQUENCY_LABELS.get(interval, f"Every {interval} days")
+    # At least a month in the denominator, so one opening order isn't shown
+    # as a huge monthly rate. For context only -- it doesn't set the grade.
+    monthly = _monthly_sales(account, as_of, max(age + 1, 30))
+    returning = f" Returning customer: ${last_year_sales:,.0f} in QuickBooks last year." if last_year_sales else ""
+    reason = (
+        f"New account, first visited {age} day(s) ago -- graded after {POLICY.new_account_days} days. "
+        f"{'Ordered' if ordered else 'No order'} on the first visit, so visits every {interval} days.{returning}"
+    )
+    return AccountGrade(TBD, "New account", frequency, interval, monthly, reason)
 
 
 def grade_account(account: Account, as_of: date, last_year_sales: float | None) -> AccountGrade:
@@ -100,53 +163,29 @@ def grade_account(account: Account, as_of: date, last_year_sales: float | None) 
         reason = f"Grade {letter}: pinned by a manager, overriding the computed grade."
         return AccountGrade(letter, action, frequency, interval, monthly, reason)
 
-    snapshot = account.route_snapshot
-    if snapshot is not None:
-        grade = snapshot.source_grade if snapshot.source_grade in GRADE_ORDER else None
-        action = snapshot.source_action or {
-            "A": "Grow",
-            "B": "Maintain",
-            "C": "Monitor",
-            "D": "Call Only",
-        }.get(grade, "Review")
-        frequency = snapshot.source_service_frequency or "Visit now"
-        lowered = frequency.lower()
-        # Checked before "weekly", which "bi-weekly" also contains.
-        if "bi-weekly" in lowered or "biweekly" in lowered:
-            interval = 14
-        elif "weekly" in lowered:
-            interval = 7
-        elif "monthly" in lowered:
-            interval = 30
-        elif "3 weeks" in lowered:
-            interval = 21
-        elif "3-4 weeks" in lowered:
-            interval = 28
-        else:
-            interval = None
-        if lowered.startswith(("call only", "drop")):
-            interval = None
-        monthly = round(snapshot.sales_frequency_per_month, 2)
-        reason = (
-            f"Imported route snapshot: Grade {grade or 'ungraded'}, "
-            f"${monthly:,.0f}/month, {frequency.lower()} visits."
-        )
-        return AccountGrade(grade, action, frequency, interval, monthly, reason)
+    visit_dates = [v.visit_date for v in account.visits if v.visit_date <= as_of]
+    if not visit_dates:
+        return AccountGrade(TBD, "New account", "Visit now", None, 0.0, "New account with no visits yet -- visit to set a baseline.")
+    first = min(visit_dates)
+    age = (as_of - first).days
+    if age < POLICY.new_account_days:
+        return _new_account_grade(account, first, age, as_of, last_year_sales)
 
-    if not account.visits:
-        return AccountGrade(None, "New account", "Visit now", None, 0.0, "New account with no visits yet -- visit to set a baseline.")
-
-    monthly = _monthly_sales(account, as_of)
+    # An account younger than the window is measured over its real age, so
+    # its months before the first visit don't count as months of no sales.
+    days = min(GRADE_LOOKBACK_DAYS, age + 1)
+    monthly = _monthly_sales(account, as_of, days)
     letter = next((grade for grade, floor in GRADE_THRESHOLDS if monthly >= floor), "D")
     last_year_note = f" Last year: ${last_year_sales:,.0f}." if last_year_sales else ""
-    measured = f"${monthly:,.0f}/month over the last 5 months ({letter} is {_band(letter)})"
+    period = "the last 5 months" if days == GRADE_LOOKBACK_DAYS else f"its {days} days since the first visit"
+    measured = f"${monthly:,.0f}/month over {period} ({letter} is {_band(letter)})"
 
     if letter in GRADE_PLAYBOOK:
         action, frequency, interval = GRADE_PLAYBOOK[letter]
         reason = f"Grade {letter}: {measured} -- {frequency.lower()} visits.{last_year_note}"
         return AccountGrade(letter, action, frequency, interval, monthly, reason)
 
-    if (last_year_sales or 0) >= DROP_LAST_YEAR_SALES:
+    if (last_year_sales or 0) >= POLICY.drop_last_year_sales:
         reason = (
             f"Grade D: {measured}, down from ${last_year_sales:,.0f} last year -- "
             "drop from the route; worth a call to find out what changed."
@@ -159,9 +198,7 @@ def grade_account(account: Account, as_of: date, last_year_sales: float | None) 
 def grade_all_accounts(db: Session, as_of: date) -> dict[int, AccountGrade]:
     last_year = sales_by_account_for_year(db, as_of.year - 1)
     # Visits loaded in one query up front, not one lazy query per account.
-    accounts = db.execute(
-        select(Account).options(selectinload(Account.visits), selectinload(Account.route_snapshot))
-    ).scalars().all()
+    accounts = db.execute(select(Account).options(selectinload(Account.visits))).scalars().all()
     return {a.id: grade_account(a, as_of, last_year.get(a.id)) for a in accounts}
 
 

@@ -1,6 +1,7 @@
 export type RecommendationAction = 'review' | 'increase_frequency' | 'maintain' | 'below_target' | 'on_demand'
 
-export type AccountGrade = 'A' | 'B' | 'C' | 'D'
+// TBD: a new account, graded after its first 60 days (backend/app/services/grading.py).
+export type AccountGrade = 'A' | 'B' | 'C' | 'D' | 'TBD'
 
 export type AccountRecommendation = {
   account_id: number

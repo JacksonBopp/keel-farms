@@ -197,9 +197,10 @@ def _nearest_neighbor_order(
 
 
 # Which due stops make the cut when a rep can't fit them all: the
-# sponsor's best accounts first, then brand-new accounts (always due),
-# then the monthly C accounts; most overdue first within each.
-_PRIORITY = {"A": 0, "B": 1, None: 2, "C": 3, "D": 4}
+# sponsor's best accounts first, then new accounts (TBD -- graded after
+# their first 60 days), then the monthly C accounts; most overdue first
+# within each.
+_PRIORITY = {"A": 0, "B": 1, "TBD": 2, None: 2, "C": 3, "D": 4}
 
 
 def day_label(work_date: date) -> str:

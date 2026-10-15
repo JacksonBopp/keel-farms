@@ -55,7 +55,7 @@ def main() -> None:
         for account in accounts:
             match = index.match(account.name)
             grade = ours[account.id]
-            if match.name and grade.grade:
+            if match.name and grade.grade in GRADE_ORDER:  # a new account (TBD) has no grade to compare
                 theirs, their_freq = sponsor[match.name]
                 compared.append((account.name, grade, theirs, their_freq))
     finally:

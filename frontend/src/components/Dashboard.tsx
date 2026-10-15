@@ -198,6 +198,7 @@ const GRADE_FILTER_OPTIONS = [
   { value: 'B', label: 'B · Maintain (bi-weekly)' },
   { value: 'C', label: 'C · Monitor (monthly)' },
   { value: 'D', label: 'D · Call Only / Drop' },
+  { value: 'TBD', label: 'TBD · New account (first 60 days)' },
 ]
 
 export function Dashboard() {

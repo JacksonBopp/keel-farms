@@ -38,6 +38,9 @@ def _account(db, monthly_sales, last_year_sales=None, days_ago=10, name="Store")
     )
     db.add_all([rep, account])
     db.flush()
+    # First visited ~5 months ago with no order: past the first 60 days (a new
+    # account is graded TBD) and with a full grading window.
+    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=149), sale_amount=0.0))
     db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=days_ago),
                  sale_amount=round(monthly_sales * MONTHS_IN_WINDOW, 2)))
     if last_year_sales is not None:
@@ -89,26 +92,106 @@ def test_sales_older_than_the_grading_window_do_not_count(db_session):
     assert grade_all_accounts(db_session, TODAY)[account.id].grade == "D"
 
 
-def test_new_account_without_visits_is_not_graded():
+def test_an_account_with_no_visits_is_tbd_and_visited_now():
     account = Account(name="Brand New", account_type=AccountType.BAR, city="Dover", rep_id=1)
 
     result = grade_account(account, TODAY, None)
 
-    assert result.grade is None
-    assert result.action == "New account"
-
-
-@pytest.mark.parametrize(
-    ("frequency", "interval"),
-    [("Weekly", 7), ("Bi-Weekly", 14), ("Biweekly", 14), ("Monthly", 30), ("Every 3 weeks", 21), ("Call Only", None)],
-)
-def test_imported_route_sheet_frequency_maps_to_its_interval(frequency, interval):
-    account = Account(name="Imported", account_type=AccountType.BAR, city="Dover", rep_id=1)
-    account.route_snapshot = RouteSnapshot(
-        source_file="sheet.csv", source_grade="B", source_service_frequency=frequency, sales_frequency_per_month=300.0
+    assert (result.grade, result.action, result.service_frequency, result.interval_days) == (
+        "TBD", "New account", "Visit now", None,
     )
 
-    assert grade_account(account, TODAY, None).interval_days == interval
+
+def _new_account(db, first_visit_sale, days_ago=10):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL)
+    account = Account(
+        name="New Store", account_type=AccountType.BAR, city="Plant City",
+        latitude=HOME_BASE_LAT, longitude=HOME_BASE_LON, rep=rep,
+    )
+    db.add_all([rep, account, Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=days_ago),
+                                    sale_amount=first_visit_sale)])
+    db.commit()
+    return account, rep
+
+
+@pytest.mark.parametrize(("first_sale", "interval", "frequency"), [(120.0, 14, "Bi-Weekly"), (0.0, 30, "Monthly")])
+def test_a_new_account_is_tbd_and_visited_by_whether_it_ordered_on_the_first_visit(
+    db_session, first_sale, interval, frequency
+):
+    account, _ = _new_account(db_session, first_sale)
+
+    grade = grade_all_accounts(db_session, TODAY)[account.id]
+
+    assert (grade.grade, grade.action, grade.interval_days, grade.service_frequency) == (
+        "TBD", "New account", interval, frequency,
+    )
+    assert ("Ordered" if first_sale else "No order") in grade.reason
+
+
+def test_a_later_order_does_not_change_the_new_accounts_first_visit_tier(db_session):
+    account, rep = _new_account(db_session, 0.0, days_ago=20)
+    db_session.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=5), sale_amount=500.0))
+    db_session.commit()
+
+    assert grade_all_accounts(db_session, TODAY)[account.id].interval_days == 30
+
+
+def test_a_new_account_is_graded_from_its_sixtieth_day(db_session):
+    account, _ = _new_account(db_session, 2000.0, days_ago=59)
+    assert grade_all_accounts(db_session, TODAY)[account.id].grade == "TBD"
+
+    later = grade_all_accounts(db_session, TODAY + timedelta(days=1))[account.id]
+
+    # $2,000 over its 61 days -- not spread over the 5-month window.
+    assert later.grade == "A"
+    assert later.monthly_sales == round(2000 / (61 / 30.44), 2)
+    assert "its 61 days since the first visit" in later.reason
+
+
+def test_a_returning_customer_is_tbd_and_named_as_returning(db_session):
+    account, _ = _new_account(db_session, 0.0)
+    db_session.add(MonthlySales(account=account, customer_name="New Store", year=TODAY.year - 1, month=3, amount=900.0))
+    db_session.commit()
+
+    grade = grade_all_accounts(db_session, TODAY)[account.id]
+
+    assert grade.grade == "TBD"
+    assert "Returning customer: $900" in grade.reason
+
+
+def test_a_managers_pinned_grade_wins_over_tbd(db_session):
+    account, _ = _new_account(db_session, 0.0)
+    account.override_grade = "B"
+    db_session.commit()
+
+    assert grade_all_accounts(db_session, TODAY)[account.id].grade == "B"
+
+
+def test_a_new_account_that_ordered_is_routed_every_two_weeks(db_session):
+    _new_account(db_session, 150.0, days_ago=14)
+
+    stop = generate_routes(db_session, as_of=TODAY)["Test Rep"]["stops"][0]
+
+    assert (stop["grade"], stop["effective_interval_days"]) == ("TBD", 14)
+
+
+def test_the_policy_file_holds_the_rules():
+    from app.services.grading import GradingPolicy
+
+    policy = GradingPolicy.load()
+    assert (policy.window_days, policy.thresholds, policy.new_account_days) == (
+        150, (("A", 400.0), ("B", 240.0), ("C", 60.0)), 60,
+    )
+    assert (policy.new_interval_ordered, policy.new_interval_no_order, policy.drop_last_year_sales) == (14, 30, 500.0)
+
+
+def test_the_route_sheet_grade_does_not_decide_the_grade(db_session):
+    """The sponsor's sheet is a dated snapshot (AGENTS D24) -- grades come from visits."""
+    account = _account(db_session, monthly_sales=20)
+    account.route_snapshot = RouteSnapshot(source_file="sheet.csv", source_grade="A", source_service_frequency="Weekly")
+    db_session.commit()
+
+    assert grade_all_accounts(db_session, TODAY)[account.id].grade == "D"
 
 
 def test_pinned_interval_overrides_call_only(db_session):

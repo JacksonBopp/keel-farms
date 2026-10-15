@@ -1,0 +1,7 @@
+{
+  "window_days": 150,
+  "monthly_sales_floors": {"A": 400, "B": 240, "C": 60},
+  "drop_if_last_year_sales_at_least": 500,
+  "new_account_days": 60,
+  "new_account_visit_interval_days": {"ordered_on_first_visit": 14, "no_order_on_first_visit": 30}
+}
