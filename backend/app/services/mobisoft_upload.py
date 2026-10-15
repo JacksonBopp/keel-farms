@@ -2,8 +2,8 @@
 
 Every export is the full history (AGENTS D13), so the manager first sees
 what the file would change -- new / unchanged / changed / missing surveys,
-rows left out, new accounts and new agent codes -- and only then applies
-it. Both run the same import (import_mobisoft.run_import); a preview rolls
+rows left out, new accounts, new agent codes and grade changes -- and only
+then applies it. Both run the same import (import_mobisoft.run_import); a preview rolls
 its transaction back and skips the map-pin lookups, and an apply commits
 everything in one transaction, so a failed apply changes nothing.
 
@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.db.import_mobisoft import IMPORT_SOURCE, ImportOutcome, run_import
 from app.db.models import ImportBatch, SourceRow
 from app.db.survey_changes import accept_change, reject_change
+from app.services.grade_history import summarize_changes
 
 MAX_UPLOAD_BYTES = 10_000_000
 
@@ -79,6 +80,7 @@ def _summary(outcome: ImportOutcome, previous: ImportBatch | None) -> dict:
         "new_agent_codes": outcome.new_agent_codes,
         "already_imported_at": _iso(previous.imported_at) if previous else None,
         "problems": [{"line": p.line, "severity": p.severity, "message": p.message} for p in outcome.row_problems],
+        **summarize_changes(outcome.grade_records),
     }
 
 

@@ -44,6 +44,9 @@ def _serialize(account: Account, grade_by_id: dict) -> dict:
         "override_grade": account.override_grade,
         "grade": grade.grade if grade else None,
         "grade_action": grade.action if grade else None,
+        "grade_reason": grade.reason if grade else None,
+        # watching / dropped / falling_fast (grading.py), or null.
+        "grade_flag": grade.flag if grade else None,
         "sheet_grade": snapshot.source_grade if snapshot else None,
         "sheet_grade_date": snapshot.imported_at.date().isoformat() if snapshot else None,
     }

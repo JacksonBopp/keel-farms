@@ -33,18 +33,28 @@ over its real age, not the full window.
 
 Grades come from the account's own visits. The sponsor's route sheet is a
 dated snapshot of their hand-made grades, not a source of grades (D24).
+
+A better grade takes effect at once, but a worse one is watched first
+(D24), so one slow month doesn't cost a good account its grade: an
+account just under its grade's cutoff (by no more than the watch margin,
+10%) keeps its grade, flagged "watching", and drops only if it's still
+under after its next visit, or after 30 days with no visit ("dropped").
+Further under than that, it drops at once ("falling fast"). This needs
+the grade the account had last -- the latest row of its grade history
+(AccountGradeHistory, written by grade_history.py after each import).
+
 The cutoffs and periods live in grading_policy.json.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.db.models import Account, MonthlySales
+from app.db.models import Account, AccountGradeHistory, ImportBatch, MonthlySales
 
 POLICY_PATH = Path(__file__).with_name("grading_policy.json")
 
@@ -60,12 +70,18 @@ class GradingPolicy:
     new_account_days: int
     new_interval_ordered: int
     new_interval_no_order: int
+    # How far under its cutoff an account may fall and still be watched
+    # rather than demoted at once (0.10 = 10%), and for how long without a
+    # visit before a watched account drops.
+    watch_margin: float
+    watch_days: int
 
     @classmethod
     def load(cls, path: Path = POLICY_PATH) -> "GradingPolicy":
         config = json.loads(path.read_text(encoding="utf-8"))
         floors = config["monthly_sales_floors"]
         intervals = config["new_account_visit_interval_days"]
+        demotion = config["demotion"]
         return cls(
             window_days=int(config["window_days"]),
             thresholds=tuple((letter, float(floors[letter])) for letter in ("A", "B", "C")),
@@ -73,6 +89,8 @@ class GradingPolicy:
             new_account_days=int(config["new_account_days"]),
             new_interval_ordered=int(intervals["ordered_on_first_visit"]),
             new_interval_no_order=int(intervals["no_order_on_first_visit"]),
+            watch_margin=float(demotion["watch_margin"]),
+            watch_days=int(demotion["watch_days_without_visit"]),
         )
 
 
@@ -94,6 +112,14 @@ GRADE_PLAYBOOK: dict[str, tuple[str, str, int | None]] = {
 GRADE_ORDER = ["A", "B", "C", "D"]
 FREQUENCY_LABELS = {7: "Weekly", 14: "Bi-Weekly", 30: "Monthly"}
 
+# Flags on a grade (see the module docstring).
+WATCHING = "watching"
+DROPPED = "dropped"
+FALLING_FAST = "falling_fast"
+# The import whose drops still show as flags is the latest of this source
+# (import_mobisoft.IMPORT_SOURCE -- the import that records grades).
+GRADED_IMPORT_SOURCE = "mobisoft_surveys"
+
 
 @dataclass(frozen=True)
 class AccountGrade:
@@ -103,6 +129,40 @@ class AccountGrade:
     interval_days: int | None  # None = no standing route stop
     monthly_sales: float
     reason: str
+    # WATCHING, DROPPED, FALLING_FAST or None. A drop stays flagged until
+    # the import after the one that recorded it.
+    flag: str | None = None
+
+
+@dataclass(frozen=True)
+class GradeState:
+    """An account's last recorded grade (its latest AccountGradeHistory row)."""
+
+    grade: str
+    flag: str | None
+    recorded_on: date
+    # Recorded by the latest import, so a drop it recorded is still news.
+    from_latest_import: bool = False
+
+    @property
+    def watching(self) -> bool:
+        return self.flag == WATCHING
+
+
+def latest_grade_states(db: Session, account_ids: list[int] | None = None) -> dict[int, GradeState]:
+    latest = select(func.max(AccountGradeHistory.id)).group_by(AccountGradeHistory.account_id)
+    if account_ids is not None:
+        latest = latest.where(AccountGradeHistory.account_id.in_(account_ids))
+    rows = db.execute(select(AccountGradeHistory).where(AccountGradeHistory.id.in_(latest))).scalars()
+    latest_import = db.execute(
+        select(func.max(ImportBatch.id)).where(ImportBatch.source == GRADED_IMPORT_SOURCE)
+    ).scalar()
+    return {
+        row.account_id: GradeState(
+            row.grade, row.flag, row.recorded_on, row.import_batch_id is not None and row.import_batch_id == latest_import
+        )
+        for row in rows
+    }
 
 
 def sales_by_account_for_year(db: Session, year: int) -> dict[int, float]:
@@ -151,7 +211,11 @@ def _new_account_grade(account: Account, first: date, age: int, as_of: date, las
     return AccountGrade(TBD, "New account", frequency, interval, monthly, reason)
 
 
-def grade_account(account: Account, as_of: date, last_year_sales: float | None) -> AccountGrade:
+def grade_account(
+    account: Account, as_of: date, last_year_sales: float | None, previous: GradeState | None = None
+) -> AccountGrade:
+    """The account's grade on as_of. `previous` is its last recorded grade:
+    without one, the grade is simply what its sales measure."""
     # A manager's pinned grade (Accounts tab) overrides the computed one
     # entirely, even for a brand-new account with no visits yet -- the
     # measured monthly figure is still shown for context, just not used
@@ -162,7 +226,10 @@ def grade_account(account: Account, as_of: date, last_year_sales: float | None) 
         monthly = _monthly_sales(account, as_of)
         reason = f"Grade {letter}: pinned by a manager, overriding the computed grade."
         return AccountGrade(letter, action, frequency, interval, monthly, reason)
+    return _after_previous(account, _measured_grade(account, as_of, last_year_sales), previous, as_of)
 
+
+def _measured_grade(account: Account, as_of: date, last_year_sales: float | None) -> AccountGrade:
     visit_dates = [v.visit_date for v in account.visits if v.visit_date <= as_of]
     if not visit_dates:
         return AccountGrade(TBD, "New account", "Visit now", None, 0.0, "New account with no visits yet -- visit to set a baseline.")
@@ -195,11 +262,52 @@ def grade_account(account: Account, as_of: date, last_year_sales: float | None) 
     return AccountGrade("D", "Call Only", "Call Only", None, monthly, reason)
 
 
-def grade_all_accounts(db: Session, as_of: date) -> dict[int, AccountGrade]:
+def _after_previous(account: Account, measured: AccountGrade, previous: GradeState | None, as_of: date) -> AccountGrade:
+    """Promote at once; watch a small drop before demoting (module docstring)."""
+    if previous is None or previous.grade not in GRADE_ORDER or measured.grade == TBD:
+        return measured
+    held = previous.grade
+    if measured.grade == held:
+        # At its grade (again) -- a watch ends; a drop the latest import
+        # recorded is still flagged.
+        recent_drop = previous.flag in (DROPPED, FALLING_FAST) and previous.from_latest_import
+        return replace(measured, flag=previous.flag if recent_drop else None)
+    if GRADE_ORDER.index(measured.grade) < GRADE_ORDER.index(held):
+        return measured
+
+    floor = dict(GRADE_THRESHOLDS)[held]
+    shortfall = 1 - measured.monthly_sales / floor
+    if shortfall > POLICY.watch_margin:
+        reason = f"Down from {held}, {shortfall:.0%} under its ${floor:,.0f}/month cutoff -- dropped at once. {measured.reason}"
+        return replace(measured, flag=FALLING_FAST, reason=reason)
+
+    watch_start = previous.recorded_on if previous.watching else as_of
+    visited = any(watch_start < v.visit_date <= as_of for v in account.visits)
+    waited = (as_of - watch_start).days
+    if previous.watching and (visited or waited >= POLICY.watch_days):
+        why = "still under its cutoff after the next visit" if visited else f"no visit in {waited} days"
+        reason = f"Down from {held}: watched since {watch_start:%b} {watch_start.day}, {why}. {measured.reason}"
+        return replace(measured, flag=DROPPED, reason=reason)
+
+    action, frequency, interval = GRADE_PLAYBOOK[held]
+    deadline = watch_start + timedelta(days=POLICY.watch_days)
+    reason = (
+        f"Grade {held}, watching: ${measured.monthly_sales:,.0f}/month is {shortfall:.0%} under {held}'s "
+        f"${floor:,.0f} cutoff. Kept at {held} for now -- it drops to {measured.grade} if still under after "
+        f"the next visit, or on {deadline:%b} {deadline.day} if there's no visit by then."
+    )
+    return AccountGrade(held, action, frequency, interval, measured.monthly_sales, reason, WATCHING)
+
+
+def grade_all_accounts(db: Session, as_of: date, states: dict[int, GradeState] | None = None) -> dict[int, AccountGrade]:
+    """Every account's grade on as_of, each compared with its last recorded
+    grade (`states`, read from the grade history unless given)."""
     last_year = sales_by_account_for_year(db, as_of.year - 1)
+    if states is None:
+        states = latest_grade_states(db)
     # Visits loaded in one query up front, not one lazy query per account.
     accounts = db.execute(select(Account).options(selectinload(Account.visits))).scalars().all()
-    return {a.id: grade_account(a, as_of, last_year.get(a.id)) for a in accounts}
+    return {a.id: grade_account(a, as_of, last_year.get(a.id), states.get(a.id)) for a in accounts}
 
 
 def resolve_visit_interval_days(account: Account, grade: AccountGrade) -> int | None:

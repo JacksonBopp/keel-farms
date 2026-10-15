@@ -3,6 +3,12 @@ export type RecommendationAction = 'review' | 'increase_frequency' | 'maintain' 
 // TBD: a new account, graded after its first 60 days (backend/app/services/grading.py).
 export type AccountGrade = 'A' | 'B' | 'C' | 'D' | 'TBD'
 
+// A grade that just dropped, or may (backend/app/services/grading.py):
+// "watching" -- just under its cutoff, kept for now; "dropped" -- demoted
+// after being watched; "falling_fast" -- demoted at once. A drop stays
+// flagged until the next import.
+export type GradeFlag = 'watching' | 'dropped' | 'falling_fast'
+
 export type AccountRecommendation = {
   account_id: number
   account_name: string
@@ -30,6 +36,7 @@ export type AccountRecommendation = {
   service_frequency: string
   monthly_sales: number
   grade_reason: string
+  grade_flag: GradeFlag | null
   recommendation: RecommendationAction
   reason: string
   // Null for on_demand accounts -- no standing schedule, visited only if
@@ -290,6 +297,8 @@ export type AccountRecord = {
   override_grade: AccountGrade | null
   grade: AccountGrade | null
   grade_action: string | null
+  grade_reason: string | null
+  grade_flag: GradeFlag | null
   // The sponsor's route-sheet grade and the date it was imported -- history
   // only; the grade above comes from visits.
   sheet_grade: string | null
@@ -437,13 +446,38 @@ export type ImportProblemDetail = ImportProblem & {
   raw_cells: Record<string, string>
 }
 
-export type ImportPreview = ImportCounts & {
-  new_accounts: number
-  new_agent_codes: string[]
-  // Set when this exact file was imported before -- applying it is refused.
-  already_imported_at: string | null
-  problems: ImportProblem[]
+// One row of an account's grade history: written when its grade, or
+// whether it's watched for a drop, changes.
+export type GradeHistoryEntry = {
+  id: number
+  account_id: number
+  account_name: string
+  recorded_on: string
+  grade: AccountGrade
+  // Null on the account's first record.
+  previous_grade: AccountGrade | null
+  flag: GradeFlag | null
+  monthly_sales: number
+  reason: string
+  cause: 'first' | 'import' | 'manager'
+  import_batch_id: number | null
 }
+
+// What an import changed in grades: drops first. An account's first grade
+// isn't a change, so those are only counted.
+export type ImportGradeChanges = {
+  grade_changes: GradeHistoryEntry[]
+  graded_first_time: number
+}
+
+export type ImportPreview = ImportCounts &
+  ImportGradeChanges & {
+    new_accounts: number
+    new_agent_codes: string[]
+    // Set when this exact file was imported before -- applying it is refused.
+    already_imported_at: string | null
+    problems: ImportProblem[]
+  }
 
 export type ImportApplyResult = ImportPreview & { batch_id: number }
 

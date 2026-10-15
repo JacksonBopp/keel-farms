@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.db.models import Account
 from app.services.grading import (
     grade_account,
+    latest_grade_states,
     resolve_visit_interval_days,
     sales_by_account_for_year,
 )
@@ -54,6 +55,7 @@ def recommend_daily_assignments(
         .options(selectinload(Account.visits), selectinload(Account.rep))
     ).scalars().all()
     last_year_sales = sales_by_account_for_year(db, as_of.year - 1)
+    grade_states = latest_grade_states(db)
     results = []
 
     for account in accounts:
@@ -117,7 +119,7 @@ def recommend_daily_assignments(
         # The grade decides the cadence. Call Only / Drop accounts have no
         # standing schedule and so no "next due" date -- unless a manager
         # pinned an interval anyway (see resolve_visit_interval_days).
-        grade = grade_account(account, as_of, last_year_sales.get(account.id))
+        grade = grade_account(account, as_of, last_year_sales.get(account.id), grade_states.get(account.id))
         interval_days = resolve_visit_interval_days(account, grade)
         next_visit_due = None if interval_days is None else last_visit_date + timedelta(days=interval_days)
 
@@ -142,6 +144,7 @@ def recommend_daily_assignments(
                 "service_frequency": grade.service_frequency,
                 "monthly_sales": grade.monthly_sales,
                 "grade_reason": grade.reason,
+                "grade_flag": grade.flag,
                 "recommendation": recommendation,
                 "reason": reason,
                 "recommended_visit_interval_days": interval_days,

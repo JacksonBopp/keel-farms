@@ -56,6 +56,7 @@ function account(overrides: Partial<AccountRecommendation> = {}): AccountRecomme
     service_frequency: 'Monthly',
     monthly_sales: 100,
     grade_reason: 'Grade C: $100/month.',
+    grade_flag: null,
     ...overrides,
   }
 }

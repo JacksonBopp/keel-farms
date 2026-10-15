@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -11,6 +13,7 @@ from app.services.account_management import (
     list_accounts,
     set_account_active,
 )
+from app.services.grade_history import account_grade_history, record_manager_grade
 from app.services.grading import GRADE_ORDER
 
 router = APIRouter()
@@ -28,6 +31,16 @@ def get_accounts(db: Session = Depends(get_db)) -> list[dict]:
     current grade/rank for context.
     """
     return list_accounts(db)
+
+
+@router.get("/accounts/{account_id}/grade-history")
+def get_account_grade_history(account_id: int, db: Session = Depends(get_db)) -> list[dict]:
+    """The account's recorded grades, newest first: each change, why, and
+    whether an import or a manager made it."""
+    history = account_grade_history(db, account_id)
+    if history is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return history
 
 
 class AccountCreate(BaseModel):
@@ -87,7 +100,8 @@ def update_account_override(
     generate_routes() -- see resolve_visit_interval_days's docstring.
 
     override_grade pins the grade letter itself (Accounts tab), rather
-    than just the cadence -- see grade_account's docstring.
+    than just the cadence -- see grade_account's docstring. Pinning or
+    unpinning a grade is recorded in the account's grade history.
     """
     if body.override_weekday is not None and not (0 <= body.override_weekday <= 6):
         raise HTTPException(status_code=422, detail="override_weekday must be 0 (Monday) through 6 (Sunday)")
@@ -100,9 +114,12 @@ def update_account_override(
     if account is None:
         raise HTTPException(status_code=404, detail="Account not found")
 
+    pin_changed = account.override_grade != body.override_grade
     account.override_interval_days = body.override_interval_days
     account.override_weekday = body.override_weekday
     account.override_grade = body.override_grade
+    if pin_changed:
+        record_manager_grade(db, account, datetime.now(tz=timezone.utc).date())
     db.commit()
 
     return {

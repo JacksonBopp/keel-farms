@@ -39,8 +39,8 @@ import json
 import re
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -52,6 +52,7 @@ from app.db.base import Base, SessionLocal, engine
 from app.db.mobisoft_reader import COLUMN_MAP_PATH, ColumnMap, SurveyRow, read_survey_export
 from app.db.models import (
     Account,
+    AccountGradeHistory,
     AccountType,
     Call,
     ImportBatch,
@@ -63,6 +64,7 @@ from app.db.models import (
 )
 from app.db.source_rows import IncomingRow, held_keys, reconcile
 from app.services.account_matching import NameIndex, NameMatch
+from app.services.grade_history import record_grades
 
 DATA_DIR = Path(__file__).resolve().parents[3] / "backend" / "data" / "raw"
 MOBISOFT_CSV = DATA_DIR / "mobisoft" / "20260910SalesSurveys.csv"
@@ -877,15 +879,24 @@ class ImportOutcome:
     newly_placed: int
     geocoder_lookups: int
     unresolved_reps: list[tuple[str, str]]
+    # The grade history rows this run wrote (grade_history.record_grades).
+    grade_records: list[AccountGradeHistory] = field(default_factory=list)
 
 
-def run_import(db, filename: str, content: bytes, *, geocode: bool = True) -> ImportOutcome:
+def run_import(
+    db, filename: str, content: bytes, *, geocode: bool = True, grades: bool = True, as_of: date | None = None
+) -> ImportOutcome:
     """Import one Mobisoft export into db, inside db's transaction: the
     caller commits it (or rolls it back -- that's a preview). Raises
     MobisoftFileError if the file can't be read.
 
     geocode=False skips the map-pin lookups -- they call outside services
     and write the geocode cache, which a preview must not do.
+
+    Afterwards every account is graded as of as_of (default today) and
+    the grade changes are recorded against this import -- grades=False
+    leaves that to the caller (rebuild_local puts the old grade history
+    back first).
     """
     export = load_export(filename, content)
     rows, row_problems = export.rows, export.problems
@@ -1002,6 +1013,7 @@ def run_import(db, filename: str, content: bytes, *, geocode: bool = True) -> Im
         db, set(comparison.new), accounts_by_code, reps_by_code, same_day_invoice_rule()
     )
     db.flush()
+    grade_records = record_grades(db, as_of or datetime.now(tz=timezone.utc).date(), batch) if grades else []
     return ImportOutcome(
         batch=batch,
         row_problems=row_problems,
@@ -1012,10 +1024,11 @@ def run_import(db, filename: str, content: bytes, *, geocode: bool = True) -> Im
         newly_placed=newly_placed,
         geocoder_lookups=geocoder.lookups,
         unresolved_reps=unresolved_reps,
+        grade_records=grade_records,
     )
 
 
-def import_data() -> None:
+def import_data(grades: bool = True) -> None:
     """Import MOBISOFT_CSV from the command line and write the review CSVs.
     The upload screen uses run_import directly (app/services/mobisoft_upload.py).
 
@@ -1025,12 +1038,14 @@ def import_data() -> None:
     database (no drop_all), since a real deployment may also hold manager-
     made RoutePlans and Account overrides that a destructive re-import
     would otherwise destroy.
+
+    grades=False skips recording grades (see run_import).
     """
     Base.metadata.create_all(bind=engine)
 
     db = SessionLocal()
     try:
-        outcome = run_import(db, MOBISOFT_CSV.name, MOBISOFT_CSV.read_bytes())
+        outcome = run_import(db, MOBISOFT_CSV.name, MOBISOFT_CSV.read_bytes(), grades=grades)
         db.commit()
         batch, row_problems = outcome.batch, outcome.row_problems
         geocode_misses, matches = outcome.geocode_misses, outcome.matches
@@ -1087,6 +1102,8 @@ def import_data() -> None:
             for name_a, name_b, ratio in duplicate_pairs:
                 writer.writerow([name_a, name_b, ratio])
 
+        first_graded = sum(1 for r in outcome.grade_records if r.cause == "first")
+        flags = Counter(r.flag for r in outcome.grade_records if r.cause != "first")
         methods = Counter(m.method for m in matches.values())
         linked = methods["exact"] + methods["store_number"] + methods["fuzzy"]
         print(
@@ -1105,7 +1122,14 @@ def import_data() -> None:
             f"{len(unresolved)}; stacked on another account's point: "
             f"{sum(len(names) for names in stacked)} (see {REVIEW_CSV_OUT}).\n"
             f"Possible duplicate account names: {len(duplicate_pairs)} (see {DUPLICATE_REVIEW_CSV_OUT}).\n"
-            f"Accounts still owned by an inactive rep: {len(outcome.unresolved_reps)} (see {REP_REVIEW_CSV_OUT})."
+            f"Accounts still owned by an inactive rep: {len(outcome.unresolved_reps)} (see {REP_REVIEW_CSV_OUT}).\n"
+            + (
+                f"Grades: {len(outcome.grade_records) - first_graded} changed ({flags['falling_fast']} falling fast, "
+                f"{flags['dropped']} dropped after a watch, {flags['watching']} now watched); "
+                f"{first_graded} graded for the first time."
+                if grades
+                else "Grades: not recorded by this run."
+            )
         )
     finally:
         db.close()

@@ -59,24 +59,26 @@ def test_overrides_survive_the_round_trip(monkeypatch):
             Account(
                 name="Gone", account_type=AccountType.BAR, city="Tampa", rep=rep, override_weekday=2
             ),
+            Account(name="Pinned", account_type=AccountType.BAR, city="Tampa", rep=rep, override_grade="B"),
             Account(name="Plain", account_type=AccountType.BAR, city="Tampa", rep=rep),
         ]
     )
     db.commit()
 
     saved = rebuild_local.save_overrides()
-    assert saved == {"Kept": (21, None), "Gone": (None, 2)}
+    assert saved == {"Kept": (21, None, None), "Gone": (None, 2, None), "Pinned": (None, None, "B")}
 
     # Simulate the rebuild: same accounts re-imported without overrides,
     # except one that no longer exists.
     db.query(Account).filter(Account.name == "Gone").delete()
-    db.query(Account).update({Account.override_interval_days: None})
+    db.query(Account).update({Account.override_interval_days: None, Account.override_grade: None})
     db.commit()
 
     missing = rebuild_local.restore_overrides(saved)
 
     assert missing == ["Gone"]
     assert db.query(Account).filter_by(name="Kept").one().override_interval_days == 21
+    assert db.query(Account).filter_by(name="Pinned").one().override_grade == "B"
     db.close()
 
 

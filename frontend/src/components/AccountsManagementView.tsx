@@ -1,6 +1,14 @@
-import { useEffect, useState } from 'react'
-import { createAccount, fetchAccountRecords, fetchReps, setAccountStatus, updateAccountOverride } from '../api'
-import type { AccountGrade, AccountRecord, AccountType, RepInfo } from '../types'
+import { Fragment, useEffect, useState } from 'react'
+import {
+  createAccount,
+  fetchAccountRecords,
+  fetchGradeHistory,
+  fetchReps,
+  setAccountStatus,
+  updateAccountOverride,
+} from '../api'
+import type { AccountGrade, AccountRecord, AccountType, GradeHistoryEntry, RepInfo } from '../types'
+import { GradeFlagBadge } from './ui/GradeFlagBadge'
 
 const TYPE_LABELS: Record<AccountType, string> = {
   liquor_store: 'Liquor Store',
@@ -23,9 +31,61 @@ function formatDay(day: string): string {
   return new Date(year, month - 1, date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
+const CAUSE_LABELS: Record<GradeHistoryEntry['cause'], string> = {
+  first: 'First grade',
+  import: 'Import',
+  manager: 'Manager',
+}
+
+const COLUMN_COUNT = 10
+
+// Every recorded grade change for one account, newest first.
+function GradeHistory({ accountId }: { accountId: number }) {
+  const [entries, setEntries] = useState<GradeHistoryEntry[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    fetchGradeHistory(accountId)
+      .then(setEntries)
+      .catch((err: Error) => setError(err.message))
+  }, [accountId])
+
+  if (error) return <div className="dashboard-hint data-source-error">{error}</div>
+  if (!entries) return <div className="dashboard-hint">Loading grade history...</div>
+  if (entries.length === 0) return <div className="dashboard-hint">No grades recorded yet -- the next import records one.</div>
+  return (
+    <table className="accounts-management-table" aria-label="Grade history">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Grade</th>
+          <th>Monthly sales</th>
+          <th>By</th>
+          <th>Why</th>
+        </tr>
+      </thead>
+      <tbody>
+        {entries.map((entry) => (
+          <tr key={entry.id}>
+            <td>{formatDay(entry.recorded_on)}</td>
+            <td>
+              {entry.previous_grade && entry.previous_grade !== entry.grade ? `${entry.previous_grade} → ${entry.grade}` : entry.grade}{' '}
+              <GradeFlagBadge flag={entry.flag} />
+            </td>
+            <td>${entry.monthly_sales.toFixed(0)}</td>
+            <td>{CAUSE_LABELS[entry.cause]}</td>
+            <td className="reason-detail">{entry.reason}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 function AccountRow({ account, onChange }: { account: AccountRecord; onChange: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [showHistory, setShowHistory] = useState(false)
 
   async function handleToggleActive() {
     setBusy(true)
@@ -58,44 +118,63 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
   }
 
   return (
-    <tr className={account.is_active ? undefined : 'account-row-inactive'}>
-      <td>{account.name}</td>
-      <td>{TYPE_LABELS[account.account_type]}</td>
-      <td>{account.city}</td>
-      <td>{account.rep_name}</td>
-      <td>
-        <span className={`badge ${account.is_active ? 'badge-increase_frequency' : 'badge-review'}`}>
-          {account.is_active ? 'Active' : 'Inactive'}
-        </span>
-      </td>
-      <td>
-        <select
-          value={account.override_grade ?? ''}
-          onChange={(e) => handleGradeOverride(e.target.value)}
-          disabled={busy}
-          aria-label={`Pinned grade for ${account.name}`}
-        >
-          {GRADE_OPTIONS.map((g) => (
-            <option key={g} value={g}>
-              {g === '' ? `Auto (${account.grade ?? '--'})` : g}
-            </option>
-          ))}
-        </select>
-      </td>
-      <td>
-        {account.sheet_grade && account.sheet_grade_date
-          ? `${account.sheet_grade} · ${formatDay(account.sheet_grade_date)}`
-          : '--'}
-      </td>
-      <td>{formatDate(account.created_at)}</td>
-      <td>{formatDate(account.updated_at)}</td>
-      <td>
-        <button className="sort-direction-toggle" onClick={handleToggleActive} disabled={busy}>
-          {account.is_active ? 'Deactivate' : 'Reactivate'}
-        </button>
-        {error && <div className="dashboard-hint data-source-error">{error}</div>}
-      </td>
-    </tr>
+    <Fragment>
+      <tr className={account.is_active ? undefined : 'account-row-inactive'}>
+        <td>{account.name}</td>
+        <td>{TYPE_LABELS[account.account_type]}</td>
+        <td>{account.city}</td>
+        <td>{account.rep_name}</td>
+        <td>
+          <span className={`badge ${account.is_active ? 'badge-increase_frequency' : 'badge-review'}`}>
+            {account.is_active ? 'Active' : 'Inactive'}
+          </span>
+        </td>
+        <td>
+          <select
+            value={account.override_grade ?? ''}
+            onChange={(e) => handleGradeOverride(e.target.value)}
+            disabled={busy}
+            aria-label={`Pinned grade for ${account.name}`}
+          >
+            {GRADE_OPTIONS.map((g) => (
+              <option key={g} value={g}>
+                {g === '' ? `Auto (${account.grade ?? '--'})` : g}
+              </option>
+            ))}
+          </select>{' '}
+          <GradeFlagBadge flag={account.grade_flag} title={account.grade_reason ?? undefined} />
+        </td>
+        <td>
+          {account.sheet_grade && account.sheet_grade_date
+            ? `${account.sheet_grade} · ${formatDay(account.sheet_grade_date)}`
+            : '--'}
+        </td>
+        <td>{formatDate(account.created_at)}</td>
+        <td>{formatDate(account.updated_at)}</td>
+        <td>
+          <button className="sort-direction-toggle" onClick={handleToggleActive} disabled={busy}>
+            {account.is_active ? 'Deactivate' : 'Reactivate'}
+          </button>
+          <button
+            className="sort-direction-toggle"
+            onClick={() => setShowHistory(!showHistory)}
+            aria-expanded={showHistory}
+            aria-label={`Grade history of ${account.name}`}
+          >
+            {showHistory ? 'Hide history' : 'History'}
+          </button>
+          {error && <div className="dashboard-hint data-source-error">{error}</div>}
+        </td>
+      </tr>
+      {showHistory && (
+        <tr>
+          <td colSpan={COLUMN_COUNT}>
+            {/* Keyed on updated_at, so a pin change reloads it. */}
+            <GradeHistory key={account.updated_at} accountId={account.id} />
+          </td>
+        </tr>
+      )}
+    </Fragment>
   )
 }
 
@@ -157,7 +236,9 @@ export function AccountsManagementView() {
         Manually add an account, or deactivate one without losing its visit history -- an inactive
         account drops out of routing and the Accounts/Dashboard view until reactivated. Pin a grade
         here to override the computed one. "Sponsor sheet" is the grade from the sponsor's route
-        sheet on the date it was imported -- shown for comparison; grades come from visits.
+        sheet on the date it was imported -- shown for comparison; grades come from visits. A grade
+        just under its cutoff is "Watching": kept for now, and dropped if it's still under after the next
+        visit or 30 days without one. "History" lists every grade change.
       </p>
 
       <div className="filters data-source-add-form">
