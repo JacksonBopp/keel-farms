@@ -33,6 +33,9 @@ from app.services.grading import (
 )
 from tests.test_imports_api import FIXTURE_BODY, env  # noqa: F401 -- env is a fixture
 
+# Grading rules are tested on the exact date given (see conftest.grade_on_as_of).
+pytestmark = pytest.mark.usefixtures("grade_on_as_of")
+
 TODAY = date(2026, 9, 3)
 MONTHS_IN_WINDOW = 150 / 30.44
 

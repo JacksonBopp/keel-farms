@@ -182,7 +182,7 @@ def test_import_reads_every_quirk_of_the_synthetic_export(import_env, monkeypatc
         assert "Synthetic Spirits, Inc." in {a.name for a in db.query(Account).all()}
         visits = db.query(Visit).all()
         assert len(visits) == 5  # one per account-day; the call isn't a visit
-        assert max(v.sale_amount for v in visits) == 150.0
+        assert max(v.sale_amount for v in visits) == 200.0  # the tavern's two invoices, added
     finally:
         db.close()
     problems = {int(p["line"]): p["problem"] for p in _row_problems(import_env)}
@@ -384,7 +384,7 @@ def _visits_by_account(import_env) -> dict[str, list[Visit]]:
     return visits
 
 
-def test_surveys_filed_on_one_visit_become_one_visit_at_its_largest_order(import_env, monkeypatch):
+def test_surveys_filed_on_one_visit_become_one_visit_with_its_invoices_added(import_env, monkeypatch):
     monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", FIXTURE)
 
     import_mobisoft.import_data()
@@ -396,20 +396,21 @@ def test_surveys_filed_on_one_visit_become_one_visit_at_its_largest_order(import
     assert [(v.visit_date.isoformat(), v.sale_amount, v.is_new_pod) for v in shop] == [
         ("2026-03-02", 150.0, True), ("2026-03-16", 0.0, False),
     ]
-    # Survey 5004 carries invoices 9002 ($80) and 9003 ($120): the largest
-    # counts, and the visit is flagged until the sponsor answers A4h.
+    # Survey 5004 carries invoices 9002 ($80) and 9003 ($120), both from one
+    # rep: separate orders, added up, and the visit is flagged as having
+    # several invoices.
     (tavern,) = visits["Synthetic Tavern"]
-    assert (tavern.sale_amount, tavern.several_invoices) == (120.0, True)
+    assert (tavern.sale_amount, tavern.several_invoices) == (200.0, True)
     assert not any(v.several_invoices for name, vs in visits.items() if name != "Synthetic Tavern" for v in vs)
 
 
-def test_the_sum_rule_adds_a_days_invoices(import_env, monkeypatch):
+def test_the_max_rule_keeps_only_a_days_largest_invoice(import_env, monkeypatch):
     monkeypatch.setattr(import_mobisoft, "MOBISOFT_CSV", FIXTURE)
-    monkeypatch.setattr(import_mobisoft, "same_day_invoice_rule", lambda: "sum")
+    monkeypatch.setattr(import_mobisoft, "same_day_invoice_rule", lambda: "max")
 
     import_mobisoft.import_data()
 
-    assert _visits_by_account(import_env)["Synthetic Tavern"][0].sale_amount == 200.0
+    assert _visits_by_account(import_env)["Synthetic Tavern"][0].sale_amount == 120.0
     assert _visits_by_account(import_env)["Synthetic Bottle Shop"][0].sale_amount == 150.0  # 9001 once
 
 
@@ -440,7 +441,7 @@ def test_a_new_survey_on_a_day_that_already_has_a_visit_updates_that_visit(impor
         batch = db.query(ImportBatch).order_by(ImportBatch.id.desc()).first()
         assert (batch.records_new, batch.visits_added, batch.visits_updated) == (1, 0, 1)
         assert [(v.visit_date.isoformat(), v.sale_amount) for v in db.query(Visit).order_by(Visit.visit_date)] == [
-            ("2026-01-15", 130.0), ("2026-01-22", 0.0),
+            ("2026-01-15", 230.0), ("2026-01-22", 0.0),  # $100 + the new $130 invoice
         ]
         assert db.query(Visit).filter_by(several_invoices=True).count() == 1  # 9001 and 9003 that day
     finally:
@@ -456,6 +457,26 @@ def _survey(survey_id, agent_code, *lines):
             for no, amount in lines
         ],
     }
+
+
+def test_sum_adds_one_reps_invoices_but_not_two_reps_filing_the_same_order():
+    # One rep, two invoices: two orders.
+    one_rep = import_mobisoft.combine_day([_survey("1", "0001", ("901", 734.82), ("902", 127.68))], "sum")
+    assert one_rep.sale_amount == 862.5
+    # Two reps filing the same day under different invoice numbers: most
+    # likely one order logged twice, so the larger rep total counts, not
+    # both. (In the 2026 export two reps on one day always shared invoice
+    # numbers, which count once anyway -- this is a safeguard.)
+    two_reps = import_mobisoft.combine_day(
+        [_survey("1", "0002", ("2000197", 71.92)), _survey("2", "0004", ("4000016", 71.92), ("4000017", 71.92))],
+        "sum",
+    )
+    assert two_reps.sale_amount == 143.84
+    # The same invoice numbers on both reps' surveys: counted once.
+    shared = import_mobisoft.combine_day(
+        [_survey("1", "0002", ("2000197", 71.92)), _survey("2", "0004", ("2000197", 71.92))], "sum"
+    )
+    assert shared.sale_amount == 71.92
 
 
 def test_a_day_with_two_reps_goes_to_the_rep_who_took_the_largest_order():
@@ -513,7 +534,7 @@ def test_an_unknown_same_day_rule_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="same_day_invoices"):
         import_mobisoft.same_day_invoice_rule(config)
-    assert import_mobisoft.same_day_invoice_rule() == "max"
+    assert import_mobisoft.same_day_invoice_rule() == "sum"
 
 
 NEW_AGENT_ROWS = [

@@ -77,9 +77,16 @@ change just rebuild.
   python -m app.db.rebuild_local
   ```
 
-  It keeps what lives only in the database: manager overrides (visit
-  interval, weekday, pinned grade), the reps, and each account's grade
-  history.
+  This drops the tables and re-runs the Mobisoft, QuickBooks, and prospect
+  imports in one step. It keeps what lives only in the database: manager
+  overrides (visit interval, weekday, pinned grade), the reps, and each
+  account's grade history. Route plans are not kept (regenerate them from
+  the Routes tab). It refuses to run against anything but a local database.
+
+Imports (the Imports and Data Sources screens, and their API routes) only
+work against a local database. The hosted demo refuses them -- it only
+shows sample data -- unless a deployment sets `ALLOW_DATA_IMPORTS=true`
+(do that only behind a login).
 
 ### Manual route-sheet updates
 
@@ -95,16 +102,16 @@ The same import is available from the backend when needed:
 
 ```powershell
 cd backend
-& "C:\Users\mnjma\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" -m app.db.import_route_snapshot "C:\path\to\2026 Route Optimization.xlsx - ABCD.csv"
+python -m app.db.import_route_snapshot "C:\path\to\2026 Route Optimization.xlsx - ABCD.csv"
 ```
 
-This updates confidently matched account addresses, exact rep assignments,
-and the suggested visit cadence. Accounts that are not found are created when
-their row has a usable name; ambiguous matches and rep assignments are written
-to an adjacent `.import-review.csv` for review. Each imported row also keeps
-the source aggregates as a route snapshot, so recommendations can use the
-spreadsheet's grade, action, sales, and frequency without fabricating dated
-visits or sales transactions.
+This updates confidently matched account addresses and exact rep
+assignments. Accounts that are not found are created when their row has a
+usable name; ambiguous matches and rep assignments are written to an
+adjacent `.import-review.csv` for review. Each row's grade, action, sales,
+and suggested frequency are kept as a dated route snapshot -- history shown
+next to the app's own grade, which always comes from the account's visits.
+No dated visits or sales are invented from the sheet's totals.
 
 Before importing, the command checks the column layout and requires explicit
 manager approval. If columns are renamed, added, duplicated, or missing, it
@@ -112,15 +119,10 @@ stops before changing the database and writes an adjacent `.format-review.txt`.
 After reviewing the proposed changes, approve the route sheet explicitly:
 
 ```powershell
-& "C:\Users\mnjma\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" -m app.db.import_route_snapshot "C:\path\to\route-export.csv" --approve
+python -m app.db.import_route_snapshot "C:\path\to\route-export.csv" --approve
 ```
 
 Use `--check` to inspect a file without importing it.
-
-  This drops the tables and re-runs the Mobisoft, QuickBooks, and prospect
-  imports in one step. Managers' visit-interval overrides are kept; route
-  plans are not (regenerate them from the Plan tab). It refuses to run
-  against anything but a local database.
 
 ### Local LLM (Assistant tab)
 

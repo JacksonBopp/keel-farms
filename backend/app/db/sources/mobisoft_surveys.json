@@ -26,5 +26,5 @@
     "invoice_amount"
   ],
   "call_types": ["Call"],
-  "same_day_invoices": "max"
+  "same_day_invoices": "sum"
 }

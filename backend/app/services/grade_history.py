@@ -21,6 +21,7 @@ from app.services.grading import (
     WATCHING,
     grade_account,
     grade_all_accounts,
+    grading_date,
     latest_grade_states,
     sales_by_account_for_year,
 )
@@ -30,7 +31,11 @@ FIRST, IMPORT, MANAGER = "first", "import", "manager"
 
 def record_grades(db: Session, as_of: date, batch: ImportBatch | None) -> list[AccountGradeHistory]:
     """Grade every account as of as_of and record each one whose grade or
-    watch changed since its last record. Returns the rows written."""
+    watch changed since its last record. Returns the rows written.
+    Recorded on the grading date (the end of the data), so a watch's
+    "30 days without a visit" counts days of data, not days of waiting
+    for the next export."""
+    as_of = grading_date(db, as_of)
     states = latest_grade_states(db)
     rows = []
     for account_id, grade in grade_all_accounts(db, as_of, states).items():
@@ -59,6 +64,7 @@ def record_manager_grade(db: Session, account: Account, as_of: date) -> AccountG
     """Record the grade after a manager pinned or unpinned it. Unpinned,
     the account takes the grade its sales measure, without a watch: the
     manager chose to stop overriding it."""
+    as_of = grading_date(db, as_of)
     previous = latest_grade_states(db, [account.id]).get(account.id)
     grade = grade_account(account, as_of, sales_by_account_for_year(db, as_of.year - 1).get(account.id))
     reason = grade.reason if account.override_grade else f"Pin removed. {grade.reason}"

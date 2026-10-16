@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.access import require_data_imports
 from app.db import import_route_snapshot
 from app.db.base import Base, get_db
 from app.db.models import DataSource, DataSourceKind
@@ -86,12 +87,12 @@ def _route_review_report(body: RouteImportBody, db: Session) -> dict:
     return report
 
 
-@router.post("/route-import/preview")
+@router.post("/route-import/preview", dependencies=[Depends(require_data_imports)])
 def preview_route_import(body: RouteImportBody, db: Session = Depends(get_db)) -> dict:
     return _route_review_report(body, db)
 
 
-@router.post("/route-import/apply")
+@router.post("/route-import/apply", dependencies=[Depends(require_data_imports)])
 def apply_route_import(body: RouteImportBody, db: Session = Depends(get_db)) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         source = _route_upload_path(Path(directory), body)
@@ -121,7 +122,7 @@ def list_data_sources(db: Session = Depends(get_db)) -> list[dict]:
     return [_serialize(s) for s in sources]
 
 
-@router.post("/data-sources", status_code=201)
+@router.post("/data-sources", status_code=201, dependencies=[Depends(require_data_imports)])
 def create_data_source(body: DataSourceCreate, db: Session = Depends(get_db)) -> dict:
     source = DataSource(name=body.name, kind=body.kind)
     db.add(source)
@@ -130,14 +131,14 @@ def create_data_source(body: DataSourceCreate, db: Session = Depends(get_db)) ->
     return _serialize(source)
 
 
-@router.delete("/data-sources/{source_id}", status_code=204)
+@router.delete("/data-sources/{source_id}", status_code=204, dependencies=[Depends(require_data_imports)])
 def delete_data_source(source_id: int, db: Session = Depends(get_db)) -> None:
     source = _get_or_404(db, source_id)
     db.delete(source)
     db.commit()
 
 
-@router.patch("/data-sources/{source_id}")
+@router.patch("/data-sources/{source_id}", dependencies=[Depends(require_data_imports)])
 def update_data_source(source_id: int, body: DataSourceUpdate, db: Session = Depends(get_db)) -> dict:
     source = _get_or_404(db, source_id)
     source.enabled = body.enabled
@@ -146,7 +147,7 @@ def update_data_source(source_id: int, body: DataSourceUpdate, db: Session = Dep
     return _serialize(source)
 
 
-@router.post("/data-sources/{source_id}/upload")
+@router.post("/data-sources/{source_id}/upload", dependencies=[Depends(require_data_imports)])
 def upload_csv(source_id: int, body: CsvUploadBody, db: Session = Depends(get_db)) -> dict:
     source = _get_or_404(db, source_id)
     if source.kind != DataSourceKind.CSV_UPLOAD:
@@ -159,7 +160,7 @@ def upload_csv(source_id: int, body: CsvUploadBody, db: Session = Depends(get_db
     return _serialize(source)
 
 
-@router.post("/data-sources/{source_id}/refresh")
+@router.post("/data-sources/{source_id}/refresh", dependencies=[Depends(require_data_imports)])
 def refresh_source(source_id: int, body: RefreshBody = RefreshBody(), db: Session = Depends(get_db)) -> dict:
     source = _get_or_404(db, source_id)
     if not source.enabled:

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.db.models import Account
 from app.services.grading import (
     grade_account,
+    grading_date,
     latest_grade_states,
     resolve_visit_interval_days,
     sales_by_account_for_year,
@@ -47,7 +48,11 @@ def recommend_daily_assignments(
         raise ValueError("lookback_days must be positive")
 
     as_of = as_of or datetime.now(tz=timezone.utc).date()
-    cutoff = as_of - timedelta(days=lookback_days)
+    # Performance and grades are measured up to the end of the data, so an
+    # export that's a few weeks old doesn't make accounts look idle (see
+    # grading_date). Due dates below still use the real calendar.
+    data_as_of = grading_date(db, as_of)
+    cutoff = data_as_of - timedelta(days=lookback_days)
 
     accounts = db.execute(
         select(Account)
@@ -119,7 +124,7 @@ def recommend_daily_assignments(
         # The grade decides the cadence. Call Only / Drop accounts have no
         # standing schedule and so no "next due" date -- unless a manager
         # pinned an interval anyway (see resolve_visit_interval_days).
-        grade = grade_account(account, as_of, last_year_sales.get(account.id), grade_states.get(account.id))
+        grade = grade_account(account, data_as_of, last_year_sales.get(account.id), grade_states.get(account.id))
         interval_days = resolve_visit_interval_days(account, grade)
         next_visit_due = None if interval_days is None else last_visit_date + timedelta(days=interval_days)
 

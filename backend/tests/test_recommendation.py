@@ -8,6 +8,9 @@ from app.db.base import Base
 from app.db.models import Account, AccountType, Rep, RepRole, Visit
 from app.services.recommendation import recommend_daily_assignments
 
+# Grading rules are tested on the exact date given (see conftest.grade_on_as_of).
+pytestmark = pytest.mark.usefixtures("grade_on_as_of")
+
 TODAY = date(2026, 9, 3)
 
 

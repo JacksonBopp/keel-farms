@@ -36,12 +36,22 @@ describe('App demo mode', () => {
     expect(screen.queryByRole('button', { name: 'Assistant' })).not.toBeInTheDocument()
   })
 
+  it('hides the screens that bring data in, since the demo server refuses imports', async () => {
+    vi.resetModules()
+    vi.stubEnv('VITE_DEMO_MODE', 'true')
+    const { default: App } = await import('./App')
+    render(<App />)
+    await screen.findByRole('button', { name: 'Accounts' })
+    expect(screen.queryByRole('button', { name: 'Imports' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Data Sources' })).not.toBeInTheDocument()
+  })
+
   it('still shows every other tab in demo mode', async () => {
     vi.resetModules()
     vi.stubEnv('VITE_DEMO_MODE', 'true')
     const { default: App } = await import('./App')
     render(<App />)
-    for (const label of ['Accounts', 'Routes', 'Prospects', 'Map', 'Performance', 'Activations', 'Data Sources']) {
+    for (const label of ['Accounts', 'Routes', 'Prospects', 'Map', 'Performance', 'Activations', 'Reps']) {
       expect(await screen.findByRole('button', { name: label })).toBeInTheDocument()
     }
   })

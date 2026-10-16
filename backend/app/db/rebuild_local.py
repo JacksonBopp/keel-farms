@@ -25,10 +25,10 @@ Run: python -m app.db.rebuild_local        (asks before wiping)
 import argparse
 import sys
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 from sqlalchemy import select
 
+from app.core.access import is_local_database
 from app.core.config import settings
 from app.db.base import Base, SessionLocal, engine
 from app.db.import_mobisoft import IMPORT_SOURCE, MOBISOFT_CSV, import_data
@@ -36,14 +36,6 @@ from app.db.import_prospects import LICENSE_CSV, ZCTA_TXT, import_prospects
 from app.db.import_quickbooks import import_quickbooks
 from app.db.models import Account, AccountGradeHistory, ImportBatch, Rep
 from app.services.grade_history import record_grades
-
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "db"}  # "db" = the docker-compose service
-
-
-def is_local_database(url: str) -> bool:
-    host = urlparse(url.replace("+psycopg", "")).hostname
-    return url.startswith("sqlite") or host in LOCAL_HOSTS
-
 
 Overrides = tuple[int | None, int | None, str | None]  # interval, weekday, grade
 

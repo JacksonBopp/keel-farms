@@ -31,6 +31,9 @@ from app.services.manager_control import (
     update_stop,
 )
 
+# Grading rules are tested on the exact date given (see conftest.grade_on_as_of).
+pytestmark = pytest.mark.usefixtures("grade_on_as_of")
+
 TODAY = date(2026, 9, 3)  # a Thursday
 WEEK_START = date(2026, 8, 31)  # its Monday
 NEXT_WEEK = WEEK_START + timedelta(weeks=1)
