@@ -27,6 +27,9 @@ dist/
 .env.local
 !.env.example
 
+# Per-machine Docker tweaks (e.g. a different Postgres port when 5432 is taken)
+docker-compose.override.yml
+
 # Raw sales data (client-confidential, never committed)
 backend/data/raw/
 

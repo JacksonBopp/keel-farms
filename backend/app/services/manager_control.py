@@ -66,6 +66,10 @@ class PastWeekError(PlanLockedError):
     """Raised when attempting to change a plan for a week that's already over."""
 
 
+class StopLockedError(PlanLockedError):
+    """Raised when attempting to move or remove a locked stop by hand."""
+
+
 class WeekOutOfRangeError(ValueError):
     """Raised when opening a week further ahead than WEEKS_AHEAD_LIMIT."""
 
@@ -114,6 +118,14 @@ def _require_draft(plan: RoutePlan) -> None:
     _require_not_past(plan)
     if plan.status == PlanStatus.APPROVED:
         raise PlanApprovedError("Plan is approved and can no longer be edited.")
+
+
+def _require_unlocked(stop: RoutePlanStop, action: str) -> None:
+    # A locked stop stays put until a manager unlocks it -- by hand as well
+    # as through re-optimize (Specification 5.2.2). Called before anything
+    # is changed, so a refused edit leaves the stop exactly as it was.
+    if stop.locked:
+        raise StopLockedError(f"{stop.account.name} is locked -- unlock it before you {action} it.")
 
 
 def _day_sort_key(stop: RoutePlanStop) -> date:
@@ -477,10 +489,17 @@ def update_stop(
     its place in the rep's whole week (1-based); the stop joins the day
     of whichever stop holds that place now, so moving within a day keeps
     the day and moving past a day's edge crosses into the next one.
+
+    A locked stop can't be moved; unlocking it in the same call (locked=False)
+    lets the move through.
     """
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
     stop = _get_active_stop_or_raise(plan, stop_id)
+
+    moving = position is not None or (day_date is not None and day_date != stop.day_date)
+    if moving and locked is not False:
+        _require_unlocked(stop, "move")
 
     if locked is not None:
         stop.locked = locked
@@ -506,13 +525,15 @@ def update_stop(
 
 
 def remove_stop(db: Session, plan_id: int, stop_id: int) -> RoutePlan:
-    """Hides the stop rather than deleting it -- see RoutePlanStop.removed."""
+    """Hides the stop rather than deleting it -- see RoutePlanStop.removed.
+    A locked stop has to be unlocked first.
+    """
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
     stop = _get_active_stop_or_raise(plan, stop_id)
+    _require_unlocked(stop, "remove")
 
     stop.removed = True
-    stop.locked = False
     _renumber(_active_rep_stops(plan, stop.rep_id))
 
     return _save(db, plan)
