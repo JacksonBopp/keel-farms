@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { createAccount, fetchAccountRecords, fetchReps, setAccountStatus, updateAccountOverride } from '../api'
 import type { AccountGrade, AccountRecord, AccountType, RepInfo } from '../types'
+import { Button } from './ui/Button'
+import { Icon } from './ui/Icon'
 
 const TYPE_LABELS: Record<AccountType, string> = {
   liquor_store: 'Liquor Store',
@@ -62,25 +64,33 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
         </span>
       </td>
       <td>
-        <select
-          value={account.override_grade ?? ''}
-          onChange={(e) => handleGradeOverride(e.target.value)}
-          disabled={busy}
-          aria-label={`Pinned grade for ${account.name}`}
-        >
-          {GRADE_OPTIONS.map((g) => (
-            <option key={g} value={g}>
-              {g === '' ? `Auto (${account.grade ?? '--'})` : g}
-            </option>
-          ))}
-        </select>
+        <div className="override-cell">
+          <select
+            value={account.override_grade ?? ''}
+            onChange={(e) => handleGradeOverride(e.target.value)}
+            disabled={busy}
+            aria-label={`Pinned grade for ${account.name}`}
+          >
+            {GRADE_OPTIONS.map((g) => (
+              <option key={g} value={g}>
+                {g === '' ? `Auto (${account.grade ?? '--'})` : g}
+              </option>
+            ))}
+          </select>
+        </div>
       </td>
-      <td>{formatDate(account.created_at)}</td>
-      <td>{formatDate(account.updated_at)}</td>
-      <td>
-        <button className="sort-direction-toggle" onClick={handleToggleActive} disabled={busy}>
+      <td className="nowrap">{formatDate(account.created_at)}</td>
+      <td className="nowrap">{formatDate(account.updated_at)}</td>
+      <td className="account-actions-cell">
+        <Button
+          variant="secondary"
+          className={`btn-sm ${account.is_active ? 'account-deactivate' : 'account-reactivate'}`}
+          onClick={handleToggleActive}
+          disabled={busy}
+        >
+          <Icon name={account.is_active ? 'x' : 'check'} width={14} height={14} />
           {account.is_active ? 'Deactivate' : 'Reactivate'}
-        </button>
+        </Button>
         {error && <div className="dashboard-hint data-source-error">{error}</div>}
       </td>
     </tr>

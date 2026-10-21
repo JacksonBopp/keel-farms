@@ -1215,8 +1215,52 @@ th.sortable:hover {
   padding-left: 18px;
 }
 
-.account-row-inactive {
+/* Faded, except the Actions cell so "Reactivate" stays fully legible. */
+.account-row-inactive td:not(.account-actions-cell) {
   opacity: 0.55;
+}
+
+.btn-sm {
+  font-size: 12px;
+  padding: 5px 10px;
+}
+
+/* Rose / teal -- deliberately a shade off the red/green Active/Inactive
+   badges in the same row, so the button doesn't read as another status. */
+.account-deactivate {
+  background: rgba(225, 29, 72, 0.07);
+  border-color: rgba(225, 29, 72, 0.35);
+  color: #be123c;
+}
+
+.account-deactivate:hover:not(:disabled) {
+  background: rgba(225, 29, 72, 0.14);
+  border-color: rgba(225, 29, 72, 0.55);
+  color: #be123c;
+}
+
+.account-reactivate {
+  background: rgba(13, 148, 136, 0.07);
+  border-color: rgba(13, 148, 136, 0.35);
+  color: #0f766e;
+}
+
+.account-reactivate:hover:not(:disabled) {
+  background: rgba(13, 148, 136, 0.14);
+  border-color: rgba(13, 148, 136, 0.55);
+  color: #0f766e;
+}
+
+@media (prefers-color-scheme: dark) {
+  .account-deactivate,
+  .account-deactivate:hover:not(:disabled) {
+    color: #fb7185;
+  }
+
+  .account-reactivate,
+  .account-reactivate:hover:not(:disabled) {
+    color: #2dd4bf;
+  }
 }
 
 /* Visually hidden but still keyboard/screen-reader accessible -- the

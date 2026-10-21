@@ -291,14 +291,16 @@ export function PlanView() {
                           <Button
                             variant="ghost"
                             onClick={() => handleMove(stops, stop.stop_id, -1)}
-                            disabled={busy || isApproved || stop.stop_order === 1}
+                            disabled={busy || isApproved || stop.locked || stop.stop_order === 1}
+                            title={stop.locked ? 'Locked -- unlock to move or remove' : undefined}
                           >
                             <Icon name="chevron-up" /> Up
                           </Button>
                           <Button
                             variant="ghost"
                             onClick={() => handleMove(stops, stop.stop_id, 1)}
-                            disabled={busy || isApproved || stop.stop_order === stops.length}
+                            disabled={busy || isApproved || stop.locked || stop.stop_order === stops.length}
+                            title={stop.locked ? 'Locked -- unlock to move or remove' : undefined}
                           >
                             <Icon name="chevron-down" /> Down
                           </Button>
@@ -312,7 +314,8 @@ export function PlanView() {
                           <ConfirmButton
                             variant="danger"
                             onConfirm={() => handleRemove(stop.stop_id)}
-                            disabled={busy || isApproved}
+                            disabled={busy || isApproved || stop.locked}
+                            title={stop.locked ? 'Locked -- unlock to move or remove' : undefined}
                           >
                             <Icon name="x" /> Remove
                           </ConfirmButton>
