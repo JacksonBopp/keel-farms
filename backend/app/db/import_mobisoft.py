@@ -180,9 +180,12 @@ def parse_store_key(name: str) -> tuple[str, int] | None:
 
 def build_pinata_address_book(path: Path) -> dict[tuple[str, int], str]:
     """Store-number -> street address, built from Piñata gig reports that
-    happen to carry a real address for the location they demoed at.
+    happen to carry a real address for the location they demoed at. Empty
+    if the file isn't present (e.g. on a server that only gets uploads).
     """
     book: dict[tuple[str, int], str] = {}
+    if not path.exists():
+        return book
     with open(path, encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             key = parse_store_key(row.get("LOCATION_NAME", ""))
@@ -219,6 +222,7 @@ class GeocodeCache:
                     )
 
     def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["query", "lat", "lon"])
@@ -489,12 +493,16 @@ _SURVEY_FIELDS = ("cust_code", "cust_name", "visit_date", "agent_code")
 
 
 def load_valid_rows(path: Path) -> LoadedExport:
+    return load_export(path.name, path.read_bytes())
+
+
+def load_export(filename: str, content: bytes) -> LoadedExport:
     """The export's usable rows, plus a RowProblem for every row left out --
     rows mobisoft_reader.py rejects, and surveys whose rows disagree on
     customer, date or rep -- and a note for every row the reader had to
-    realign.
+    realign. Raises MobisoftFileError if the file can't be read at all.
     """
-    result = read_survey_export(path.name, path.read_bytes())
+    result = read_survey_export(filename, content)
     problems = [RowProblem(e.row_number, "error", e.message, e.raw) for e in result.errors]
 
     by_survey: dict[str, list[SurveyRow]] = {}
@@ -851,8 +859,158 @@ def shared_map_points(accounts) -> list[list[str]]:
     return sorted(sorted(names) for names in by_point.values() if len(names) > 1)
 
 
+@dataclass
+class ImportOutcome:
+    """What one run did -- the batch holds the counts that are stored; the
+    rest feeds the review files and the printed summary."""
+
+    batch: ImportBatch
+    row_problems: list[RowProblem]
+    new_account_count: int
+    new_agent_codes: list[str]
+    matches: dict[str, NameMatch]
+    geocode_misses: dict[str, str]
+    newly_placed: int
+    geocoder_lookups: int
+    unresolved_reps: list[tuple[str, str]]
+
+
+def run_import(db, filename: str, content: bytes, *, geocode: bool = True) -> ImportOutcome:
+    """Import one Mobisoft export into db, inside db's transaction: the
+    caller commits it (or rolls it back -- that's a preview). Raises
+    MobisoftFileError if the file can't be read.
+
+    geocode=False skips the map-pin lookups -- they call outside services
+    and write the geocode cache, which a preview must not do.
+    """
+    export = load_export(filename, content)
+    rows, row_problems = export.rows, export.problems
+    pinata_book = build_pinata_address_book(PINATA_CSV)
+    qb_customers, qb_index = load_quickbooks_customers(QUICKBOOKS_CUSTOMERS_XLS)
+    geocoder = GeocodeCache(GEOCODE_CACHE_CSV)
+
+    reps_by_code, new_codes = ensure_reps(db, {row.agent_code for row in rows})
+    # One note per new agent code, on its first row, so the import's
+    # review lists the reps a manager needs to name.
+    for code in new_codes:
+        first = next(row for row in rows if row.agent_code == code)
+        message = (
+            f"New agent code {code} -- its visits were imported under the rep "
+            f"'{placeholder_rep_name(code)}' until a manager names them"
+        )
+        row_problems.append(RowProblem(first.row_number, "note", message, first.raw))
+    accounts_by_code, new_account_count, account_notes = ensure_accounts(db, rows, reps_by_code)
+    row_problems += account_notes
+    row_problems.sort(key=lambda p: (p.line, p.severity))
+    # Every account, not only Mobisoft's -- the QuickBooks link, map pin
+    # and rep reassignment below also cover accounts added by hand.
+    accounts = db.query(Account).all()
+
+    # Specification 1.2.1 -- link every account (new or existing) to its
+    # QuickBooks customer, and place any account still missing a pin.
+    matches: dict[str, NameMatch] = {}
+    geocode_misses: dict[str, str] = {}
+    newly_placed = 0
+    with httpx.Client() as client:
+        for account in accounts:
+            match = qb_index.match(account.name)
+            matches[account.name] = match
+            customer = qb_customers.get(match.name) if match.name else None
+            if customer:
+                account.quickbooks_name = customer.name
+                account.street_address = customer.street or account.street_address
+                account.zip_code = customer.zip_code or account.zip_code
+                account.city = customer.city or account.city
+                account.account_type = QUICKBOOKS_TYPE_TO_ACCOUNT_TYPE.get(
+                    customer.customer_type, account.account_type
+                )
+
+            if account.latitude is not None or not geocode:
+                continue
+            queries: list[str] = []
+            if customer and customer.street:
+                queries = address_queries(customer.street, customer.city, customer.state, customer.zip_code)
+                queries.append(
+                    business_query(account.name, customer.street, customer.city, customer.state, customer.zip_code)
+                )
+            # The Piñata address is a fallback even when QuickBooks has
+            # one: neither geocoder can place some QuickBooks spellings
+            # ("1920 County Road 581") that Piñata's form does place.
+            store = parse_store_key(account.name)
+            if store in pinata_book:
+                queries.append(pinata_book[store])
+                if account.city == "Unknown":
+                    account.city = city_from_address(pinata_book[store])
+            for query in queries:
+                coords = geocoder.geocode(query, client)
+                if coords:
+                    account.latitude, account.longitude = coords
+                    newly_placed += 1
+                    break
+            else:
+                coords = None
+                if customer and customer.street:
+                    coords = geocoder.geocode_business(
+                        account.name, customer.street, customer.city, customer.state, customer.zip_code, client
+                    )
+                if coords:
+                    account.latitude, account.longitude = coords
+                    newly_placed += 1
+                elif queries:
+                    geocode_misses[account.name] = queries[0]
+    if geocode:
+        geocoder.save()
+    unresolved_reps = reassign_inactive_rep_accounts(accounts, db.query(Rep).all(), SPONSOR_ROUTE_SHEET)
+    db.flush()
+
+    # The batch is created first so the rows it stores can point at it; it
+    # lands in the same transaction as everything else, so the history can
+    # never claim a run that didn't land (or miss one that did).
+    rows_left_out = sum(1 for p in row_problems if p.severity == "error")
+    batch = ImportBatch(
+        source=IMPORT_SOURCE,
+        filename=filename,
+        file_sha256=hashlib.sha256(content).hexdigest(),
+        rows_in_file=len(rows) + rows_left_out,
+        rows_used=len(rows),
+        rows_left_out=rows_left_out,
+        visits_added=0,
+        problems=[
+            ImportRowProblem(line=p.line, severity=p.severity, message=p.message, raw_cells=p.raw_cells)
+            for p in row_problems
+        ],
+    )
+    db.add(batch)
+    db.flush()
+
+    # Every Mobisoft export is the full history (AGENTS D13): compare it
+    # survey by survey with what's stored. Only surveys seen for the
+    # first time add to the visits (one per account-day) and calls -- a
+    # survey whose values changed in Mobisoft is held for review, and
+    # one that vanished from the export is flagged rather than deleted.
+    comparison = reconcile(db, IMPORT_SOURCE, batch, survey_records(rows), export.surveys_in_file)
+    batch.visits_added, batch.visits_updated, batch.calls_added = record_contacts(
+        db, set(comparison.new), accounts_by_code, reps_by_code, same_day_invoice_rule()
+    )
+    db.flush()
+    return ImportOutcome(
+        batch=batch,
+        row_problems=row_problems,
+        new_account_count=new_account_count,
+        new_agent_codes=new_codes,
+        matches=matches,
+        geocode_misses=geocode_misses,
+        newly_placed=newly_placed,
+        geocoder_lookups=geocoder.lookups,
+        unresolved_reps=unresolved_reps,
+    )
+
+
 def import_data() -> None:
-    """Idempotent: safe to re-run against a database that already has this
+    """Import MOBISOFT_CSV from the command line and write the review CSVs.
+    The upload screen uses run_import directly (app/services/mobisoft_upload.py).
+
+    Idempotent: safe to re-run against a database that already has this
     (or earlier) data loaded -- Specification 1.1.2's measure is "import
     the same data twice and get zero duplicate records." Never wipes the
     database (no drop_all), since a real deployment may also hold manager-
@@ -861,122 +1019,12 @@ def import_data() -> None:
     """
     Base.metadata.create_all(bind=engine)
 
-    pinata_book = build_pinata_address_book(PINATA_CSV)
-    qb_customers, qb_index = load_quickbooks_customers(QUICKBOOKS_CUSTOMERS_XLS)
-    geocoder = GeocodeCache(GEOCODE_CACHE_CSV)
-    export = load_valid_rows(MOBISOFT_CSV)
-    rows, row_problems = export.rows, export.problems
-
     db = SessionLocal()
     try:
-        reps_by_code, new_codes = ensure_reps(db, {row.agent_code for row in rows})
-        # One note per new agent code, on its first row, so the import's
-        # review lists the reps a manager needs to name.
-        for code in new_codes:
-            first = next(row for row in rows if row.agent_code == code)
-            message = (
-                f"New agent code {code} -- its visits were imported under the rep "
-                f"'{placeholder_rep_name(code)}' until a manager names them"
-            )
-            row_problems.append(RowProblem(first.row_number, "note", message, first.raw))
-        accounts_by_code, new_account_count, account_notes = ensure_accounts(db, rows, reps_by_code)
-        row_problems += account_notes
-        row_problems.sort(key=lambda p: (p.line, p.severity))
-        # Every account, not only Mobisoft's -- the QuickBooks link, map pin
-        # and rep reassignment below also cover accounts added by hand.
-        accounts = db.query(Account).all()
-
-        # Specification 1.2.1 -- link every account (new or existing) to its
-        # QuickBooks customer, and place any account still missing a pin.
-        matches: dict[str, NameMatch] = {}
-        geocode_misses: dict[str, str] = {}
-        newly_placed = 0
-        with httpx.Client() as client:
-            for account in accounts:
-                match = qb_index.match(account.name)
-                matches[account.name] = match
-                customer = qb_customers.get(match.name) if match.name else None
-                if customer:
-                    account.quickbooks_name = customer.name
-                    account.street_address = customer.street or account.street_address
-                    account.zip_code = customer.zip_code or account.zip_code
-                    account.city = customer.city or account.city
-                    account.account_type = QUICKBOOKS_TYPE_TO_ACCOUNT_TYPE.get(
-                        customer.customer_type, account.account_type
-                    )
-
-                if account.latitude is not None:
-                    continue
-                queries: list[str] = []
-                if customer and customer.street:
-                    queries = address_queries(customer.street, customer.city, customer.state, customer.zip_code)
-                    queries.append(
-                        business_query(account.name, customer.street, customer.city, customer.state, customer.zip_code)
-                    )
-                # The Piñata address is a fallback even when QuickBooks has
-                # one: neither geocoder can place some QuickBooks spellings
-                # ("1920 County Road 581") that Piñata's form does place.
-                store = parse_store_key(account.name)
-                if store in pinata_book:
-                    queries.append(pinata_book[store])
-                    if account.city == "Unknown":
-                        account.city = city_from_address(pinata_book[store])
-                for query in queries:
-                    coords = geocoder.geocode(query, client)
-                    if coords:
-                        account.latitude, account.longitude = coords
-                        newly_placed += 1
-                        break
-                else:
-                    coords = None
-                    if customer and customer.street:
-                        coords = geocoder.geocode_business(
-                            account.name, customer.street, customer.city, customer.state, customer.zip_code, client
-                        )
-                    if coords:
-                        account.latitude, account.longitude = coords
-                        newly_placed += 1
-                    elif queries:
-                        geocode_misses[account.name] = queries[0]
-        geocoder.save()
-        unresolved_reps = reassign_inactive_rep_accounts(
-            accounts, db.query(Rep).all(), SPONSOR_ROUTE_SHEET
-        )
-        db.flush()
-
-        # The batch is created first so the rows it stores can point at it;
-        # it is committed together with everything else below, so the
-        # history can never claim a run that didn't land (or miss one that did).
-        rows_left_out = sum(1 for p in row_problems if p.severity == "error")
-        batch = ImportBatch(
-            source=IMPORT_SOURCE,
-            filename=MOBISOFT_CSV.name,
-            file_sha256=hashlib.sha256(MOBISOFT_CSV.read_bytes()).hexdigest(),
-            rows_in_file=len(rows) + rows_left_out,
-            rows_used=len(rows),
-            rows_left_out=rows_left_out,
-            visits_added=0,
-            problems=[
-                ImportRowProblem(line=p.line, severity=p.severity, message=p.message, raw_cells=p.raw_cells)
-                for p in row_problems
-            ],
-        )
-        db.add(batch)
-        db.flush()
-
-        # Every Mobisoft export is the full history (AGENTS D13): compare it
-        # survey by survey with what's stored. Only surveys seen for the
-        # first time add to the visits (one per account-day) and calls -- a
-        # survey whose values changed in Mobisoft is held for review, and
-        # one that vanished from the export is flagged rather than deleted.
-        comparison = reconcile(db, IMPORT_SOURCE, batch, survey_records(rows), export.surveys_in_file)
-        visits_added, visits_updated, calls_added = record_contacts(
-            db, set(comparison.new), accounts_by_code, reps_by_code, same_day_invoice_rule()
-        )
-        batch.visits_added = visits_added
-        batch.visits_updated = visits_updated
-        batch.calls_added = calls_added
+        outcome = run_import(db, MOBISOFT_CSV.name, MOBISOFT_CSV.read_bytes())
         db.commit()
+        batch, row_problems = outcome.batch, outcome.row_problems
+        geocode_misses, matches = outcome.geocode_misses, outcome.matches
 
         all_accounts = db.query(Account).all()
 
@@ -1010,7 +1058,7 @@ def import_data() -> None:
         with open(REP_REVIEW_CSV_OUT, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(["account_name", "sponsor_sheet_rep", "note"])
-            for name, sheet_rep in sorted(unresolved_reps):
+            for name, sheet_rep in sorted(outcome.unresolved_reps):
                 note = (
                     f"sponsor sheet says '{sheet_rep}' -- pick one active rep"
                     if sheet_rep
@@ -1033,22 +1081,22 @@ def import_data() -> None:
         methods = Counter(m.method for m in matches.values())
         linked = methods["exact"] + methods["store_number"] + methods["fuzzy"]
         print(
-            f"Imported {new_account_count} new accounts ({len(all_accounts)} total), "
-            f"{visits_added} new visits, {visits_updated} updated by a new survey on the same day, "
-            f"{calls_added} new calls ({len(rows)} rows processed).\n"
-            f"New agent codes, added as reps for a manager to name: {', '.join(new_codes) or 'none'}.\n"
+            f"Imported {outcome.new_account_count} new accounts ({len(all_accounts)} total), "
+            f"{batch.visits_added} new visits, {batch.visits_updated} updated by a new survey on the same day, "
+            f"{batch.calls_added} new calls ({batch.rows_used} rows processed).\n"
+            f"New agent codes, added as reps for a manager to name: {', '.join(outcome.new_agent_codes) or 'none'}.\n"
             f"Compared with stored surveys: {batch.records_new} new, {batch.records_unchanged} unchanged, "
             f"{batch.records_changed} changed (held for review), {batch.records_missing} no longer in the export.\n"
-            f"Rows left out: {rows_left_out}; imported with a note: {len(row_problems) - rows_left_out} "
+            f"Rows left out: {batch.rows_left_out}; imported with a note: {len(row_problems) - batch.rows_left_out} "
             f"(see {ROW_PROBLEMS_CSV_OUT}, and import_row_problems in the database).\n"
             f"Matched to QuickBooks: {linked} of {len(matches)} "
             f"({dict(methods)}); {len(needs_review)} listed in {MATCHING_REVIEW_CSV_OUT}.\n"
-            f"Placed on the map this run: {newly_placed} ({geocoder.lookups} new geocoder lookups). "
+            f"Placed on the map this run: {outcome.newly_placed} ({outcome.geocoder_lookups} new geocoder lookups). "
             f"On the map now: {len(all_accounts) - len(unresolved)}; still unplaced: "
             f"{len(unresolved)}; stacked on another account's point: "
             f"{sum(len(names) for names in stacked)} (see {REVIEW_CSV_OUT}).\n"
             f"Possible duplicate account names: {len(duplicate_pairs)} (see {DUPLICATE_REVIEW_CSV_OUT}).\n"
-            f"Accounts still owned by an inactive rep: {len(unresolved_reps)} (see {REP_REVIEW_CSV_OUT})."
+            f"Accounts still owned by an inactive rep: {len(outcome.unresolved_reps)} (see {REP_REVIEW_CSV_OUT})."
         )
     finally:
         db.close()
