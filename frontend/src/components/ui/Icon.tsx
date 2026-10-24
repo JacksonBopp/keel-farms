@@ -18,6 +18,7 @@ export type IconName =
   | 'bar-chart'
   | 'zap'
   | 'upload'
+  | 'users'
   | 'message-circle'
 
 // Hand-drawn, dependency-free stroke icons (no icon library) -- every use
@@ -95,6 +96,12 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
   'bar-chart': <path d="M4 20V10M12 20V4M20 20v-7" />,
   zap: <path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z" />,
   upload: <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />,
+  users: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6" />
+    </>
+  ),
   'message-circle': (
     <path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.9-.94L3 21l1.94-5.6A8.4 8.4 0 0 1 3.5 11.5a8.5 8.5 0 1 1 17.5 0z" />
   ),
