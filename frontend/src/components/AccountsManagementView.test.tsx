@@ -31,6 +31,8 @@ function account(overrides: Partial<AccountRecord>): AccountRecord {
     override_grade: null,
     grade: 'C',
     grade_action: 'Monitor',
+    sheet_grade: null,
+    sheet_grade_date: null,
     ...overrides,
   }
 }
@@ -52,6 +54,20 @@ describe('AccountsManagementView', () => {
     expect(screen.getByText('Closed Store')).toBeInTheDocument()
     expect(screen.getAllByText('Active')).toHaveLength(1)
     expect(screen.getAllByText('Inactive')).toHaveLength(1)
+  })
+
+  it("shows the sponsor sheet's grade with its date, next to the computed grade", async () => {
+    mockedFetchAccounts.mockResolvedValue([
+      account({ name: 'Sheet Store', grade: 'D', sheet_grade: 'A', sheet_grade_date: '2026-07-23' }),
+      account({ id: 2, name: 'Not On The Sheet' }),
+    ])
+    mockedFetchReps.mockResolvedValue(reps)
+
+    render(<AccountsManagementView />)
+
+    await screen.findByText('Sheet Store')
+    expect(screen.getByText('A · Jul 23, 2026')).toBeInTheDocument()
+    expect(screen.getByText('--')).toBeInTheDocument()
   })
 
   it('adds a new account and refreshes the list', async () => {

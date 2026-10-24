@@ -5,16 +5,21 @@ Usage::
     python -m app.db.import_route_snapshot "path\to\2026 Route Optimization.xlsx - ABCD.csv"
 
 The export is an account snapshot, not transaction-level history.  It safely
-updates account addresses, unambiguous rep assignments, and the manager's
-suggested visit cadence.  It does not invent dated Visit rows from totals.
-Rows that cannot be matched or assigned with confidence are written to a
-review CSV beside the input file.
+updates account addresses and unambiguous rep assignments, and keeps the
+sheet's grade, action, suggested frequency and totals as a dated snapshot
+(RouteSnapshot) -- history only: grades and visit frequencies come from the
+account's visits (AGENTS D24), and the sheet's frequency is never written as
+a manager's pinned interval.  The preview lists the accounts the sheet
+grades differently, for a manager to look at once.  It does not invent dated
+Visit rows from totals.  Rows that cannot be matched or assigned with
+confidence are written to a review CSV beside the input file.
 """
 
 import argparse
 import csv
 import io
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +29,7 @@ from app.db.base import Base, SessionLocal, engine
 from app.db.import_mobisoft import classify_account_type
 from app.db.models import Account, Rep, RepRole, RouteSnapshot
 from app.services.account_matching import NameIndex
+from app.services.grading import GRADE_ORDER, TBD, grade_all_accounts
 
 REQUIRED_COLUMNS = {
     "Account Name",
@@ -57,14 +63,6 @@ COLUMN_ALIASES = {
     "rep": "Rep",
     "representative": "Rep",
     "notes": "Notes",
-}
-
-CADENCE_DAYS = {
-    "weekly": 7,
-    "biweekly": 14,
-    "monthly": 30,
-    "every 3-4 weeks": 28,
-    "3 weeks": 21,
 }
 
 ZIP_RE = re.compile(r"\b\d{5}(?:-\d{4})?\b")
@@ -170,18 +168,6 @@ def _city_from_address(address: str) -> str:
     return next((city for city in known_cities if city.lower() in lowered), "Unknown")
 
 
-def _cadence_days(value: str) -> int | None:
-    normalized = _clean(value).lower().replace("-", " ")
-    normalized = re.sub(r"\s+", " ", normalized)
-    if normalized == "bi weekly":
-        normalized = "biweekly"
-    if normalized == "every 3 4 weeks":
-        normalized = "every 3-4 weeks"
-    if normalized in {"call only", "drop"}:
-        return None
-    return CADENCE_DAYS.get(normalized)
-
-
 def _rep_by_exact_name(reps: list[Rep], value: str) -> Rep | None:
     """Accept only a single, clean rep name; never guess on mixed entries."""
     normalized = _clean(value).lower()
@@ -230,6 +216,10 @@ def preview_snapshot(path: Path, db: Session) -> dict[str, Any]:
     account_index = NameIndex.from_names(account.name for account in accounts)
     accounts_by_name = {account.name: account for account in accounts}
     new_accounts = matched_accounts = changed_accounts = 0
+    # The sheet's grades are compared once, here, for a manager to look at;
+    # importing it never changes a grade (they come from visits -- D24).
+    grades = grade_all_accounts(db, datetime.now(tz=timezone.utc).date())
+    grade_differences: list[str] = []
     review_items: list[str] = []
     new_account_details: list[str] = []
     changed_account_details: list[str] = []
@@ -269,13 +259,11 @@ def preview_snapshot(path: Path, db: Session) -> dict[str, Any]:
         if rep is not None and account.rep_id != rep.id:
             fields.append("rep")
             field_details.append(f"rep: {account.rep.name if account.rep else 'blank'} -> {rep.name}")
-        frequency = _clean(row.get("Suggested Service Frequency"))
-        days = _cadence_days(frequency) if frequency else account.override_interval_days
-        if frequency and days is None and frequency.lower().replace("-", " ").strip() not in {"call only", "drop"}:
-            review_items.append(f"{source_name}: review frequency '{frequency}'")
-        elif frequency and account.override_interval_days != days:
-            fields.append("cadence")
-            field_details.append(f"cadence: {account.override_interval_days or 'blank'} days -> {frequency}")
+        sheet_grade = _clean(row.get("Class"))[:1] or None
+        current = grades.get(account.id)
+        if sheet_grade in GRADE_ORDER and current is not None and current.grade != sheet_grade:
+            app_grade = "a new account (TBD)" if current.grade == TBD else current.grade
+            grade_differences.append(f"{source_name}: sheet says {sheet_grade}, the app has {app_grade} -- {current.reason}")
         snapshot = account.route_snapshot
         if snapshot is None or any(
             current != incoming
@@ -307,6 +295,11 @@ def preview_snapshot(path: Path, db: Session) -> dict[str, Any]:
     ]
     if review_items:
         summary_lines.append(f"{len(review_items)} item(s) need manual review.")
+    if grade_differences:
+        summary_lines.append(
+            f"{len(grade_differences)} account(s) are graded differently in the sheet than in the app "
+            "(shown for review; grades come from visits)."
+        )
     if samples:
         summary_lines.append("Examples: " + " | ".join(samples))
 
@@ -315,6 +308,7 @@ def preview_snapshot(path: Path, db: Session) -> dict[str, Any]:
         "changed_accounts": changed_accounts,
         "matched_accounts": matched_accounts,
         "review_items": review_items,
+        "grade_differences": grade_differences,
         "new_account_details": new_account_details,
         "changed_account_details": changed_account_details,
         "summary_lines": summary_lines,
@@ -350,7 +344,7 @@ def import_snapshot(path: Path, db: Session, review_path: Path | None = None) ->
 
     review: list[list[str]] = []
     matched = created = updated = 0
-    cadence_updates = rep_updates = 0
+    rep_updates = 0
 
     for row in rows:
         source_name = _clean(row.get("Account Name"))
@@ -392,21 +386,17 @@ def import_snapshot(path: Path, db: Session, review_path: Path | None = None) ->
             rep_updates += 1
             updated += 1
 
+        # Kept on the snapshot as history, never as the account's pinned
+        # interval: visit frequency follows the grade (AGENTS D24).
         frequency = _clean(row.get("Suggested Service Frequency"))
-        if frequency:
-            days = _cadence_days(frequency)
-            if days is None and frequency.lower().replace("-", " ").strip() not in {"call only", "drop"}:
-                review.append([source_name, "frequency", frequency, "", "Frequency is not recognized"])
-            elif account.override_interval_days != days:
-                account.override_interval_days = days
-                cadence_updates += 1
-                updated += 1
 
         snapshot = db.query(RouteSnapshot).filter_by(account_id=account.id).one_or_none()
         if snapshot is None:
             snapshot = RouteSnapshot(account=account, source_file=path.name)
             db.add(snapshot)
         snapshot.source_file = path.name
+        # When these values were taken from the sheet -- shown with its grade.
+        snapshot.imported_at = datetime.now(tz=timezone.utc)
         snapshot.total_sales = _number(row.get("Total Sales ($)"))
         snapshot.sales_visits = _integer(row.get("Sales Visits")) or 0
         snapshot.total_visits = _integer(row.get("Total Visits")) or 0
@@ -433,7 +423,6 @@ def import_snapshot(path: Path, db: Session, review_path: Path | None = None) ->
         "created": created,
         "updated": updated,
         "rep_updates": rep_updates,
-        "cadence_updates": cadence_updates,
         "review_rows": len(review),
         "review_file": str(output),
     }
@@ -469,8 +458,7 @@ def main(path: Path, approve: bool = False, check_only: bool = False) -> int:
         db.close()
     print(
         f"Processed {result['rows']} rows: matched {result['matched']}, created {result['created']}, "
-        f"updated {result['updated']} ({result['rep_updates']} reps, "
-        f"{result['cadence_updates']} cadences)."
+        f"updated {result['updated']} ({result['rep_updates']} reps)."
     )
     print(f"Review rows: {result['review_rows']} -> {result['review_file']}")
     return 0

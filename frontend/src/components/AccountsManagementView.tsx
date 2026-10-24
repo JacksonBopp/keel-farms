@@ -16,6 +16,13 @@ function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
+// A date with no time ("2026-07-23") -- read as that calendar day, not as
+// midnight UTC, which would show the day before in Florida.
+function formatDay(day: string): string {
+  const [year, month, date] = day.split('-').map(Number)
+  return new Date(year, month - 1, date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
 function AccountRow({ account, onChange }: { account: AccountRecord; onChange: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -74,6 +81,11 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
             </option>
           ))}
         </select>
+      </td>
+      <td>
+        {account.sheet_grade && account.sheet_grade_date
+          ? `${account.sheet_grade} · ${formatDay(account.sheet_grade_date)}`
+          : '--'}
       </td>
       <td>{formatDate(account.created_at)}</td>
       <td>{formatDate(account.updated_at)}</td>
@@ -144,7 +156,8 @@ export function AccountsManagementView() {
       <p className="dashboard-hint">
         Manually add an account, or deactivate one without losing its visit history -- an inactive
         account drops out of routing and the Accounts/Dashboard view until reactivated. Pin a grade
-        here to override the computed one.
+        here to override the computed one. "Sponsor sheet" is the grade from the sponsor's route
+        sheet on the date it was imported -- shown for comparison; grades come from visits.
       </p>
 
       <div className="filters data-source-add-form">
@@ -188,6 +201,7 @@ export function AccountsManagementView() {
               <th>Rep</th>
               <th>Status</th>
               <th>Grade</th>
+              <th title="The sponsor's route-sheet grade and when it was imported -- history only">Sponsor sheet</th>
               <th>Created</th>
               <th>Updated</th>
               <th>Actions</th>

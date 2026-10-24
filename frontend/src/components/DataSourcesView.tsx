@@ -58,7 +58,7 @@ function SourceRow({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [lastResultMessage, setLastResultMessage] = useState<string | null>(null)
-  const [expandedReview, setExpandedReview] = useState<'new' | 'updated' | 'review' | null>(null)
+  const [expandedReview, setExpandedReview] = useState<'new' | 'updated' | 'review' | 'grades' | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const refreshMessage = splitRefreshMessage(source.last_refresh_message)
   const [pendingRoute, setPendingRoute] = useState<{
@@ -250,6 +250,11 @@ function SourceRow({
                   ['new', `${pendingRoute.changeSummary.new_accounts} new account(s) would be added.`, pendingRoute.changeSummary.new_account_details],
                   ['updated', `${pendingRoute.changeSummary.changed_accounts} existing account(s) would be updated.`, pendingRoute.changeSummary.changed_account_details],
                   ['review', `${pendingRoute.changeSummary.review_items.length} item(s) need manual review.`, pendingRoute.changeSummary.review_items],
+                  [
+                    'grades',
+                    `${pendingRoute.changeSummary.grade_differences.length} account(s) are graded differently in the sheet (for review -- importing won't change grades).`,
+                    pendingRoute.changeSummary.grade_differences,
+                  ],
                 ] as const
               ).map(([key, label, details]) => (
                 <div key={key}>

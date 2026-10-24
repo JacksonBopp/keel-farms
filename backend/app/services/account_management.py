@@ -24,6 +24,9 @@ class RepNotFoundError(Exception):
 
 def _serialize(account: Account, grade_by_id: dict) -> dict:
     grade = grade_by_id.get(account.id)
+    # The sponsor's route-sheet grade is history, shown with the date it was
+    # imported -- the account's grade comes from its visits (AGENTS D24).
+    snapshot = account.route_snapshot
     return {
         "id": account.id,
         "name": account.name,
@@ -41,13 +44,17 @@ def _serialize(account: Account, grade_by_id: dict) -> dict:
         "override_grade": account.override_grade,
         "grade": grade.grade if grade else None,
         "grade_action": grade.action if grade else None,
+        "sheet_grade": snapshot.source_grade if snapshot else None,
+        "sheet_grade_date": snapshot.imported_at.date().isoformat() if snapshot else None,
     }
 
 
 def list_accounts(db: Session, as_of: date | None = None) -> list[dict]:
     as_of = as_of or datetime.now(tz=timezone.utc).date()
     accounts = (
-        db.execute(select(Account).options(selectinload(Account.visits)).order_by(Account.name)).scalars().all()
+        db.execute(
+            select(Account).options(selectinload(Account.visits), selectinload(Account.route_snapshot)).order_by(Account.name)
+        ).scalars().all()
     )
     grade_by_id = grade_all_accounts(db, as_of)
     return [_serialize(a, grade_by_id) for a in accounts]
