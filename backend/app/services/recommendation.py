@@ -51,56 +51,12 @@ def recommend_daily_assignments(
     accounts = db.execute(
         select(Account)
         .where(Account.is_active)
-        .options(selectinload(Account.visits), selectinload(Account.route_snapshot), selectinload(Account.rep))
+        .options(selectinload(Account.visits), selectinload(Account.rep))
     ).scalars().all()
     last_year_sales = sales_by_account_for_year(db, as_of.year - 1)
     results = []
 
     for account in accounts:
-        snapshot = account.route_snapshot
-        if snapshot is not None:
-            grade = grade_account(account, as_of, last_year_sales.get(account.id))
-            action = (snapshot.source_action or "").lower()
-            if "grow" in action:
-                recommendation, reason = "increase_frequency", "Imported route sheet marks this account Grow."
-            elif "maintain" in action:
-                recommendation, reason = "maintain", "Imported route sheet marks this account Maintain."
-            elif "call" in action or "drop" in action:
-                recommendation, reason = "on_demand", "Imported route sheet marks this account off the standing route."
-            else:
-                recommendation, reason = "review", "Imported route sheet marks this account for review."
-            interval_days = resolve_visit_interval_days(account, grade)
-            results.append(
-                {
-                    "account_id": account.id,
-                    "account_name": account.name,
-                    "city": account.city,
-                    "street_address": account.street_address,
-                    "latitude": account.latitude,
-                    "longitude": account.longitude,
-                    "rep_name": account.rep.name,
-                    "last_year_sales": last_year_sales.get(account.id),
-                    "avg_sale_per_stop": round(snapshot.sales_per_visit, 2),
-                    "zero_sale_rate": round(max(0.0, 1.0 - snapshot.sale_percent_per_visit), 2),
-                    "avg_dwell_minutes": None,
-                    "visits_in_window": snapshot.total_visits,
-                    "grade": grade.grade,
-                    "grade_action": grade.action,
-                    "service_frequency": grade.service_frequency,
-                    "monthly_sales": grade.monthly_sales,
-                    "grade_reason": grade.reason,
-                    "recommendation": recommendation,
-                    "reason": reason,
-                    "recommended_visit_interval_days": interval_days,
-                    "next_visit_due": as_of.isoformat() if interval_days is not None else None,
-                    "override_interval_days": account.override_interval_days,
-                    "override_weekday": account.override_weekday,
-                    "effective_interval_days": interval_days,
-                    "override_weekday_enforced": False,
-                }
-            )
-            continue
-
         recent_visits = [v for v in account.visits if v.visit_date >= cutoff]
         if not recent_visits:
             continue

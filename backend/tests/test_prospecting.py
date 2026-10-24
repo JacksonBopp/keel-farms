@@ -31,6 +31,9 @@ def _make_high_performing_account(db, rep, name, lat, lon, account_type=AccountT
     )
     db.add(account)
     db.flush()
+    # First visited ~5 months ago with no order: past the first 60 days (a new
+    # account is graded TBD) and with a full grading window.
+    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=149), sale_amount=0.0))
     for weeks_ago in (1, 2, 3):
         db.add(
             Visit(

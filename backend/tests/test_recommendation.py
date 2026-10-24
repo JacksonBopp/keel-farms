@@ -20,6 +20,12 @@ def db_session():
     session.close()
 
 
+def _first_visited_five_months_ago(db, account, rep):
+    """First visited ~5 months ago with no order: past the first 60 days (a new
+    account is graded TBD) and with a full grading window."""
+    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=149), sale_amount=0.0))
+
+
 def test_flags_review_when_most_but_not_all_recent_stops_sold_zero(db_session):
     rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
     account = Account(
@@ -32,6 +38,7 @@ def test_flags_review_when_most_but_not_all_recent_stops_sold_zero(db_session):
     )
     db_session.add_all([rep, account])
     db_session.flush()
+    _first_visited_five_months_ago(db_session, account, rep)
 
     # 2 of 3 stops sold zero (67% >= the 40% chronic-zero rate), but the
     # most recent one sold something -- distinct from full zero, which is
@@ -78,6 +85,7 @@ def test_recommends_on_demand_when_every_recent_visit_sold_zero(db_session):
     )
     db_session.add_all([rep, account])
     db_session.flush()
+    _first_visited_five_months_ago(db_session, account, rep)
 
     for weeks_ago in (1, 2, 3):
         db_session.add(
@@ -114,6 +122,7 @@ def test_flags_high_performer_for_increased_frequency(db_session):
     )
     db_session.add_all([rep, account])
     db_session.flush()
+    _first_visited_five_months_ago(db_session, account, rep)
 
     for weeks_ago in (1, 2, 3):
         db_session.add(
@@ -242,6 +251,7 @@ def test_next_visit_due_is_based_on_the_most_recent_visit(db_session):
     )
     db_session.add_all([rep, account])
     db_session.flush()
+    _first_visited_five_months_ago(db_session, account, rep)
 
     # Visits at 3, 10, and 20 days ago -- the most recent (3 days ago)
     # should anchor next_visit_due, not the oldest or an average.
@@ -356,6 +366,7 @@ def test_override_weekday_is_returned_but_not_enforced(db_session):
     )
     db_session.add_all([rep, account])
     db_session.flush()
+    _first_visited_five_months_ago(db_session, account, rep)
     db_session.add(
         Visit(account=account, rep=rep, visit_date=TODAY - timedelta(weeks=1), sale_amount=130.0, dwell_minutes=15)
     )
@@ -413,3 +424,23 @@ def test_last_year_sales_is_null_without_quickbooks_history(db_session):
     db_session.commit()
 
     assert recommend_daily_assignments(db_session, as_of=TODAY)[0]["last_year_sales"] is None
+
+
+def test_a_route_sheet_account_is_recommended_from_its_visits_not_the_sheet(db_session):
+    from app.db.models import RouteSnapshot
+
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    account = Account(name="Sheet Store", account_type=AccountType.BAR, city="Plant City", latitude=28.0, longitude=-82.1, rep=rep)
+    db_session.add_all([rep, account])
+    db_session.flush()
+    _first_visited_five_months_ago(db_session, account, rep)
+    db_session.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=7), sale_amount=0.0))
+    account.route_snapshot = RouteSnapshot(source_file="sheet.csv", source_grade="A", source_action="Grow", sales_per_visit=500.0)
+    db_session.commit()
+
+    (result,) = recommend_daily_assignments(db_session, as_of=TODAY)
+
+    # The sheet says A / Grow at $500 a stop; the visits say otherwise.
+    assert (result["grade"], result["avg_sale_per_stop"]) == ("D", 0.0)
+    assert result["recommendation"] != "increase_frequency"
+    assert "route sheet" not in result["reason"]

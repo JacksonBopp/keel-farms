@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.services.assistant_reference import build_reference
-from app.services.grading import GRADE_ORDER
+from app.services.grading import GRADE_ORDER, TBD
 from app.services.prospecting import score_prospects
 from app.services.recommendation import recommend_daily_assignments
 from app.services.routing import generate_routes
@@ -65,7 +65,7 @@ def _build_context(
     # The reference explains what each grade means; this is the only
     # place the model learns how many accounts are in each.
     by_grade = ", ".join(
-        f"{letter}: {sum(1 for r in recommendations if r['grade'] == letter)}" for letter in GRADE_ORDER
+        f"{letter}: {sum(1 for r in recommendations if r['grade'] == letter)}" for letter in [*GRADE_ORDER, TBD]
     )
 
     scope_line = f"Scope: {rep_filter} only" if rep_filter else "Scope: all reps"
