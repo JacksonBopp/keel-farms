@@ -25,6 +25,10 @@ quirk the real export has. Line numbers count the header as line 1.
 | 13 | An invoice number with no amount | error |
 | 14 | A customer name with an unescaped comma ("Synthetic Spirits, Inc.") that pushes every later cell one column right | row, name rejoined, reported as realigned |
 
+The importer turns the 8 usable rows (7 surveys) into **5 visits** — one per
+account per day, so lines 2–3 are one visit and line 5–6's two invoices one
+visit at the larger amount — and **1 call** (line 8).
+
 Tests build an `.xlsx` from the same rows at run time, converting numbers
 the way Excel does (so `03022026` becomes `3022026` and `0101` becomes
 `101`).
