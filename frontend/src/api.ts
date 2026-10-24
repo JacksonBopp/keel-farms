@@ -7,8 +7,10 @@ import type {
   DataSource,
   DataSourceKind,
   DataSourceRefreshResult,
+  GradeHistoryEntry,
   ImportApplyResult,
   ImportBatchRecord,
+  ImportGradeChanges,
   ImportPreview,
   ImportProblemDetail,
   PlanWeek,
@@ -430,6 +432,14 @@ export async function fetchImports(): Promise<ImportBatchRecord[]> {
 
 export async function fetchImportProblems(importId: number): Promise<ImportProblemDetail[]> {
   return jsonOrError(await fetch(`${API_BASE_URL}/api/imports/${importId}/problems`), 'Failed to load problem rows')
+}
+
+export async function fetchImportGradeChanges(importId: number): Promise<ImportGradeChanges> {
+  return jsonOrError(await fetch(`${API_BASE_URL}/api/imports/${importId}/grade-changes`), 'Failed to load grade changes')
+}
+
+export async function fetchGradeHistory(accountId: number): Promise<GradeHistoryEntry[]> {
+  return jsonOrError(await fetch(`${API_BASE_URL}/api/accounts/${accountId}/grade-history`), 'Failed to load grade history')
 }
 
 export async function fetchSurveysForReview(status: SurveyReviewItem['status']): Promise<SurveyReviewItem[]> {

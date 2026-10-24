@@ -77,6 +77,10 @@ change just rebuild.
   python -m app.db.rebuild_local
   ```
 
+  It keeps what lives only in the database: manager overrides (visit
+  interval, weekday, pinned grade), the reps, and each account's grade
+  history.
+
 ### Manual route-sheet updates
 
 If QuickBooks or Mobisoft API access is unavailable, export the workbook's

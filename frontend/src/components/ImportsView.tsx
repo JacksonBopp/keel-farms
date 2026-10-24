@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   acceptSurveyChange,
   applyMobisoftImport,
+  fetchImportGradeChanges,
   fetchImportProblems,
   fetchImports,
   fetchReps,
@@ -10,7 +11,16 @@ import {
   rejectSurveyChange,
   updateRep,
 } from '../api'
-import type { ImportBatchRecord, ImportPreview, ImportProblem, ImportProblemDetail, RepInfo, SurveyReviewItem } from '../types'
+import type {
+  ImportBatchRecord,
+  ImportGradeChanges,
+  ImportPreview,
+  ImportProblem,
+  ImportProblemDetail,
+  RepInfo,
+  SurveyReviewItem,
+} from '../types'
+import { GradeFlagBadge } from './ui/GradeFlagBadge'
 
 const ROLE_OPTIONS: { value: string; label: string }[] = [
   { value: '', label: 'Unknown' },
@@ -51,12 +61,37 @@ function ProblemList({ problems }: { problems: ImportProblem[] }) {
   )
 }
 
+// An import's grade changes, drops first (the backend's order).
+function GradeChangeList({ changes, label }: { changes: ImportGradeChanges; label: string }) {
+  const { grade_changes: rows, graded_first_time: firstTime } = changes
+  const drops = rows.filter((c) => c.flag === 'dropped' || c.flag === 'falling_fast').length
+  const watching = rows.filter((c) => c.flag === 'watching').length
+  const firstNote = firstTime > 0 ? `; ${firstTime} account(s) graded for the first time` : ''
+  if (rows.length === 0) return <p className="dashboard-hint">{`${label}: none${firstNote}.`}</p>
+  return (
+    <details className="data-source-warning-details" open={drops > 0}>
+      <summary>
+        {`${label}: ${rows.length} (${drops} dropped a grade, ${watching} now watched)${firstNote}`}
+      </summary>
+      <ul>
+        {rows.map((c) => (
+          <li key={c.id}>
+            {c.account_name}: {c.previous_grade && c.previous_grade !== c.grade ? `${c.previous_grade} → ${c.grade}` : c.grade}{' '}
+            <GradeFlagBadge flag={c.flag} /> <span className="reason-detail">{c.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 function UploadPanel({ onImported }: { onImported: () => void }) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<{ filename: string; contentBase64: string; preview: ImportPreview } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [appliedChanges, setAppliedChanges] = useState<ImportGradeChanges | null>(null)
 
   async function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -64,6 +99,7 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
     setBusy(true)
     setError(null)
     setMessage(null)
+    setAppliedChanges(null)
     setPending(null)
     try {
       const contentBase64 = await readAsBase64(file)
@@ -88,6 +124,7 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
         `Imported ${result.filename}: ${result.surveys_new} new survey(s), ${result.visits_added} visit(s) added, ` +
           `${result.visits_updated} updated, ${result.calls_added} call(s) added.`,
       )
+      setAppliedChanges(result)
       onImported()
     } catch (err) {
       setError((err as Error).message)
@@ -122,6 +159,7 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
       </div>
       {error && <div className="dashboard-hint data-source-error">{error}</div>}
       {message && <div className="dashboard-hint">{message}</div>}
+      {appliedChanges && <GradeChangeList changes={appliedChanges} label="Grade changes from this import" />}
 
       {preview && (
         <div className="dashboard-hint" aria-label="Import preview">
@@ -140,6 +178,7 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
             )}
           </ul>
           <ProblemList problems={preview.problems} />
+          <GradeChangeList changes={preview} label="Grade changes it would make" />
           {preview.already_imported_at && (
             <div className="data-source-error">
               This exact file was already imported on {formatDateTime(preview.already_imported_at)} -- importing it
@@ -303,17 +342,18 @@ function SurveyList({
 
 function HistoryRow({ batch }: { batch: ImportBatchRecord }) {
   const [problems, setProblems] = useState<ImportProblemDetail[] | null>(null)
-  const [open, setOpen] = useState(false)
+  const [gradeChanges, setGradeChanges] = useState<ImportGradeChanges | null>(null)
+  const [open, setOpen] = useState<'problems' | 'grades' | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  async function toggle() {
-    setOpen(!open)
-    if (problems === null) {
-      try {
-        setProblems(await fetchImportProblems(batch.id))
-      } catch (err) {
-        setError((err as Error).message)
-      }
+  async function toggle(panel: 'problems' | 'grades') {
+    setOpen(open === panel ? null : panel)
+    setError(null)
+    try {
+      if (panel === 'problems' && problems === null) setProblems(await fetchImportProblems(batch.id))
+      if (panel === 'grades' && gradeChanges === null) setGradeChanges(await fetchImportGradeChanges(batch.id))
+    } catch (err) {
+      setError((err as Error).message)
     }
   }
 
@@ -333,8 +373,11 @@ function HistoryRow({ batch }: { batch: ImportBatchRecord }) {
         </td>
         <td>{batch.calls_added}</td>
         <td>
-          <button className="sort-direction-toggle" onClick={toggle} aria-expanded={open}>
-            {open ? 'Hide' : 'Problem rows'}
+          <button className="sort-direction-toggle" onClick={() => toggle('problems')} aria-expanded={open === 'problems'}>
+            {open === 'problems' ? 'Hide' : 'Problem rows'}
+          </button>
+          <button className="sort-direction-toggle" onClick={() => toggle('grades')} aria-expanded={open === 'grades'}>
+            {open === 'grades' ? 'Hide' : 'Grade changes'}
           </button>
         </td>
       </tr>
@@ -342,7 +385,8 @@ function HistoryRow({ batch }: { batch: ImportBatchRecord }) {
         <tr>
           <td colSpan={7}>
             {error && <div className="dashboard-hint data-source-error">{error}</div>}
-            {problems && <ProblemList problems={problems} />}
+            {open === 'problems' && problems && <ProblemList problems={problems} />}
+            {open === 'grades' && gradeChanges && <GradeChangeList changes={gradeChanges} label="Grade changes" />}
           </td>
         </tr>
       )}

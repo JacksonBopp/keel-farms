@@ -1,8 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createAccount, fetchAccountRecords, fetchReps, setAccountStatus, updateAccountOverride } from '../api'
-import type { AccountRecord, RepInfo } from '../types'
+import { createAccount, fetchAccountRecords, fetchGradeHistory, fetchReps, setAccountStatus, updateAccountOverride } from '../api'
+import type { AccountRecord, GradeHistoryEntry, RepInfo } from '../types'
 import { AccountsManagementView } from './AccountsManagementView'
 
 vi.mock('../api')
@@ -12,6 +12,7 @@ const mockedFetchReps = vi.mocked(fetchReps)
 const mockedCreate = vi.mocked(createAccount)
 const mockedSetStatus = vi.mocked(setAccountStatus)
 const mockedUpdateOverride = vi.mocked(updateAccountOverride)
+const mockedFetchHistory = vi.mocked(fetchGradeHistory)
 
 function account(overrides: Partial<AccountRecord>): AccountRecord {
   return {
@@ -31,8 +32,27 @@ function account(overrides: Partial<AccountRecord>): AccountRecord {
     override_grade: null,
     grade: 'C',
     grade_action: 'Monitor',
+    grade_reason: 'Grade C: $100/month.',
+    grade_flag: null,
     sheet_grade: null,
     sheet_grade_date: null,
+    ...overrides,
+  }
+}
+
+function historyEntry(overrides: Partial<GradeHistoryEntry>): GradeHistoryEntry {
+  return {
+    id: 1,
+    account_id: 1,
+    account_name: 'Alpha Vineyard',
+    recorded_on: '2026-07-23',
+    grade: 'A',
+    previous_grade: null,
+    flag: null,
+    monthly_sales: 450,
+    reason: 'Grade A: $450/month.',
+    cause: 'first',
+    import_batch_id: 1,
     ...overrides,
   }
 }
@@ -120,5 +140,53 @@ describe('AccountsManagementView', () => {
         override_grade: 'A',
       })
     })
+  })
+
+  it('flags a grade that is being watched or just dropped', async () => {
+    mockedFetchAccounts.mockResolvedValue([
+      account({ name: 'Slipping', grade: 'A', grade_flag: 'watching', grade_reason: 'Grade A, watching: $380/month.' }),
+      account({ id: 2, name: 'Fallen', grade: 'C', grade_flag: 'falling_fast' }),
+      account({ id: 3, name: 'Steady' }),
+    ])
+    mockedFetchReps.mockResolvedValue(reps)
+
+    render(<AccountsManagementView />)
+
+    expect(await screen.findByText('Watching')).toHaveAttribute('title', 'Grade A, watching: $380/month.')
+    expect(screen.getByText('Falling fast')).toBeInTheDocument()
+    expect(screen.queryByText('Dropped a grade')).not.toBeInTheDocument()
+  })
+
+  it("opens an account's grade history, newest first", async () => {
+    mockedFetchAccounts.mockResolvedValue([account({})])
+    mockedFetchReps.mockResolvedValue(reps)
+    mockedFetchHistory.mockResolvedValue([
+      historyEntry({ id: 3, recorded_on: '2026-09-10', grade: 'B', previous_grade: 'A', flag: 'dropped', cause: 'import', reason: 'Down from A.' }),
+      historyEntry({ id: 2, recorded_on: '2026-08-20', grade: 'A', previous_grade: 'A', flag: 'watching', cause: 'import' }),
+      historyEntry({ id: 1, cause: 'manager' }),
+    ])
+
+    render(<AccountsManagementView />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Grade history of Alpha Vineyard' }))
+
+    const table = await screen.findByRole('table', { name: 'Grade history' })
+    expect(mockedFetchHistory).toHaveBeenCalledWith(1)
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'Sep 10, 2026A → B Dropped a grade$450ImportDown from A.',
+      'Aug 20, 2026A Watching$450ImportGrade A: $450/month.',
+      'Jul 23, 2026A $450ManagerGrade A: $450/month.',
+    ])
+  })
+
+  it('says when no grade has been recorded yet', async () => {
+    mockedFetchAccounts.mockResolvedValue([account({})])
+    mockedFetchReps.mockResolvedValue(reps)
+    mockedFetchHistory.mockResolvedValue([])
+
+    render(<AccountsManagementView />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Grade history of Alpha Vineyard' }))
+
+    expect(await screen.findByText('No grades recorded yet -- the next import records one.')).toBeInTheDocument()
   })
 })

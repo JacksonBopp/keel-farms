@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   acceptSurveyChange,
   applyMobisoftImport,
+  fetchImportGradeChanges,
   fetchImportProblems,
   fetchImports,
   fetchReps,
@@ -12,7 +13,7 @@ import {
   rejectSurveyChange,
   updateRep,
 } from '../api'
-import type { ImportBatchRecord, ImportPreview, RepInfo, SurveyReviewItem } from '../types'
+import type { GradeHistoryEntry, ImportBatchRecord, ImportPreview, RepInfo, SurveyReviewItem } from '../types'
 import { ImportsView } from './ImportsView'
 
 vi.mock('../api')
@@ -21,6 +22,7 @@ const mocked = {
   accept: vi.mocked(acceptSurveyChange),
   reject: vi.mocked(rejectSurveyChange),
   apply: vi.mocked(applyMobisoftImport),
+  gradeChanges: vi.mocked(fetchImportGradeChanges),
   problems: vi.mocked(fetchImportProblems),
   imports: vi.mocked(fetchImports),
   reps: vi.mocked(fetchReps),
@@ -49,6 +51,8 @@ function preview(overrides: Partial<ImportPreview> = {}): ImportPreview {
     ...COUNTS,
     new_accounts: 5,
     new_agent_codes: [],
+    grade_changes: [],
+    graded_first_time: 0,
     already_imported_at: null,
     problems: [
       { line: 9, severity: 'error', message: 'An amount on a row with no invoice' },
@@ -90,6 +94,29 @@ function survey(overrides: Partial<SurveyReviewItem>): SurveyReviewItem {
     ...overrides,
   }
 }
+
+function gradeChange(overrides: Partial<GradeHistoryEntry>): GradeHistoryEntry {
+  return {
+    id: 1,
+    account_id: 1,
+    account_name: 'Synthetic Tavern',
+    recorded_on: '2026-10-14',
+    grade: 'B',
+    previous_grade: 'A',
+    flag: 'falling_fast',
+    monthly_sales: 300,
+    reason: 'Down from A, 25% under its $400/month cutoff.',
+    cause: 'import',
+    import_batch_id: 1,
+    ...overrides,
+  }
+}
+
+const GRADE_CHANGES = [
+  gradeChange({}),
+  gradeChange({ id: 2, account_name: 'Synthetic Bar', grade: 'A', flag: 'watching', reason: 'Grade A, watching.' }),
+  gradeChange({ id: 3, account_name: 'Synthetic Deli', grade: 'A', previous_grade: 'B', flag: null, reason: 'Grade A.' }),
+]
 
 async function chooseFile(content = 'abc') {
   const input = await screen.findByLabelText('Choose file')
@@ -232,5 +259,47 @@ describe('ImportsView', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Accept' }))
 
     expect(await screen.findByText('Another import is running -- try again when it finishes')).toBeInTheDocument()
+  })
+
+  it('lists the grade changes an import would make, drops first', async () => {
+    mocked.preview.mockResolvedValue(preview({ grade_changes: GRADE_CHANGES, graded_first_time: 2 }))
+    render(<ImportsView />)
+
+    await chooseFile()
+
+    const panel = await screen.findByLabelText('Import preview')
+    expect(
+      within(panel).getByText(
+        'Grade changes it would make: 3 (1 dropped a grade, 1 now watched); 2 account(s) graded for the first time',
+      ),
+    ).toBeInTheDocument()
+    const items = within(panel).getAllByRole('listitem').filter((li) => li.textContent?.startsWith('Synthetic'))
+    expect(items.map((li) => li.textContent)).toEqual([
+      'Synthetic Tavern: A → B Falling fast Down from A, 25% under its $400/month cutoff.',
+      'Synthetic Bar: A Watching Grade A, watching.',
+      'Synthetic Deli: B → A  Grade A.',
+    ])
+  })
+
+  it('shows the grade changes once imported', async () => {
+    mocked.preview.mockResolvedValue(preview())
+    mocked.apply.mockResolvedValue({ ...preview({ grade_changes: [], graded_first_time: 5 }), batch_id: 1 })
+    render(<ImportsView />)
+
+    await chooseFile()
+    await userEvent.click(within(await screen.findByLabelText('Import preview')).getByRole('button', { name: 'Import' }))
+
+    expect(await screen.findByText('Grade changes from this import: none; 5 account(s) graded for the first time.')).toBeInTheDocument()
+  })
+
+  it("shows an earlier import's grade changes on request", async () => {
+    mocked.imports.mockResolvedValue([batch()])
+    mocked.gradeChanges.mockResolvedValue({ grade_changes: GRADE_CHANGES.slice(0, 1), graded_first_time: 0 })
+    render(<ImportsView />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Grade changes' }))
+
+    expect(mocked.gradeChanges).toHaveBeenCalledWith(1)
+    expect(await screen.findByText('Grade changes: 1 (1 dropped a grade, 0 now watched)')).toBeInTheDocument()
   })
 })

@@ -461,3 +461,36 @@ class MonthlySales(Base):
     amount: Mapped[float] = mapped_column(Float, nullable=False)
 
     account: Mapped["Account | None"] = relationship(back_populates="monthly_sales")
+
+
+class AccountGradeHistory(Base):
+    """An account's grade over time (AGENTS D24). A row is written when the
+    grade changes, or when the account starts or stops being watched for a
+    drop -- after each Mobisoft import, and when a manager pins or unpins a
+    grade. The latest row is the grade the next import compares against
+    (see grading.py: a small drop is watched before the grade comes down).
+    """
+
+    __tablename__ = "account_grade_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False, index=True)
+    # The day the grade was worked out for.
+    recorded_on: Mapped[date] = mapped_column(Date, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(tz=timezone.utc)
+    )
+    grade: Mapped[str] = mapped_column(String, nullable=False)  # A | B | C | D | TBD
+    # Null on an account's first row.
+    previous_grade: Mapped[str | None] = mapped_column(String, nullable=True)
+    # "watching" (just under its cutoff, kept for now), "dropped" (demoted
+    # after being watched) or "falling_fast" (demoted at once); null otherwise.
+    flag: Mapped[str | None] = mapped_column(String, nullable=True)
+    monthly_sales: Mapped[float] = mapped_column(Float, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    # What wrote it: "first" (the account's first grade), "import" or "manager".
+    cause: Mapped[str] = mapped_column(String, nullable=False)
+    # The import that wrote it; null for a manager's change.
+    import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("import_batches.id"), nullable=True)
+
+    account: Mapped["Account"] = relationship()

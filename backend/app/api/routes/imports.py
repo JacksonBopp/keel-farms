@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.base import get_db
 from app.db.mobisoft_reader import MobisoftFileError
 from app.db.survey_changes import NoChangeToDecideError, SurveyNotFoundError
+from app.services.grade_history import import_grade_changes
 from app.services.mobisoft_upload import (
     MAX_UPLOAD_BYTES,
     AlreadyImportedError,
@@ -109,3 +110,13 @@ def get_import_problems(batch_id: int, db: Session = Depends(get_db)) -> list[di
     if problems is None:
         raise HTTPException(status_code=404, detail="Import not found")
     return problems
+
+
+@router.get("/imports/{batch_id}/grade-changes")
+def get_import_grade_changes(batch_id: int, db: Session = Depends(get_db)) -> dict:
+    """The grade changes one import recorded, drops first, and how many
+    accounts it graded for the first time."""
+    changes = import_grade_changes(db, batch_id)
+    if changes is None:
+        raise HTTPException(status_code=404, detail="Import not found")
+    return changes
