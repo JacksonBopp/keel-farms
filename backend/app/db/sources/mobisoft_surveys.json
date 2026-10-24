@@ -1,0 +1,29 @@
+{
+  "source": "mobisoft_surveys",
+  "columns": {
+    "cust_code": "CustCode",
+    "visit_date": "DocDate",
+    "survey_id": "DocNum",
+    "agent_code": "ActiveAgent",
+    "cust_name": "CustName",
+    "description": "Description",
+    "incentives": "Incentive",
+    "demo_requested": "DemoRequested",
+    "best_demo_times": "BestDaysandTimesforDemo",
+    "invoice_no": "InvoiceDocNum",
+    "invoice_date": "InvocieDocDate",
+    "invoice_amount": "InvocieAmount",
+    "sku_flavor": "SKUFlavor",
+    "contact_type": "Type"
+  },
+  "required": [
+    "cust_code",
+    "visit_date",
+    "survey_id",
+    "agent_code",
+    "cust_name",
+    "invoice_no",
+    "invoice_amount"
+  ],
+  "call_types": ["Call"]
+}
