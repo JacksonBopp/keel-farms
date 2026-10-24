@@ -1,5 +1,6 @@
 import base64
 import binascii
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -15,6 +16,7 @@ from app.services.mobisoft_upload import (
     import_problems,
     list_imports,
     preview_upload,
+    surveys_for_review,
 )
 
 router = APIRouter()
@@ -64,6 +66,13 @@ def apply_mobisoft(body: MobisoftUpload, db: Session = Depends(get_db)) -> dict:
 def get_imports(db: Session = Depends(get_db)) -> list[dict]:
     """Import history, newest first."""
     return list_imports(db)
+
+
+@router.get("/imports/mobisoft/surveys")
+def get_surveys_for_review(status: Literal["changed", "missing"], db: Session = Depends(get_db)) -> list[dict]:
+    """Surveys whose latest export differs from what's stored (changed), or
+    that are no longer in the export (missing)."""
+    return surveys_for_review(db, status)
 
 
 @router.get("/imports/{batch_id}/problems")

@@ -185,6 +185,49 @@ def test_problems_of_an_unknown_import_is_a_404(env):
     assert env["client"].get("/api/imports/999/problems").status_code == 404
 
 
+def test_changed_and_missing_surveys_are_listed_with_what_changed(env):
+    client = env["client"]
+    client.post("/api/imports/mobisoft/apply", json=FIXTURE_BODY)
+    lines = FIXTURE.read_text(encoding="utf-8").splitlines(keepends=True)
+    edited = [
+        line.replace("0101,03162026,5003", "0101,03172026,5003").replace(",9003,03032026,120.00,", ",9003,03032026,125.00,")
+        for line in lines
+        if ",5010," not in line  # survey 5010 left out of the new export
+    ]
+    client.post("/api/imports/mobisoft/apply", json=_body("".join(edited).encode()))
+
+    changed = client.get("/api/imports/mobisoft/surveys", params={"status": "changed"}).json()
+    missing = client.get("/api/imports/mobisoft/surveys", params={"status": "missing"}).json()
+
+    assert [(s["survey_id"], s["changes"]) for s in changed] == [
+        ("5004", ["invoice 9003 amount: 120.0 -> 125.0"]),  # oldest visit first
+        ("5003", ["date: 2026-03-16 -> 2026-03-17"]),
+    ]
+    assert [(s["survey_id"], s["customer"], s["changes"]) for s in missing] == [("5010", "Synthetic Spirits, Inc.", [])]
+    assert _count(env, Visit) == 5  # held for review, not applied
+    assert client.get("/api/imports/mobisoft/surveys", params={"status": "active"}).status_code == 422
+
+
+def test_describe_changes_names_added_removed_and_edited_invoices():
+    def survey(*lines, **fields):
+        return {"cust_code": "1", "cust_name": "A", "agent_code": "0001", "visit_date": "2026-03-02", **fields,
+                "lines": [{"invoice_no": no, "invoice_amount": amount, "incentives": tags} for no, amount, tags in lines]}
+
+    assert mobisoft_upload.describe_changes(
+        survey(("9001", 50.0, []), ("9002", 20.0, [])),
+        survey(("9001", 50.0, ["New POD"]), ("9003", 30.0, []), agent_code="0002"),
+    ) == [
+        "agent code: 0001 -> 0002",
+        "invoice 9001 tags: [] -> ['New POD']",
+        "invoice 9002 removed",
+        "invoice 9003 added (30.0)",
+    ]
+    assert mobisoft_upload.describe_changes(survey((None, 0.0, [])), survey(("9001", 40.0, []))) == [
+        "no order removed",
+        "invoice 9001 added (40.0)",
+    ]
+
+
 def test_an_upload_works_on_a_server_with_none_of_the_other_source_files(env, monkeypatch, tmp_path):
     """A deployed server gets uploads but has no data/raw folder: no Piñata,
     QuickBooks or route-sheet files, and no folder for the geocode cache."""
