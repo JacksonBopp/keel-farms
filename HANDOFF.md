@@ -1,46 +1,40 @@
 # Handoff
 
-Updated 2026-10-12.
+Updated 2026-10-24.
 
 ## Goal
 
-1. Daily routes on the Routes page (sponsor request from Clay Keel, 2026-10-12: drivers need the weekly route broken into daily routes).
-2. Detailed Design submission due 2026-10-18 (DDD, PPT, SRS v2, timesheet, video).
+Land Reefat's Mobisoft import stack on `main` after the Week 8 design review, so the team works off `main` again.
 
 ## Current state
 
-- `main` (pushed, `51fab6d`): live on the hosted demo.
-- PR #47 `feature/accounts-management-tab`: Manage Accounts tab. Ready for review.
-- PR #48 `perf/routes-load`: Routes page speed-up (839 queries down to 38). Ready for review.
-- `feature/daily-routes` (local, branched from `perf/routes-load`, NOT committed): daily routes. 288 backend tests, 142 frontend tests, ruff, oxlint and build all pass. Clicked through in a browser.
+- Done. PRs #51-#65 are merged into `main` (head `7a3be5e`), oldest first, as merge commits.
+- CI on `main` passes. Vercel production and the Render backend both run `7a3be5e`: `/api/health` is ok, `/api/reps` answers, and import routes return 403 on the demo (#65, `ALLOW_DATA_IMPORTS`). The live site loads with no console errors; Imports and Data Sources are hidden on the demo, and Assistant stays hidden there as before (needs local Ollama).
+- Tests on `main`: 469 backend, 172 frontend; `npm audit` clean.
+- Week 8 submission is done (finals in `Desktop\Detailed Design Week 8\`).
 
-## Files touched (uncommitted, on feature/daily-routes)
+## Files touched (this session, landed via #65)
 
-- backend: `app/db/models.py`, `app/db/seed.py`, `app/services/routing.py`, `app/services/manager_control.py`, `app/api/routes/plans.py`, `tests/test_manager_control.py`
-- frontend: `src/types.ts`, `src/api.ts`, `src/index.css`, `src/components/WeekPlanView.tsx`, `src/components/WeekPlanView.test.tsx`
+- `backend/app/db/rebuild_local.py`, `services/grading.py`, `services/grade_history.py`, `services/recommendation.py`, and their tests
+- `frontend/package.json`, `frontend/package-lock.json`
 
 ## What changed
 
-- `RoutePlanStop` gets `day_date` and `original_day_date`. The route engine already assigned days; the saved plan and the Routes page were dropping them.
-- Plan and suggestion responses carry `day`, `day_date`, `day_label`, `day_stop_order` per stop and `days_by_rep` (per-day stops, miles, revenue, the rep's usual max stops, usual-work-day flag, per-day road path).
-- Miles are measured per day from Keel Farms, not as one chain through the week.
-- Editing: move a stop to another day (`PATCH ... {day_date}`), Up/Down stay within a day, add a stop on a chosen day (default: the rep's lightest remaining work day), re-optimize re-orders each day separately.
-- Routes page: day headers with totals, day pills that filter the list, map, totals and CSV, warnings for a heavy day or a day the rep is usually off, CSV has a Day column and per-day stop numbers.
-- "N moved vs. the suggestion" is now the fewest stops actually moved (was inflated by stops that only shifted).
-- Demo seed: visits were all on one weekday, so every rep looked like a one-day-a-week, 70-stop driver. Now spread Monday to Friday.
+- `de60d58`: rebuild restores pins and grade history by `mobisoft_code` (by name only if unique, else reported missing); `latest_grade_states(as_of=...)` reads only records on or before the grading date.
+- `137f308`: vite 8.3.5, vitest and @vitest/ui 5.0.5. A new high-severity vite advisory had made CI's `npm audit --audit-level=high` fail on every branch.
 
 ## What failed / gotchas
 
-- Bash heredocs containing an apostrophe fail in this tool. Write scripts with the Write tool, then run them.
-- The day split is decided by `_plan_days` in `routing.py`; tests must read the split from the plan, not assume sizes.
-- New columns and no migrations: local databases need a rebuild. The hosted demo reseeds on every deploy.
-- Docker Desktop will not start on this machine; use `DATABASE_URL=sqlite:///./x.db` locally.
-- On Windows, the OSRM availability check costs about 2 seconds every 30 seconds when OSRM is off.
-- Ask Jackson before every commit; no Claude co-author line. He runs `git push origin main` himself if the classifier blocks it.
+- Claude Code auto mode denies `gh pr merge` and commits ("Merge Without Review"); run merges outside auto mode.
+- `git worktree remove` fails on `node_modules` paths ("Filename too long"); delete with PowerShell `Remove-Item -LiteralPath "\\?\<path>"`.
+- Vercel blocks preview builds for commits authored outside the account (Reefat's PRs show a red "Vercel" check); production deploys from `main` are fine.
 
 ## Next steps
 
-1. Get Jackson's OK, commit `feature/daily-routes`, push, open a PR (base it on `main` after #48 merges, or note it is stacked on #48).
-2. Reply to Clay (draft given to Jackson in chat).
-3. Detailed Design: templates and `week5_keelfarms.zip` are in `C:\Users\BoppJ\Downloads`. Week 5 instructor feedback to fix in SRS v2: specs not in proper format, each spec must link to its requirement, add NFRs, assumptions, data privacy, references in APA or IEEE, explain the purple text, effort hours were low (82 vs about 200 expected). AI-assisted sections must be marked.
-4. Not built: a printable per-driver day sheet; overflow stops (due but past a rep's weekly capacity) only appear in the "come due but not in this plan" notice.
+1. Rameesha: pull `main` and branch off it. Suggested: S-4.11 locked-stop edit protection, or add the QuickBooks sales export and customer list to the new Imports tab.
+2. Dependabot: #66 (React 19.3.1) and #67 (SQLAlchemy 2.1, FastAPI 0.143, pydantic 2.14) were tested on the new `main` and merged (`main` = `b458a18`, CI green). #68 would have downgraded vite below the security fix; `@dependabot recreate` was requested, so review the rebuilt PR.
+3. Reefat's #41 (Alembic) is obsolete; ask him before closing it.
+4. Update the design doc and SRS for what #51-#65 changed (visit = account-day, TBD grade, grade history, Imports and Reps screens).
+5. Ask Clay: how drivers get their routes today; which days each rep works (A4).
+6. Rotate the Render database password that was pasted in chat earlier.
+7. Ask Jackson before every commit; no Claude co-author line.
