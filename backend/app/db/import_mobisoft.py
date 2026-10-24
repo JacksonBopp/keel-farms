@@ -41,8 +41,9 @@ import openpyxl
 import xlrd
 
 from app.db.base import Base, SessionLocal, engine
-from app.db.mobisoft_reader import SurveyRow, read_survey_export
+from app.db.mobisoft_reader import ColumnMap, SurveyRow, read_survey_export
 from app.db.models import Account, AccountType, ImportBatch, ImportRowProblem, Rep, RepRole, Visit
+from app.db.source_rows import IncomingRow, reconcile
 from app.services.account_matching import NameIndex, NameMatch
 
 DATA_DIR = Path(__file__).resolve().parents[3] / "backend" / "data" / "raw"
@@ -457,28 +458,103 @@ class RowProblem:
     raw_cells: dict[str, str]
 
 
-def load_valid_rows(path: Path) -> tuple[list[SurveyRow], list[RowProblem]]:
+@dataclass(frozen=True)
+class LoadedExport:
+    rows: list[SurveyRow]  # usable rows
+    problems: list[RowProblem]
+    # Every survey (DocNum) the file contained, used or not -- a survey
+    # that's present but left out (e.g. an unknown agent code, or a row the
+    # reader couldn't parse) isn't "missing" from the export.
+    surveys_in_file: set[str]
+
+
+# Fields every row of one survey must agree on: a survey is one person's
+# visit to one customer on one day.
+_SURVEY_FIELDS = ("cust_code", "cust_name", "visit_date", "agent_code")
+
+
+def load_valid_rows(path: Path) -> LoadedExport:
     """The export's usable rows, plus a RowProblem for every row left out --
-    rows mobisoft_reader.py rejects, and rows from an agent code not in
+    rows mobisoft_reader.py rejects, rows from an agent code not in
     AGENT_CODES (a new rep needs a name and role before their visits can be
-    attributed) -- and a note for every row the reader had to realign.
+    attributed), and surveys whose rows disagree on customer, date or rep --
+    and a note for every row the reader had to realign.
     """
     result = read_survey_export(path.name, path.read_bytes())
     problems = [RowProblem(e.row_number, "error", e.message, e.raw) for e in result.errors]
-    rows = []
+
+    by_survey: dict[str, list[SurveyRow]] = {}
     for row in result.rows:
-        if row.agent_code in AGENT_CODES:
-            rows.append(row)
-        else:
-            message = f"Unknown agent code {row.agent_code} -- add it to AGENT_INFO"
-            problems.append(RowProblem(row.row_number, "error", message, row.raw))
+        by_survey.setdefault(row.survey_id, []).append(row)
+    rows = []
+    for survey_id, survey_rows in by_survey.items():
+        if len({tuple(getattr(r, f) for f in _SURVEY_FIELDS) for r in survey_rows}) > 1:
+            message = f"Rows of survey {survey_id} disagree on customer, date or rep -- survey left out"
+            problems += [RowProblem(r.row_number, "error", message, r.raw) for r in survey_rows]
+            continue
+        for row in survey_rows:
+            if row.agent_code in AGENT_CODES:
+                rows.append(row)
+            else:
+                message = f"Unknown agent code {row.agent_code} -- add it to AGENT_INFO"
+                problems.append(RowProblem(row.row_number, "error", message, row.raw))
+    rows.sort(key=lambda r: r.row_number)
+
     realigned = set(result.realigned_rows)
     problems += [
         RowProblem(row.row_number, "note", "Customer name contained a comma; row realigned", row.raw)
         for row in result.rows
         if row.row_number in realigned
     ]
-    return rows, sorted(problems, key=lambda p: (p.line, p.severity))
+    survey_column = ColumnMap.load().columns["survey_id"]
+    unreadable = {e.raw.get(survey_column, "").strip() for e in result.errors}
+    return LoadedExport(
+        rows=rows,
+        problems=sorted(problems, key=lambda p: (p.line, p.severity)),
+        surveys_in_file=set(by_survey) | {str(int(d)) for d in unreadable if d.isdigit()},
+    )
+
+
+def survey_values(rows: list[SurveyRow]) -> dict:
+    """One survey's parsed fields as plain JSON values -- what a re-upload is
+    compared on (see source_rows.py), so .csv and .xlsx copies of the same
+    data match even though their raw cell text differs. Its invoices are
+    listed in invoice-number order, so file order doesn't matter."""
+    first = rows[0]
+    return {
+        "survey_id": first.survey_id,
+        "cust_code": first.cust_code,
+        "cust_name": first.cust_name,
+        "agent_code": first.agent_code,
+        "visit_date": first.visit_date.isoformat(),
+        "lines": [
+            {
+                "invoice_no": r.invoice_no,
+                "invoice_date": r.invoice_date.isoformat() if r.invoice_date else None,
+                "invoice_amount": r.invoice_amount,
+                "contact_type": r.contact_type,
+                "incentives": list(r.incentives),
+                "sku_flavor": r.sku_flavor,
+                "demo_requested": r.demo_requested,
+            }
+            for r in sorted(rows, key=lambda r: r.invoice_no or "")
+        ],
+    }
+
+
+def survey_records(rows: list[SurveyRow]) -> list[IncomingRow]:
+    """The usable rows grouped into one record per survey, keyed by DocNum."""
+    by_survey: dict[str, list[SurveyRow]] = {}
+    for row in rows:
+        by_survey.setdefault(row.survey_id, []).append(row)
+    return [
+        IncomingRow(
+            survey_id,
+            survey_values(survey_rows),
+            [r.raw for r in sorted(survey_rows, key=lambda r: r.invoice_no or "")],
+        )
+        for survey_id, survey_rows in by_survey.items()
+    ]
 
 
 def load_sponsor_rep_assignments(path: Path) -> tuple[dict[str, str], NameIndex]:
@@ -574,7 +650,8 @@ def import_data() -> None:
     pinata_book = build_pinata_address_book(PINATA_CSV)
     qb_customers, qb_index = load_quickbooks_customers(QUICKBOOKS_CUSTOMERS_XLS)
     geocoder = GeocodeCache(GEOCODE_CACHE_CSV)
-    rows, row_problems = load_valid_rows(MOBISOFT_CSV)
+    export = load_valid_rows(MOBISOFT_CSV)
+    rows, row_problems = export.rows, export.problems
 
     # An account's "assigned rep" (Account.rep_id) is the agent who shows
     # up most often across its rows -- real accounts are sometimes visited
@@ -665,11 +742,40 @@ def import_data() -> None:
         unresolved_reps = reassign_inactive_rep_accounts(accounts_by_name.values(), reps_by_code, SPONSOR_ROUTE_SHEET)
         db.flush()
 
-        # Visit idempotency: the source data has no natural row id, so a
-        # plain "does a matching visit already exist" check isn't enough --
-        # two genuinely separate same-day zero-sale visits at the same
-        # account would look identical on that check alone. Compare counts
-        # per fingerprint instead, and only insert the delta.
+        # The batch is created first so the rows it stores can point at it;
+        # it is committed together with everything else below, so the
+        # history can never claim a run that didn't land (or miss one that did).
+        rows_left_out = sum(1 for p in row_problems if p.severity == "error")
+        batch = ImportBatch(
+            source=IMPORT_SOURCE,
+            filename=MOBISOFT_CSV.name,
+            file_sha256=hashlib.sha256(MOBISOFT_CSV.read_bytes()).hexdigest(),
+            rows_in_file=len(rows) + rows_left_out,
+            rows_used=len(rows),
+            rows_left_out=rows_left_out,
+            visits_added=0,
+            problems=[
+                ImportRowProblem(line=p.line, severity=p.severity, message=p.message, raw_cells=p.raw_cells)
+                for p in row_problems
+            ],
+        )
+        db.add(batch)
+        db.flush()
+
+        # Every Mobisoft export is the full history (AGENTS D13): compare it
+        # survey by survey with what's stored. Only surveys seen for the
+        # first time become visits -- a survey whose values changed in
+        # Mobisoft is held for review instead of adding a second visit, and
+        # one that vanished from the export is flagged rather than deleted.
+        comparison = reconcile(db, IMPORT_SOURCE, batch, survey_records(rows), export.surveys_in_file)
+        new_surveys = set(comparison.new)
+
+        # Backstop for a database filled before rows were stored: its visits
+        # already exist, so every row now counts as "new". Compare counts
+        # per fingerprint, as the importer used to, and only insert the
+        # delta -- two genuinely separate same-day zero-sale visits at the
+        # same account share a fingerprint, so a plain "exists?" check
+        # wouldn't do.
         existing_visit_counts: Counter = Counter()
         for visit in db.query(Visit).all():
             existing_visit_counts[
@@ -679,6 +785,8 @@ def import_data() -> None:
         batch_visit_counts: Counter = Counter()
         visits_added = 0
         for row in rows:
+            if row.survey_id not in new_surveys:
+                continue
             account = accounts_by_name[row.cust_name]
             rep = reps_by_code[row.agent_code]
             visit_date = row.visit_date
@@ -700,24 +808,7 @@ def import_data() -> None:
                 )
                 visits_added += 1
 
-        # Recorded in the same transaction as the visits, so the history
-        # can never claim a run that didn't land (or miss one that did).
-        rows_left_out = sum(1 for p in row_problems if p.severity == "error")
-        db.add(
-            ImportBatch(
-                source=IMPORT_SOURCE,
-                filename=MOBISOFT_CSV.name,
-                file_sha256=hashlib.sha256(MOBISOFT_CSV.read_bytes()).hexdigest(),
-                rows_in_file=len(rows) + rows_left_out,
-                rows_used=len(rows),
-                rows_left_out=rows_left_out,
-                visits_added=visits_added,
-                problems=[
-                    ImportRowProblem(line=p.line, severity=p.severity, message=p.message, raw_cells=p.raw_cells)
-                    for p in row_problems
-                ],
-            )
-        )
+        batch.visits_added = visits_added
         db.commit()
 
         all_accounts = db.query(Account).all()
@@ -777,6 +868,8 @@ def import_data() -> None:
         print(
             f"Imported {new_account_count} new accounts ({len(all_accounts)} total), "
             f"{visits_added} new visits ({len(rows)} rows processed).\n"
+            f"Compared with stored surveys: {batch.records_new} new, {batch.records_unchanged} unchanged, "
+            f"{batch.records_changed} changed (held for review), {batch.records_missing} no longer in the export.\n"
             f"Rows left out: {rows_left_out}; imported with a note: {len(row_problems) - rows_left_out} "
             f"(see {ROW_PROBLEMS_CSV_OUT}, and import_row_problems in the database).\n"
             f"Matched to QuickBooks: {linked} of {len(matches)} "
