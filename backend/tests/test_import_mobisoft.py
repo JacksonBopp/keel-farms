@@ -579,6 +579,96 @@ def test_naming_a_placeholder_rep_shows_on_its_visits_and_survives_the_next_impo
         db.close()
 
 
+def _account_names(import_env) -> dict[str | None, str]:
+    db = import_env["session_local"]()
+    names = {a.mobisoft_code: a.name for a in db.query(Account).all()}
+    db.close()
+    return names
+
+
+def test_a_customer_re_spelled_in_mobisoft_stays_one_account_named_as_it_is_now(import_env):
+    _write_mobisoft_csv(
+        import_mobisoft.MOBISOFT_CSV,
+        [
+            {"CustCode": "777", "CustName": "Corner Liquors", "ActiveAgent": "0001", "DocDate": "05182026", "InvocieAmount": "0", "Incentive": ""},
+            {"CustCode": "777", "CustName": "Corner Liquor", "ActiveAgent": "0001", "DocDate": "07232026", "InvocieAmount": "0", "Incentive": ""},
+        ],
+    )
+
+    import_mobisoft.import_data()
+
+    assert _account_names(import_env) == {"777": "Corner Liquor"}  # the latest survey's spelling
+    db = import_env["session_local"]()
+    try:
+        assert db.query(Visit).count() == 2
+        assert db.query(ImportBatch).one().problems == []
+    finally:
+        db.close()
+
+
+def test_a_later_spelling_change_keeps_the_accounts_name_and_adds_a_note(import_env):
+    import_mobisoft.import_data()
+    renamed = [{**row, "CustCode": str(zlib.crc32(b"Bottles Pub") % 100_000)} for row in BOTTLES_PUB_ROWS]
+    renamed.append({**renamed[0], "CustName": "Bottles Pub & Grill", "DocDate": "02052026"})
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, renamed)
+
+    import_mobisoft.import_data()
+
+    assert list(_account_names(import_env).values()) == ["Bottles Pub"]
+    db = import_env["session_local"]()
+    try:
+        assert db.query(Visit).count() == 3
+        (note,) = db.query(ImportBatch).order_by(ImportBatch.id.desc()).first().problems
+        assert note.severity == "note"
+        assert "now spelled 'Bottles Pub & Grill'" in note.message
+    finally:
+        db.close()
+
+
+def test_an_account_added_by_hand_gets_the_code_instead_of_a_duplicate(import_env):
+    from app.db.base import Base
+
+    session_local = import_env["session_local"]
+    Base.metadata.create_all(session_local.kw["bind"])
+    db = session_local()
+    rep = Rep(name="Someone", role=RepRole.ROUTE_PEDAL)
+    db.add(Account(name="Bottles Pub", account_type=AccountType.BAR, city="Tampa", rep=rep))
+    db.commit()
+    db.close()
+
+    import_mobisoft.import_data()
+
+    db = session_local()
+    try:
+        (account,) = db.query(Account).all()
+        assert account.mobisoft_code == str(zlib.crc32(b"Bottles Pub") % 100_000)
+        assert account.rep.name == "Someone"  # an existing account keeps its rep
+        assert len(account.visits) == 2
+    finally:
+        db.close()
+
+
+def test_two_customer_codes_with_one_name_stay_two_accounts_and_are_noted(import_env):
+    _write_mobisoft_csv(
+        import_mobisoft.MOBISOFT_CSV,
+        [
+            {"CustCode": "501", "CustName": "Publix", "ActiveAgent": "0001", "DocDate": "05182026", "InvocieAmount": "0", "Incentive": ""},
+            {"CustCode": "502", "CustName": "Publix", "ActiveAgent": "0001", "DocDate": "05182026", "InvocieAmount": "0", "Incentive": ""},
+        ],
+    )
+
+    import_mobisoft.import_data()
+
+    assert _account_names(import_env) == {"501": "Publix", "502": "Publix"}
+    db = import_env["session_local"]()
+    try:
+        (note,) = db.query(ImportBatch).one().problems
+        assert "502 has the same name as another customer code" in note.message
+        assert db.query(Visit).count() == 2
+    finally:
+        db.close()
+
+
 def test_find_fuzzy_duplicate_pairs_flags_similar_names_of_the_same_type():
     accounts = [
         Account(name="Publix #1681", account_type=AccountType.GROCERY, city="Lakeland", rep_id=1),

@@ -111,6 +111,11 @@ class Account(Base):
     # Bradys"). Null when no confident match was found; those land in
     # account_matching_review.csv for a person to resolve (Spec 1.2.2).
     quickbooks_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Mobisoft's customer code (CustCode) -- how imported surveys find their
+    # account, since a customer's name can be re-spelled in Mobisoft. Null
+    # for accounts added by hand or by another import until Mobisoft
+    # surveys arrive under the same name.
+    mobisoft_code: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
     # The Accounts tab's manual add/deactivate -- an inactive account is
     # hidden from routing/grading but kept (with its visit history) rather
     # than deleted.

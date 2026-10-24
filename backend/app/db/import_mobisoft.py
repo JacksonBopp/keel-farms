@@ -566,6 +566,70 @@ def survey_records(rows: list[SurveyRow]) -> list[IncomingRow]:
     ]
 
 
+def ensure_accounts(
+    db, rows: list[SurveyRow], reps_by_code: dict[str, Rep]
+) -> tuple[dict[str, Account], int, list[RowProblem]]:
+    """Every customer code in the file -> its account. Accounts are found by
+    Mobisoft customer code, never by name: Mobisoft lets a customer be
+    re-spelled, and that must not create a second account.
+
+    A code seen for the first time first looks for an account with no code
+    under one of the code's spellings (added by hand, or by the route-sheet
+    import) and gives it the code; otherwise a new account is created,
+    named with the spelling on the code's latest survey and assigned to the
+    agent who filed most of its surveys. An existing account's name is
+    never changed; a different spelling in Mobisoft gets a note instead.
+    Returns the map, the number of new accounts, and the notes.
+    """
+    by_survey_date = sorted(rows, key=lambda r: (r.visit_date, r.row_number))
+    latest: dict[str, SurveyRow] = {}
+    spellings: dict[str, list[str]] = defaultdict(list)
+    agents: dict[str, Counter] = defaultdict(Counter)
+    for row in reversed(by_survey_date):
+        latest.setdefault(row.cust_code, row)
+        if row.cust_name not in spellings[row.cust_code]:
+            spellings[row.cust_code].append(row.cust_name)  # newest first
+        agents[row.cust_code][row.agent_code] += 1
+
+    accounts = db.query(Account).all()
+    by_code = {a.mobisoft_code: a for a in accounts if a.mobisoft_code}
+    uncoded_by_name = {a.name: a for a in accounts if not a.mobisoft_code}
+    notes: list[RowProblem] = []
+    new_count = 0
+    for code in sorted(latest):
+        row = latest[code]
+        account = by_code.get(code)
+        if account is None:
+            account = next((uncoded_by_name.pop(n) for n in spellings[code] if n in uncoded_by_name), None)
+            if account is None:
+                if row.cust_name in {a.name for a in by_code.values()}:
+                    message = f"Customer code {code} has the same name as another customer code -- check which store is which"
+                    notes.append(RowProblem(row.row_number, "note", message, row.raw))
+                # The assigned rep is the agent who filed most of the
+                # customer's surveys -- ~1 in 5 accounts are visited by more
+                # than one agent code, but each visit keeps its own rep.
+                account = Account(
+                    name=row.cust_name,
+                    account_type=classify_account_type(row.cust_name),
+                    city="Unknown",
+                    latitude=None,
+                    longitude=None,
+                    rep=reps_by_code[agents[code].most_common(1)[0][0]],
+                )
+                db.add(account)
+                new_count += 1
+            account.mobisoft_code = code
+            by_code[code] = account
+        elif account.name != row.cust_name:
+            message = (
+                f"Customer {code} is now spelled '{row.cust_name}' in Mobisoft; the account keeps "
+                f"its name '{account.name}' -- rename it if the store's name changed"
+            )
+            notes.append(RowProblem(row.row_number, "note", message, row.raw))
+    db.flush()
+    return {code: by_code[code] for code in latest}, new_count, notes
+
+
 SAME_DAY_RULES = ("max", "sum")
 
 
@@ -636,7 +700,7 @@ def combine_day(surveys: list[dict], rule: str, assigned_code: str | None = None
 
 
 def record_contacts(
-    db, new_survey_ids: set[str], accounts_by_name: dict[str, Account], reps_by_code: dict[str, Rep], rule: str
+    db, new_survey_ids: set[str], accounts_by_code: dict[str, Account], reps_by_code: dict[str, Rep], rule: str
 ) -> tuple[int, int, int]:
     """Visits and calls for the surveys stored for the first time by this
     import. A visit is one account-day: a new survey on a day that already
@@ -656,7 +720,7 @@ def record_contacts(
         if is_call(survey):
             db.add(
                 Call(
-                    account=accounts_by_name[survey["cust_name"]],
+                    account=accounts_by_code[survey["cust_code"]],
                     rep=reps_by_code[survey["agent_code"]],
                     call_date=date.fromisoformat(survey["visit_date"]),
                     survey_id=survey["survey_id"],
@@ -673,7 +737,7 @@ def record_contacts(
     added = updated = 0
     for day_key in sorted({(s["cust_code"], s["visit_date"]) for s in new if not is_call(s)}):
         surveys = surveys_by_day[day_key]
-        account = accounts_by_name[surveys[0]["cust_name"]]
+        account = accounts_by_code[day_key[0]]
         day = combine_day(surveys, rule, account.rep.agent_code)
         visit_date = date.fromisoformat(day_key[1])
         visit = existing.get((account.id, visit_date))
@@ -803,17 +867,6 @@ def import_data() -> None:
     export = load_valid_rows(MOBISOFT_CSV)
     rows, row_problems = export.rows, export.problems
 
-    # An account's "assigned rep" (Account.rep_id) is the agent who shows
-    # up most often across its rows -- real accounts are sometimes visited
-    # by more than one agent code over time (~1 in 5 in this export), but
-    # each individual Visit still records its own actual rep below, so
-    # rep-level performance numbers stay accurate regardless of this
-    # per-account simplification.
-    agents_by_customer: dict[str, Counter] = {}
-    for row in rows:
-        agents_by_customer.setdefault(row.cust_name, Counter())[row.agent_code] += 1
-    primary_agent_by_customer = {name: counts.most_common(1)[0][0] for name, counts in agents_by_customer.items()}
-
     db = SessionLocal()
     try:
         reps_by_code, new_codes = ensure_reps(db, {row.agent_code for row in rows})
@@ -826,25 +879,12 @@ def import_data() -> None:
                 f"'{placeholder_rep_name(code)}' until a manager names them"
             )
             row_problems.append(RowProblem(first.row_number, "note", message, first.raw))
+        accounts_by_code, new_account_count, account_notes = ensure_accounts(db, rows, reps_by_code)
+        row_problems += account_notes
         row_problems.sort(key=lambda p: (p.line, p.severity))
-
-        accounts_by_name: dict[str, Account] = {a.name: a for a in db.query(Account).all()}
-        new_account_count = 0
-        for cust_name in sorted(primary_agent_by_customer):
-            if cust_name in accounts_by_name:
-                continue
-            account = Account(
-                name=cust_name,
-                account_type=classify_account_type(cust_name),
-                city="Unknown",
-                latitude=None,
-                longitude=None,
-                rep=reps_by_code[primary_agent_by_customer[cust_name]],
-            )
-            db.add(account)
-            accounts_by_name[cust_name] = account
-            new_account_count += 1
-        db.flush()
+        # Every account, not only Mobisoft's -- the QuickBooks link, map pin
+        # and rep reassignment below also cover accounts added by hand.
+        accounts = db.query(Account).all()
 
         # Specification 1.2.1 -- link every account (new or existing) to its
         # QuickBooks customer, and place any account still missing a pin.
@@ -852,7 +892,7 @@ def import_data() -> None:
         geocode_misses: dict[str, str] = {}
         newly_placed = 0
         with httpx.Client() as client:
-            for account in accounts_by_name.values():
+            for account in accounts:
                 match = qb_index.match(account.name)
                 matches[account.name] = match
                 customer = qb_customers.get(match.name) if match.name else None
@@ -900,7 +940,7 @@ def import_data() -> None:
                         geocode_misses[account.name] = queries[0]
         geocoder.save()
         unresolved_reps = reassign_inactive_rep_accounts(
-            accounts_by_name.values(), db.query(Rep).all(), SPONSOR_ROUTE_SHEET
+            accounts, db.query(Rep).all(), SPONSOR_ROUTE_SHEET
         )
         db.flush()
 
@@ -931,7 +971,7 @@ def import_data() -> None:
         # one that vanished from the export is flagged rather than deleted.
         comparison = reconcile(db, IMPORT_SOURCE, batch, survey_records(rows), export.surveys_in_file)
         visits_added, visits_updated, calls_added = record_contacts(
-            db, set(comparison.new), accounts_by_name, reps_by_code, same_day_invoice_rule()
+            db, set(comparison.new), accounts_by_code, reps_by_code, same_day_invoice_rule()
         )
         batch.visits_added = visits_added
         batch.visits_updated = visits_updated
