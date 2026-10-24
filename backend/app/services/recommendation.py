@@ -60,7 +60,7 @@ def recommend_daily_assignments(
         .options(selectinload(Account.visits), selectinload(Account.rep))
     ).scalars().all()
     last_year_sales = sales_by_account_for_year(db, as_of.year - 1)
-    grade_states = latest_grade_states(db)
+    grade_states = latest_grade_states(db, as_of=data_as_of)
     results = []
 
     for account in accounts:

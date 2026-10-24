@@ -36,7 +36,7 @@ def record_grades(db: Session, as_of: date, batch: ImportBatch | None) -> list[A
     "30 days without a visit" counts days of data, not days of waiting
     for the next export."""
     as_of = grading_date(db, as_of)
-    states = latest_grade_states(db)
+    states = latest_grade_states(db, as_of=as_of)
     rows = []
     for account_id, grade in grade_all_accounts(db, as_of, states).items():
         previous = states.get(account_id)
@@ -65,7 +65,7 @@ def record_manager_grade(db: Session, account: Account, as_of: date) -> AccountG
     the account takes the grade its sales measure, without a watch: the
     manager chose to stop overriding it."""
     as_of = grading_date(db, as_of)
-    previous = latest_grade_states(db, [account.id]).get(account.id)
+    previous = latest_grade_states(db, [account.id], as_of).get(account.id)
     grade = grade_account(account, as_of, sales_by_account_for_year(db, as_of.year - 1).get(account.id))
     reason = grade.reason if account.override_grade else f"Pin removed. {grade.reason}"
     row = AccountGradeHistory(

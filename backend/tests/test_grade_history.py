@@ -30,6 +30,7 @@ from app.services.grading import (
     GradeState,
     grade_account,
     grade_all_accounts,
+    latest_grade_states,
 )
 from tests.test_imports_api import FIXTURE_BODY, env  # noqa: F401 -- env is a fixture
 
@@ -231,6 +232,21 @@ def test_a_watch_a_drop_and_a_recovery_are_each_recorded(db):
     assert grade_all_accounts(db, TODAY + timedelta(days=6))[account.id].flag is None
 
 
+def test_grading_a_past_day_ignores_grades_recorded_after_it(db):
+    """A grade recorded later must not shape the grade of an earlier day:
+    on TODAY this account has only its first grade, A, to compare with."""
+    account = _account(db, 450)
+    record_grades(db, TODAY, None)  # A
+    db.commit()
+    _set_monthly(account, 100)
+    record_grades(db, TODAY + timedelta(days=10), _batch(db))  # falls to C
+    db.commit()
+
+    assert latest_grade_states(db, as_of=TODAY)[account.id].grade == "A"
+    assert latest_grade_states(db)[account.id].grade == "C"
+    assert latest_grade_states(db, as_of=TODAY - timedelta(days=1)) == {}
+
+
 def test_an_import_lists_its_changes_drops_first(db):
     falling = _account(db, 450, name="Falling")
     watched = _account(db, 450, name="Watched")
@@ -360,4 +376,40 @@ def test_grade_history_survives_a_rebuild(monkeypatch):
         "Kept", "A", WATCHING, TODAY, None,
     )
     assert missing == ["Gone"]
+    db.close()
+
+
+def test_grade_history_follows_the_mobisoft_code_through_a_rename(monkeypatch):
+    session_factory = None
+
+    def fresh_database(accounts):
+        nonlocal session_factory
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        session_factory = sessionmaker(bind=engine, autoflush=False)
+        monkeypatch.setattr(rebuild_local, "SessionLocal", session_factory)
+        db = session_factory()
+        rep = Rep(name="Rep", role=RepRole.ROUTE_PEDAL)
+        db.add_all(
+            Account(name=name, mobisoft_code=code, account_type=AccountType.BAR, city="Tampa", rep=rep)
+            for name, code in accounts
+        )
+        db.commit()
+        return db
+
+    db = fresh_database([("Bar & Grill", "C100")])
+    db.add(AccountGradeHistory(account=db.query(Account).one(), recorded_on=TODAY, grade="B",
+                               monthly_sales=250.0, reason="B", cause="first"))
+    db.commit()
+    db.close()
+
+    saved = rebuild_local.save_grade_history()
+    # Renamed in Mobisoft, and another account now has the old name.
+    fresh_database([("Bar and Grill Tampa", "C100"), ("Bar & Grill", "C900")]).close()
+    missing = rebuild_local.restore_grade_history(saved)
+
+    db = session_factory()
+    (row,) = db.query(AccountGradeHistory).all()
+    assert (row.account.mobisoft_code, row.account.name, row.grade) == ("C100", "Bar and Grill Tampa", "B")
+    assert missing == []
     db.close()

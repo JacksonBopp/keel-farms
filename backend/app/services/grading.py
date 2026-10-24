@@ -149,8 +149,15 @@ class GradeState:
         return self.flag == WATCHING
 
 
-def latest_grade_states(db: Session, account_ids: list[int] | None = None) -> dict[int, GradeState]:
+def latest_grade_states(
+    db: Session, account_ids: list[int] | None = None, as_of: date | None = None
+) -> dict[int, GradeState]:
+    """Each account's last recorded grade -- the last one on or before
+    as_of when given, so grading a past day never compares against a
+    grade recorded after it."""
     latest = select(func.max(AccountGradeHistory.id)).group_by(AccountGradeHistory.account_id)
+    if as_of is not None:
+        latest = latest.where(AccountGradeHistory.recorded_on <= as_of)
     if account_ids is not None:
         latest = latest.where(AccountGradeHistory.account_id.in_(account_ids))
     rows = db.execute(select(AccountGradeHistory).where(AccountGradeHistory.id.in_(latest))).scalars()
@@ -322,7 +329,7 @@ def grade_all_accounts(db: Session, as_of: date, states: dict[int, GradeState] |
     as_of = grading_date(db, as_of)
     last_year = sales_by_account_for_year(db, as_of.year - 1)
     if states is None:
-        states = latest_grade_states(db)
+        states = latest_grade_states(db, as_of=as_of)
     # Visits loaded in one query up front, not one lazy query per account.
     accounts = db.execute(select(Account).options(selectinload(Account.visits))).scalars().all()
     return {a.id: grade_account(a, as_of, last_year.get(a.id), states.get(a.id)) for a in accounts}
