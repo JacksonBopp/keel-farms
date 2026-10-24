@@ -2,12 +2,14 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  acceptSurveyChange,
   applyMobisoftImport,
   fetchImportProblems,
   fetchImports,
   fetchReps,
   fetchSurveysForReview,
   previewMobisoftImport,
+  rejectSurveyChange,
   updateRep,
 } from '../api'
 import type { ImportBatchRecord, ImportPreview, RepInfo, SurveyReviewItem } from '../types'
@@ -16,6 +18,8 @@ import { ImportsView } from './ImportsView'
 vi.mock('../api')
 
 const mocked = {
+  accept: vi.mocked(acceptSurveyChange),
+  reject: vi.mocked(rejectSurveyChange),
   apply: vi.mocked(applyMobisoftImport),
   problems: vi.mocked(fetchImportProblems),
   imports: vi.mocked(fetchImports),
@@ -163,7 +167,9 @@ describe('ImportsView', () => {
     mocked.surveys.mockImplementation(async (status) =>
       status === 'changed'
         ? [survey({})]
-        : [survey({ survey_id: '5010', status: 'missing', customer: 'Synthetic Spirits, Inc.', changes: [] })],
+        : status === 'missing'
+          ? [survey({ survey_id: '5010', status: 'missing', customer: 'Synthetic Spirits, Inc.', changes: [] })]
+          : [],
     )
     render(<ImportsView />)
 
@@ -184,5 +190,47 @@ describe('ImportsView', () => {
 
     expect(mocked.problems).toHaveBeenCalledWith(1)
     expect(await screen.findByText('1 row(s) left out, 0 imported with a note')).toBeInTheDocument()
+  })
+
+  it('accepts a changed survey and shows what it changed', async () => {
+    mocked.surveys.mockImplementation(async (status) => (status === 'changed' ? [survey({})] : []))
+    mocked.accept.mockResolvedValue({ survey_id: '5004', effects: ['visit on 2026-03-03 updated'] })
+    render(<ImportsView />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+
+    expect(mocked.accept).toHaveBeenCalledWith('5004')
+    expect(await screen.findByText('Survey 5004 accepted: visit on 2026-03-03 updated.')).toBeInTheDocument()
+    await waitFor(() => expect(mocked.imports).toHaveBeenCalledTimes(2)) // the page reloads
+  })
+
+  it('rejects a changed survey', async () => {
+    mocked.surveys.mockImplementation(async (status) => (status === 'changed' ? [survey({})] : []))
+    mocked.reject.mockResolvedValue({ survey_id: '5004', effects: [] })
+    render(<ImportsView />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Reject' }))
+
+    expect(mocked.reject).toHaveBeenCalledWith('5004')
+    expect(await screen.findByText('Survey 5004 rejected -- the app keeps its values.')).toBeInTheDocument()
+  })
+
+  it('lists turned-down changes with only an Accept button', async () => {
+    mocked.surveys.mockImplementation(async (status) => (status === 'rejected' ? [survey({ status: 'rejected' })] : []))
+    render(<ImportsView />)
+
+    expect(await screen.findByText('Changes you turned down (1)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
+  })
+
+  it('shows why a decision failed', async () => {
+    mocked.surveys.mockImplementation(async (status) => (status === 'changed' ? [survey({})] : []))
+    mocked.accept.mockRejectedValue(new Error('Another import is running -- try again when it finishes'))
+    render(<ImportsView />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+
+    expect(await screen.findByText('Another import is running -- try again when it finishes')).toBeInTheDocument()
   })
 })

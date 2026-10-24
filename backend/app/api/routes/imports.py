@@ -8,14 +8,17 @@ from sqlalchemy.orm import Session
 
 from app.db.base import get_db
 from app.db.mobisoft_reader import MobisoftFileError
+from app.db.survey_changes import NoChangeToDecideError, SurveyNotFoundError
 from app.services.mobisoft_upload import (
     MAX_UPLOAD_BYTES,
     AlreadyImportedError,
     ImportBusyError,
+    accept_survey,
     apply_upload,
     import_problems,
     list_imports,
     preview_upload,
+    reject_survey,
     surveys_for_review,
 )
 
@@ -69,10 +72,35 @@ def get_imports(db: Session = Depends(get_db)) -> list[dict]:
 
 
 @router.get("/imports/mobisoft/surveys")
-def get_surveys_for_review(status: Literal["changed", "missing"], db: Session = Depends(get_db)) -> list[dict]:
-    """Surveys whose latest export differs from what's stored (changed), or
-    that are no longer in the export (missing)."""
+def get_surveys_for_review(
+    status: Literal["changed", "rejected", "missing"], db: Session = Depends(get_db)
+) -> list[dict]:
+    """Surveys whose latest export differs from what's stored (changed),
+    such changes that were turned down (rejected), or surveys no longer in
+    the export (missing)."""
     return surveys_for_review(db, status)
+
+
+def _decide(action, db: Session, survey_id: str) -> dict:
+    try:
+        return action(db, survey_id)
+    except SurveyNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (NoChangeToDecideError, ImportBusyError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/imports/mobisoft/surveys/{survey_id}/accept")
+def post_accept_survey(survey_id: str, db: Session = Depends(get_db)) -> dict:
+    """Apply the new values Mobisoft has for this survey; its visits (old
+    and new day) or call are recomputed. Returns what changed."""
+    return _decide(accept_survey, db, survey_id)
+
+
+@router.post("/imports/mobisoft/surveys/{survey_id}/reject")
+def post_reject_survey(survey_id: str, db: Session = Depends(get_db)) -> dict:
+    """Keep the values the app has; the same change won't be flagged again."""
+    return _decide(reject_survey, db, survey_id)
 
 
 @router.get("/imports/{batch_id}/problems")

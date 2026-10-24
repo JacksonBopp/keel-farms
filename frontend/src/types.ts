@@ -442,12 +442,20 @@ export type ImportApplyResult = ImportPreview & { batch_id: number }
 
 export type SurveyReviewItem = {
   survey_id: string
-  status: 'changed' | 'missing'
+  status: 'changed' | 'rejected' | 'missing'
   customer: string
   visit_date: string
   agent_code: string
   // What the latest export has differently, in words; empty for "missing".
+  // For "rejected", the change a person turned down.
   changes: string[]
   first_import_id: number
   last_seen_import_id: number
 }
+
+export type SurveyDecision = {
+  survey_id: string
+  // What accepting changed, in words, e.g. "visit on 2026-03-03 updated".
+  effects: string[]
+}
+

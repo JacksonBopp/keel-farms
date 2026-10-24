@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.routes import imports as imports_route
 from app.db import import_mobisoft
 from app.db.base import Base, get_db
-from app.db.models import ImportBatch, Rep, SourceRow, Visit
+from app.db.models import Account, Call, ImportBatch, Rep, SourceRow, Visit
 from app.main import app
 from app.services import mobisoft_upload
 from tests.mobisoft_fixture import FIXTURE, fixture_as_xlsx
@@ -242,3 +242,149 @@ def test_an_upload_works_on_a_server_with_none_of_the_other_source_files(env, mo
     assert res.status_code == 200
     assert _count(env, Visit) == 5
 
+
+
+# Edits to the synthetic export, as Mobisoft might make them later.
+AMOUNT_EDIT = (",9003,03032026,120.00,", ",9003,03032026,125.00,")  # survey 5004
+DATE_EDIT = ("0101,03162026,5003", "0101,03172026,5003")  # the only survey on 16 Mar
+CALL_TO_VISIT = ("Synthetic Market,Activity Log,0,No,,0,,0,,Call", "Synthetic Market,Activity Log,0,No,,0,,0,,On Site")
+NEW_CUSTOMER = ("0104,04012026,5008,0001,Synthetic Grill", "0199,04012026,5008,0001,Synthetic Diner")
+
+
+def _import_with(env, *edits) -> None:
+    text = FIXTURE.read_text(encoding="utf-8")
+    for old, new in edits:
+        assert old in text
+        text = text.replace(old, new)
+    res = env["client"].post("/api/imports/mobisoft/apply", json=_body(text.encode()))
+    assert res.status_code == 200, res.text
+
+
+def _visits(env) -> dict[tuple[str, str], float]:
+    db = env["db"]()
+    try:
+        return {(v.account.name, v.visit_date.isoformat()): v.sale_amount for v in db.query(Visit).all()}
+    finally:
+        db.close()
+
+
+def _surveys(env, status) -> list[str]:
+    return [s["survey_id"] for s in env["client"].get("/api/imports/mobisoft/surveys", params={"status": status}).json()]
+
+
+def test_accepting_a_changed_amount_updates_the_visit(env):
+    _import_with(env)
+    _import_with(env, AMOUNT_EDIT)
+    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 120.0  # held until accepted
+
+    res = env["client"].post("/api/imports/mobisoft/surveys/5004/accept")
+
+    assert res.json()["effects"] == ["visit on 2026-03-03 updated"]
+    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 125.0
+    assert _surveys(env, "changed") == []
+
+
+def test_accepting_a_new_date_moves_the_visit(env):
+    _import_with(env)
+    _import_with(env, DATE_EDIT)
+
+    res = env["client"].post("/api/imports/mobisoft/surveys/5003/accept")
+
+    assert res.json()["effects"] == ["visit on 2026-03-16 removed", "visit on 2026-03-17 added"]
+    visits = _visits(env)
+    assert ("Synthetic Bottle Shop", "2026-03-16") not in visits
+    assert visits[("Synthetic Bottle Shop", "2026-03-17")] == 0.0
+    assert len(visits) == 5
+
+
+def test_accepting_a_call_that_became_a_visit_moves_it_to_visits(env):
+    _import_with(env)
+    _import_with(env, CALL_TO_VISIT)
+
+    res = env["client"].post("/api/imports/mobisoft/surveys/5005/accept")
+
+    assert res.json()["effects"] == ["call removed", "visit on 2026-07-24 added"]
+    assert _count(env, Call) == 0
+    assert ("Synthetic Market", "2026-07-24") in _visits(env)
+
+
+def test_accepting_a_new_customer_code_creates_its_account_and_moves_the_visit(env):
+    _import_with(env)
+    _import_with(env, NEW_CUSTOMER)
+
+    env["client"].post("/api/imports/mobisoft/surveys/5008/accept")
+
+    visits = _visits(env)
+    assert ("Synthetic Grill", "2026-04-01") not in visits
+    assert ("Synthetic Diner", "2026-04-01") in visits
+    db = env["db"]()
+    try:
+        assert db.query(Account).filter_by(mobisoft_code="199").one().name == "Synthetic Diner"
+    finally:
+        db.close()
+
+
+def test_a_rejected_change_is_not_asked_again_but_a_new_one_is(env):
+    _import_with(env)
+    _import_with(env, AMOUNT_EDIT)
+
+    assert env["client"].post("/api/imports/mobisoft/surveys/5004/reject").status_code == 200
+    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 120.0
+    assert (_surveys(env, "changed"), _surveys(env, "rejected")) == ([], ["5004"])
+
+    _import_with(env, AMOUNT_EDIT, DATE_EDIT)  # the same declined amount, plus another edit
+    assert (_surveys(env, "changed"), _surveys(env, "rejected")) == (["5003"], ["5004"])
+
+    _import_with(env, (",9003,03032026,120.00,", ",9003,03032026,130.00,"))  # a different amount
+    assert "5004" in _surveys(env, "changed")
+
+
+def test_a_rejected_change_can_still_be_accepted(env):
+    _import_with(env)
+    _import_with(env, AMOUNT_EDIT)
+    env["client"].post("/api/imports/mobisoft/surveys/5004/reject")
+
+    env["client"].post("/api/imports/mobisoft/surveys/5004/accept")
+
+    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 125.0
+    assert _surveys(env, "rejected") == []
+
+
+def test_deciding_on_a_survey_without_a_change_is_refused(env):
+    client = env["client"]
+    _import_with(env)
+
+    assert client.post("/api/imports/mobisoft/surveys/9999/accept").status_code == 404
+    assert client.post("/api/imports/mobisoft/surveys/5004/accept").status_code == 409
+    assert client.post("/api/imports/mobisoft/surveys/5004/reject").status_code == 409
+
+
+def test_a_held_change_creates_no_account_and_rejecting_it_leaves_none(env):
+    _import_with(env)
+    _import_with(env, NEW_CUSTOMER)
+
+    db = env["db"]()
+    try:
+        assert db.query(Account).filter_by(mobisoft_code="199").count() == 0  # held, not used
+    finally:
+        db.close()
+    env["client"].post("/api/imports/mobisoft/surveys/5008/reject")
+
+    assert ("Synthetic Grill", "2026-04-01") in _visits(env)
+    db = env["db"]()
+    try:
+        assert db.query(Account).filter_by(mobisoft_code="199").count() == 0
+    finally:
+        db.close()
+
+
+def test_a_held_change_to_a_new_agent_code_adds_its_rep_only_when_accepted(env):
+    _import_with(env)
+    _import_with(env, ("0102,03032026,5004,0002", "0102,03032026,5004,0009"))
+    assert all(r["agent_code"] != "0009" for r in env["client"].get("/api/reps").json())
+
+    res = env["client"].post("/api/imports/mobisoft/surveys/5004/accept")
+
+    assert res.json()["effects"] == ["new rep 'Agent 0009' to name", "visit on 2026-03-03 updated"]
+    (rep,) = [r for r in env["client"].get("/api/reps").json() if r["agent_code"] == "0009"]
+    assert rep["needs_review"] is True

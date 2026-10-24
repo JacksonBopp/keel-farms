@@ -19,6 +19,7 @@ import type {
   RouteImportFormatReport,
   RouteImportResult,
   RoutesByRep,
+  SurveyDecision,
   SurveyReviewItem,
   WeekPlan,
   WeekSuggestion,
@@ -431,9 +432,22 @@ export async function fetchImportProblems(importId: number): Promise<ImportProbl
   return jsonOrError(await fetch(`${API_BASE_URL}/api/imports/${importId}/problems`), 'Failed to load problem rows')
 }
 
-export async function fetchSurveysForReview(status: 'changed' | 'missing'): Promise<SurveyReviewItem[]> {
+export async function fetchSurveysForReview(status: SurveyReviewItem['status']): Promise<SurveyReviewItem[]> {
   const url = new URL(`${API_BASE_URL}/api/imports/mobisoft/surveys`)
   url.searchParams.set('status', status)
   return jsonOrError(await fetch(url), 'Failed to load surveys to review')
+}
+
+async function decideSurvey(surveyId: string, decision: 'accept' | 'reject'): Promise<SurveyDecision> {
+  const res = await fetch(`${API_BASE_URL}/api/imports/mobisoft/surveys/${surveyId}/${decision}`, { method: 'POST' })
+  return jsonOrError(res, decision === 'accept' ? 'Could not accept the change' : 'Could not reject the change')
+}
+
+export async function acceptSurveyChange(surveyId: string): Promise<SurveyDecision> {
+  return decideSurvey(surveyId, 'accept')
+}
+
+export async function rejectSurveyChange(surveyId: string): Promise<SurveyDecision> {
+  return decideSurvey(surveyId, 'reject')
 }
 

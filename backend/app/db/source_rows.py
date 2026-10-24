@@ -12,8 +12,10 @@ against what's stored:
   ("missing" -- possibly deleted in the source system).
 
 A missing record that comes back is active again, and a changed record whose
-upload agrees with the stored values again is cleared. A batch's
-records_missing counts records newly flagged by that import.
+upload agrees with the stored values again is cleared. A change a person
+rejected isn't flagged again while uploads keep carrying the same values
+("unchanged"); a different change is. A batch's records_missing counts
+records newly flagged by that import.
 """
 
 from dataclasses import dataclass, field
@@ -40,6 +42,23 @@ class Reconciliation:
     changed: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     reappeared: list[str] = field(default_factory=list)
+
+
+def is_held(existing: SourceRow | None, incoming: IncomingRow) -> bool:
+    """True if reconcile() holds this record's values for review instead of
+    using them: it's stored with different values, and isn't a change a
+    person already rejected."""
+    if existing is None or incoming.field_values == existing.field_values:
+        return False
+    rejected = existing.status == SourceRowStatus.REJECTED.value
+    return not (rejected and incoming.field_values == existing.pending_field_values)
+
+
+def held_keys(db: Session, source: str, incoming: list[IncomingRow]) -> set[str]:
+    """The incoming records reconcile() would hold for review -- so an
+    importer can leave them out of anything it builds (accounts, reps)."""
+    stored = {r.row_key: r for r in db.execute(select(SourceRow).where(SourceRow.source == source)).scalars()}
+    return {row.row_key for row in incoming if is_held(stored.get(row.row_key), row)}
 
 
 def reconcile(
@@ -76,6 +95,8 @@ def reconcile(
         if row.field_values == existing.field_values:
             existing.status = SourceRowStatus.ACTIVE.value
             existing.pending_field_values = existing.pending_raw_cells = None
+            result.unchanged.append(row.row_key)
+        elif not is_held(existing, row):  # the same change a person rejected
             result.unchanged.append(row.row_key)
         else:
             existing.status = SourceRowStatus.CHANGED.value

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  acceptSurveyChange,
   applyMobisoftImport,
   fetchImportProblems,
   fetchImports,
   fetchReps,
   fetchSurveysForReview,
   previewMobisoftImport,
+  rejectSurveyChange,
   updateRep,
 } from '../api'
 import type { ImportBatchRecord, ImportPreview, ImportProblem, ImportProblemDetail, RepInfo, SurveyReviewItem } from '../types'
@@ -201,8 +203,75 @@ function RepToName({ rep, onSaved }: { rep: RepInfo; onSaved: () => void }) {
   )
 }
 
-function SurveyList({ title, hint, surveys }: { title: string; hint: string; surveys: SurveyReviewItem[] }) {
+type Decision = 'accept' | 'reject'
+
+function SurveyRow({
+  survey,
+  decisions,
+  showChanges,
+  onDecided,
+}: {
+  survey: SurveyReviewItem
+  decisions: Decision[]
+  showChanges: boolean
+  onDecided: (message: string) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function decide(decision: Decision) {
+    setBusy(true)
+    setError(null)
+    try {
+      if (decision === 'accept') {
+        const result = await acceptSurveyChange(survey.survey_id)
+        onDecided(`Survey ${survey.survey_id} accepted${result.effects.length ? `: ${result.effects.join(', ')}` : ''}.`)
+      } else {
+        await rejectSurveyChange(survey.survey_id)
+        onDecided(`Survey ${survey.survey_id} rejected -- the app keeps its values.`)
+      }
+    } catch (err) {
+      setError((err as Error).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <tr>
+      <td>{survey.survey_id}</td>
+      <td>{survey.customer}</td>
+      <td>{survey.visit_date}</td>
+      <td>{survey.agent_code}</td>
+      {showChanges && <td>{survey.changes.join('; ')}</td>}
+      {decisions.length > 0 && (
+        <td>
+          {decisions.map((decision) => (
+            <button key={decision} className="sort-direction-toggle" onClick={() => decide(decision)} disabled={busy}>
+              {decision === 'accept' ? 'Accept' : 'Reject'}
+            </button>
+          ))}
+          {error && <div className="dashboard-hint data-source-error">{error}</div>}
+        </td>
+      )}
+    </tr>
+  )
+}
+
+function SurveyList({
+  title,
+  hint,
+  surveys,
+  decisions = [],
+  onDecided = () => undefined,
+}: {
+  title: string
+  hint: string
+  surveys: SurveyReviewItem[]
+  decisions?: Decision[]
+  onDecided?: (message: string) => void
+}) {
   if (surveys.length === 0) return null
+  const showChanges = surveys.some((s) => s.changes.length > 0)
   return (
     <section className="route-card data-source-card">
       <div className="route-stop-header">
@@ -218,18 +287,13 @@ function SurveyList({ title, hint, surveys }: { title: string; hint: string; sur
             <th>Customer</th>
             <th>Visit date</th>
             <th>Agent</th>
-            {surveys.some((s) => s.changes.length > 0) && <th>What changed</th>}
+            {showChanges && <th>What changed</th>}
+            {decisions.length > 0 && <th />}
           </tr>
         </thead>
         <tbody>
           {surveys.map((s) => (
-            <tr key={s.survey_id}>
-              <td>{s.survey_id}</td>
-              <td>{s.customer}</td>
-              <td>{s.visit_date}</td>
-              <td>{s.agent_code}</td>
-              {s.changes.length > 0 && <td>{s.changes.join('; ')}</td>}
-            </tr>
+            <SurveyRow key={s.survey_id} survey={s} decisions={decisions} showChanges={showChanges} onDecided={onDecided} />
           ))}
         </tbody>
       </table>
@@ -290,19 +354,33 @@ export function ImportsView() {
   const [history, setHistory] = useState<ImportBatchRecord[] | null>(null)
   const [repsToName, setRepsToName] = useState<RepInfo[]>([])
   const [changed, setChanged] = useState<SurveyReviewItem[]>([])
+  const [rejected, setRejected] = useState<SurveyReviewItem[]>([])
   const [missing, setMissing] = useState<SurveyReviewItem[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [decisionMessage, setDecisionMessage] = useState<string | null>(null)
 
   function load() {
-    Promise.all([fetchImports(), fetchReps(), fetchSurveysForReview('changed'), fetchSurveysForReview('missing')])
-      .then(([imports, reps, changedSurveys, missingSurveys]) => {
+    Promise.all([
+      fetchImports(),
+      fetchReps(),
+      fetchSurveysForReview('changed'),
+      fetchSurveysForReview('rejected'),
+      fetchSurveysForReview('missing'),
+    ])
+      .then(([imports, reps, changedSurveys, rejectedSurveys, missingSurveys]) => {
         setHistory(imports)
         setRepsToName(reps.filter((r) => r.needs_review))
         setChanged(changedSurveys)
+        setRejected(rejectedSurveys)
         setMissing(missingSurveys)
         setError(null)
       })
       .catch((err: Error) => setError(err.message))
+  }
+
+  function handleDecided(message: string) {
+    setDecisionMessage(message)
+    load()
   }
 
   useEffect(() => {
@@ -341,10 +419,20 @@ export function ImportsView() {
         </section>
       )}
 
+      {decisionMessage && <div className="dashboard-hint">{decisionMessage}</div>}
       <SurveyList
         title="Changed in Mobisoft"
-        hint="The latest export has different values for these surveys. They're held, not applied -- the app still uses the values it had."
+        hint="The latest export has different values for these surveys. They're held, not applied, until you decide: Accept uses the new values and recomputes the visits; Reject keeps the app's values."
         surveys={changed}
+        decisions={['accept', 'reject']}
+        onDecided={handleDecided}
+      />
+      <SurveyList
+        title="Changes you turned down"
+        hint="The app keeps its values for these surveys, and later uploads with the same change won't ask again. You can still accept one."
+        surveys={rejected}
+        decisions={['accept']}
+        onDecided={handleDecided}
       />
       <SurveyList
         title="No longer in the export"
