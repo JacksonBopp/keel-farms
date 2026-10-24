@@ -44,3 +44,13 @@ def test_list_reps_includes_tenure(db_session):
     assert results[0]["name"] == "Test Rep"
     assert results[0]["tenure_label"] == "2y"
     assert results[0]["tenure_days"] == 730
+
+
+def test_list_reps_shows_codes_status_and_an_unknown_role(db_session):
+    db_session.add(Rep(name="Agent 0009", role=None, needs_review=True, agent_code="0009"))
+    db_session.commit()
+
+    (rep,) = list_reps(db_session, as_of=AS_OF)
+
+    assert rep["role"] is None
+    assert (rep["agent_code"], rep["is_active"], rep["needs_review"]) == ("0009", True, True)

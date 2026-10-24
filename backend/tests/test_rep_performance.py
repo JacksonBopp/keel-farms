@@ -183,3 +183,12 @@ def test_new_pods_count_is_zero_for_idle_rep(db_session):
     results = rep_performance(db_session, as_of=TODAY)
 
     assert results[0]["new_pods_count"] == 0
+
+
+def test_a_rep_whose_role_is_not_known_yet_is_listed_with_no_role(db_session):
+    db_session.add(Rep(name="Agent 0009", role=None))
+    db_session.commit()
+
+    (result,) = rep_performance(db_session, as_of=TODAY)
+
+    assert result["role"] is None

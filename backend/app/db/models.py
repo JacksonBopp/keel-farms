@@ -55,16 +55,26 @@ class Rep(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
-    role: Mapped[RepRole] = mapped_column(SAEnum(RepRole), nullable=False)
-    # Mobisoft's ActiveAgent code (e.g. "0001"). The stable identity for
-    # imported reps -- names were placeholders until the sponsor's route
-    # sheet confirmed them, so matching on name would orphan history.
+    # None = not known yet: the importer creates a rep for a Mobisoft agent
+    # code it has never seen (see import_mobisoft.py), and only a manager
+    # can say what that person's role is.
+    role: Mapped[RepRole | None] = mapped_column(SAEnum(RepRole), nullable=True)
+    # Mobisoft's ActiveAgent code (e.g. "0001") -- how imported surveys find
+    # their rep. Names can change, so they're never used to match. One code
+    # per rep: each code in the export has its own survey numbering and
+    # works alongside the others, so none is another rep's second login.
     agent_code: Mapped[str | None] = mapped_column(String, nullable=True, unique=True)
     # Nullable: some real imported reps (see import_mobisoft.py) have a
     # confirmed long tenure but no known exact hire date -- leaving this
     # None is more honest than fabricating a specific date that would
     # show up as a precise (and wrong) tenure on the dashboard.
     hire_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # False once a rep has left. Their visits keep them; the accounts they
+    # owned move to the rep the sponsor's route sheet names (import_mobisoft.py).
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # True for a rep the importer created from an unknown agent code, until
+    # a manager names them.
+    needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     accounts: Mapped[list["Account"]] = relationship(back_populates="rep")
     visits: Mapped[list["Visit"]] = relationship(back_populates="rep")

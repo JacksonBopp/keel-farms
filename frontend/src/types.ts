@@ -194,7 +194,9 @@ export type PlanWeek = {
 
 export type RepPerformance = {
   rep_name: string
-  role: string
+  // Null until a manager sets it for a rep the importer created from a new
+  // Mobisoft agent code.
+  role: string | null
   visits_in_window: number
   accounts_visited: number
   avg_sale_per_stop: number | null
@@ -250,13 +252,20 @@ export type RoutesByRep = Record<string, RepRoute>
 export type RepInfo = {
   id: number
   name: string
-  role: string
+  // Null until a manager sets it (see RepPerformance.role).
+  role: string | null
   // Null for real reps imported without a known hire date (see
   // backend/app/db/import_mobisoft.py) -- e.g. a confirmed long-tenured
   // rep whose exact start date isn't known yet.
   hire_date: string | null
   tenure_days: number | null
   tenure_label: string | null
+  // Mobisoft agent code -- null for a rep added by hand with no code yet.
+  agent_code: string | null
+  is_active: boolean
+  // True for a rep the importer created from an unknown agent code, until
+  // a manager names them.
+  needs_review: boolean
 }
 
 export type AccountType = 'liquor_store' | 'restaurant' | 'grocery' | 'bar' | 'other'

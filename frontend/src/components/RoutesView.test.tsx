@@ -39,8 +39,8 @@ function route(stops: RouteStop[]): RepRoute {
 }
 
 const REPS: RepInfo[] = [
-  { id: 1, name: 'Rep A', role: 'route_pedal', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m' },
-  { id: 2, name: 'Rep B', role: 'route_pedal', hire_date: '2023-01-01', tenure_days: 900, tenure_label: '2y 5m' },
+  { id: 1, name: 'Rep A', role: 'route_pedal', hire_date: '2024-01-01', tenure_days: 600, tenure_label: '1y 7m', agent_code: null, is_active: true, needs_review: false },
+  { id: 2, name: 'Rep B', role: 'route_pedal', hire_date: '2023-01-01', tenure_days: 900, tenure_label: '2y 5m', agent_code: null, is_active: true, needs_review: false },
 ]
 
 afterEach(() => {

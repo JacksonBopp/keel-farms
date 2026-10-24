@@ -20,9 +20,10 @@ Every run also re-checks existing accounts that are missing an address,
 so dropping in a newer customer list fills them in without a reset.
 
 The export file itself (.csv or .xlsx) is parsed and checked by
-mobisoft_reader.py. Rows it can't use -- and rows from an agent code this
-importer doesn't know -- are listed in mobisoft_row_problems.csv rather
-than silently skipped. Every run is also recorded in the database
+mobisoft_reader.py. Rows it can't use are listed in
+mobisoft_row_problems.csv rather than silently skipped. A row from an
+agent code the database doesn't know yet is still imported, under a new
+rep for a manager to name (see ensure_reps). Every run is also recorded in the database
 (ImportBatch, with its ImportRowProblems) so the app can show the import
 history and the rows that need fixing.
 """
@@ -70,8 +71,18 @@ FUZZY_DUPLICATE_THRESHOLD = 0.90
 _NAME_PUNCTUATION_RE = re.compile(r"[^\w\s]")
 _WHITESPACE_RE = re.compile(r"\s+")
 
-AGENT_CODES = ["0001", "0002", "0003", "0004"]
+@dataclass(frozen=True)
+class KnownRep:
+    name: str
+    role: RepRole
+    is_active: bool = True
 
+
+# Reps live in the database (AGENTS D19). These four are only the starting
+# point: each is created the first time its agent code isn't in the
+# database yet, and after that the database wins -- a manager's rename,
+# role change or "has left" is never overwritten by a later import.
+#
 # Names come from the sponsor's own "2026 Route Optimization" sheet: for
 # every account it lists, its Rep column agrees with Mobisoft's primary
 # agent code -- 0001 -> Carlos on 152 of 154 shared accounts, 0002 ->
@@ -83,24 +94,11 @@ AGENT_CODES = ["0001", "0002", "0003", "0004"]
 # rep," though his visit pattern (mostly zero-sale stops) looks more like
 # route/pedal work -- kept as stated, worth confirming. No exact hire dates
 # are known, so hire_date stays None rather than showing a made-up tenure.
-AGENT_INFO: dict[str, tuple[str, RepRole]] = {
-    "0001": ("Carlos", RepRole.SALES_UPSELL),
-    "0002": ("Mohamed", RepRole.ROUTE_PEDAL),
-    "0003": ("Peter", RepRole.SALES_UPSELL),
-    "0004": ("Former rep (0004)", RepRole.ROUTE_PEDAL),
-}
-# Accounts whose primary agent is no longer with the company get reassigned
-# to the rep the sponsor's route sheet names for them (their visit history
-# keeps its original rep -- only who owns the account going forward moves).
-INACTIVE_AGENT_CODES = {"0004"}
-
-# Placeholder names used before the real ones were known. A database
-# imported back then has reps under these names and no agent_code yet;
-# they're renamed in place so their visit history stays attached.
-LEGACY_REP_NAMES: dict[str, str] = {
-    "0002": "Agent 0002 (long-distance route)",
-    "0003": "Agent 0003 (role unconfirmed -- see comment above)",
-    "0004": "Agent 0004 (inactive)",
+KNOWN_REPS: dict[str, KnownRep] = {
+    "0001": KnownRep("Carlos", RepRole.SALES_UPSELL),
+    "0002": KnownRep("Mohamed", RepRole.ROUTE_PEDAL),
+    "0003": KnownRep("Peter", RepRole.SALES_UPSELL),
+    "0004": KnownRep("Former rep (0004)", RepRole.ROUTE_PEDAL, is_active=False),
 }
 
 # QuickBooks' own customer type is more reliable than name keywords for
@@ -463,8 +461,8 @@ class LoadedExport:
     rows: list[SurveyRow]  # usable rows
     problems: list[RowProblem]
     # Every survey (DocNum) the file contained, used or not -- a survey
-    # that's present but left out (e.g. an unknown agent code, or a row the
-    # reader couldn't parse) isn't "missing" from the export.
+    # that's present but left out (e.g. its rows disagree, or one couldn't
+    # be parsed) isn't "missing" from the export.
     surveys_in_file: set[str]
 
 
@@ -475,10 +473,9 @@ _SURVEY_FIELDS = ("cust_code", "cust_name", "visit_date", "agent_code")
 
 def load_valid_rows(path: Path) -> LoadedExport:
     """The export's usable rows, plus a RowProblem for every row left out --
-    rows mobisoft_reader.py rejects, rows from an agent code not in
-    AGENT_CODES (a new rep needs a name and role before their visits can be
-    attributed), and surveys whose rows disagree on customer, date or rep --
-    and a note for every row the reader had to realign.
+    rows mobisoft_reader.py rejects, and surveys whose rows disagree on
+    customer, date or rep -- and a note for every row the reader had to
+    realign.
     """
     result = read_survey_export(path.name, path.read_bytes())
     problems = [RowProblem(e.row_number, "error", e.message, e.raw) for e in result.errors]
@@ -492,12 +489,7 @@ def load_valid_rows(path: Path) -> LoadedExport:
             message = f"Rows of survey {survey_id} disagree on customer, date or rep -- survey left out"
             problems += [RowProblem(r.row_number, "error", message, r.raw) for r in survey_rows]
             continue
-        for row in survey_rows:
-            if row.agent_code in AGENT_CODES:
-                rows.append(row)
-            else:
-                message = f"Unknown agent code {row.agent_code} -- add it to AGENT_INFO"
-                problems.append(RowProblem(row.row_number, "error", message, row.raw))
+        rows += survey_rows
     rows.sort(key=lambda r: r.row_number)
 
     realigned = set(result.realigned_rows)
@@ -575,17 +567,17 @@ def load_sponsor_rep_assignments(path: Path) -> tuple[dict[str, str], NameIndex]
     return assignments, NameIndex.from_names(assignments)
 
 
-def reassign_inactive_rep_accounts(accounts, reps_by_code: dict[str, Rep], sheet_path: Path) -> list[tuple[str, str]]:
+def reassign_inactive_rep_accounts(accounts, reps: list[Rep], sheet_path: Path) -> list[tuple[str, str]]:
     """Move accounts owned by an inactive rep to the active rep the sponsor's
     sheet names. Only an exact single rep name counts -- entries like
     "Sales Manager/Mohamed" or "Carlos??" aren't guessed at. Returns
     (account, sheet text) for every account that still needs a decision.
     """
     assignments, index = load_sponsor_rep_assignments(sheet_path)
-    active = {rep.name.lower(): rep for code, rep in reps_by_code.items() if code not in INACTIVE_AGENT_CODES}
+    active = {rep.name.lower(): rep for rep in reps if rep.is_active}
     unresolved = []
     for account in accounts:
-        if account.rep.agent_code not in INACTIVE_AGENT_CODES:
+        if account.rep.is_active:
             continue
         match = index.match(account.name)
         sheet_rep = assignments.get(match.name, "") if match.name else ""
@@ -597,26 +589,43 @@ def reassign_inactive_rep_accounts(accounts, reps_by_code: dict[str, Rep], sheet
     return unresolved
 
 
-def upsert_reps(db) -> dict[str, Rep]:
-    """Reps are keyed by Mobisoft agent code. A rep imported under an older
-    placeholder name is renamed in place, never duplicated, so all of its
-    accounts and visits stay attached.
+def placeholder_rep_name(code: str) -> str:
+    return f"Agent {code}"
+
+
+def ensure_reps(db, codes_in_file: set[str]) -> tuple[dict[str, Rep], list[str]]:
+    """Every agent code -> its rep, read from the database (AGENTS D19).
+
+    A KNOWN_REPS code that isn't in the database yet gets its rep -- the
+    existing rep of that name if one has no code yet (e.g. created by the
+    route-sheet import), otherwise a new one. Any other code the file uses
+    gets a placeholder rep, "Agent 0005", with role unknown and marked
+    needs_review, so its visits are imported now and follow the rep when a
+    manager names them. Existing reps are never changed. Returns the map
+    and the codes that got a placeholder.
     """
     reps = db.query(Rep).all()
-    by_code = {rep.agent_code: rep for rep in reps if rep.agent_code}
-    by_name = {rep.name: rep for rep in reps}
-    reps_by_code: dict[str, Rep] = {}
-    for code in AGENT_CODES:
-        name, role = AGENT_INFO[code]
-        rep = by_code.get(code) or by_name.get(name) or by_name.get(LEGACY_REP_NAMES.get(code, ""))
+    reps_by_code = {rep.agent_code: rep for rep in reps if rep.agent_code}
+    uncoded_by_name = {rep.name: rep for rep in reps if not rep.agent_code}
+    for code, known in KNOWN_REPS.items():
+        if code in reps_by_code:
+            continue
+        rep = uncoded_by_name.pop(known.name, None)
         if rep is None:
-            rep = Rep(name=name, role=role, hire_date=None, agent_code=code)
+            rep = Rep(name=known.name, role=known.role, hire_date=None, is_active=known.is_active)
             db.add(rep)
-        else:
-            rep.agent_code, rep.name, rep.role = code, name, role
+        rep.agent_code = code
+        reps_by_code[code] = rep
+
+    new_codes = sorted(codes_in_file - set(reps_by_code))
+    for code in new_codes:
+        rep = Rep(
+            name=placeholder_rep_name(code), role=None, hire_date=None, agent_code=code, needs_review=True
+        )
+        db.add(rep)
         reps_by_code[code] = rep
     db.flush()
-    return reps_by_code
+    return reps_by_code, new_codes
 
 
 def _review_note(match: NameMatch) -> str:
@@ -666,7 +675,17 @@ def import_data() -> None:
 
     db = SessionLocal()
     try:
-        reps_by_code = upsert_reps(db)
+        reps_by_code, new_codes = ensure_reps(db, {row.agent_code for row in rows})
+        # One note per new agent code, on its first row, so the import's
+        # review lists the reps a manager needs to name.
+        for code in new_codes:
+            first = next(row for row in rows if row.agent_code == code)
+            message = (
+                f"New agent code {code} -- its visits were imported under the rep "
+                f"'{placeholder_rep_name(code)}' until a manager names them"
+            )
+            row_problems.append(RowProblem(first.row_number, "note", message, first.raw))
+        row_problems.sort(key=lambda p: (p.line, p.severity))
 
         accounts_by_name: dict[str, Account] = {a.name: a for a in db.query(Account).all()}
         new_account_count = 0
@@ -739,7 +758,9 @@ def import_data() -> None:
                     elif queries:
                         geocode_misses[account.name] = queries[0]
         geocoder.save()
-        unresolved_reps = reassign_inactive_rep_accounts(accounts_by_name.values(), reps_by_code, SPONSOR_ROUTE_SHEET)
+        unresolved_reps = reassign_inactive_rep_accounts(
+            accounts_by_name.values(), db.query(Rep).all(), SPONSOR_ROUTE_SHEET
+        )
         db.flush()
 
         # The batch is created first so the rows it stores can point at it;
@@ -868,6 +889,7 @@ def import_data() -> None:
         print(
             f"Imported {new_account_count} new accounts ({len(all_accounts)} total), "
             f"{visits_added} new visits ({len(rows)} rows processed).\n"
+            f"New agent codes, added as reps for a manager to name: {', '.join(new_codes) or 'none'}.\n"
             f"Compared with stored surveys: {batch.records_new} new, {batch.records_unchanged} unchanged, "
             f"{batch.records_changed} changed (held for review), {batch.records_missing} no longer in the export.\n"
             f"Rows left out: {rows_left_out}; imported with a note: {len(row_problems) - rows_left_out} "

@@ -35,7 +35,7 @@ function account(overrides: Partial<AccountRecord>): AccountRecord {
   }
 }
 
-const reps: RepInfo[] = [{ id: 1, name: 'Rep A', role: 'route_pedal', hire_date: null, tenure_days: null, tenure_label: null }]
+const reps: RepInfo[] = [{ id: 1, name: 'Rep A', role: 'route_pedal', hire_date: null, tenure_days: null, tenure_label: null, agent_code: null, is_active: true, needs_review: false }]
 
 afterEach(() => {
   vi.clearAllMocks()

@@ -39,7 +39,7 @@ def rep_performance(db: Session, as_of: date | None = None, lookback_days: int =
             results.append(
                 {
                     "rep_name": rep.name,
-                    "role": rep.role.value,
+                    "role": rep.role.value if rep.role else None,
                     "visits_in_window": 0,
                     "accounts_visited": 0,
                     "avg_sale_per_stop": None,
@@ -60,7 +60,7 @@ def rep_performance(db: Session, as_of: date | None = None, lookback_days: int =
         results.append(
             {
                 "rep_name": rep.name,
-                "role": rep.role.value,
+                "role": rep.role.value if rep.role else None,
                 "visits_in_window": len(recent_visits),
                 "accounts_visited": len({v.account_id for v in recent_visits}),
                 "avg_sale_per_stop": round(avg_sale, 2),

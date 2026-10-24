@@ -214,7 +214,7 @@ export function RepPerformanceView() {
             {sorted.map((rep) => (
               <tr key={rep.rep_name}>
                 <td>{rep.rep_name}</td>
-                <td className="nowrap">{ROLE_LABELS[rep.role] ?? rep.role}</td>
+                <td className="nowrap">{rep.role ? (ROLE_LABELS[rep.role] ?? rep.role) : 'Unknown'}</td>
                 <td className="nowrap">{rep.accounts_visited}</td>
                 <td className="nowrap">{rep.visits_in_window}</td>
                 <td className="nowrap">

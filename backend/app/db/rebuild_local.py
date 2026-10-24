@@ -5,10 +5,13 @@ recreated from files under data/raw/ -- Mobisoft visits, QuickBooks sales,
 the state license file -- so when a model changes, the fix is to drop the
 tables and run the imports again instead of hand-writing ALTER TABLEs.
 
-The one thing that lives only in the database is what a manager typed in:
-visit-interval overrides are saved first and put back on the same
-accounts afterward. Route plans are not kept -- they're a snapshot of the
-routes on the day they were made, and get regenerated from the Plan tab.
+What lives only in the database is what a manager typed in: visit-interval
+overrides, and the reps (names, roles, who has left, and each one's Mobisoft
+agent code -- AGENTS D19). Both are saved first and put back
+afterward; the reps go back before the re-import, so it finds every agent
+code already taken instead of creating placeholder reps. Route plans are
+not kept -- they're a snapshot of the routes on the day they were made, and
+get regenerated from the Plan tab.
 
 Refuses to run against anything but a local database.
 
@@ -27,7 +30,7 @@ from app.db.base import Base, SessionLocal, engine
 from app.db.import_mobisoft import MOBISOFT_CSV, import_data
 from app.db.import_prospects import LICENSE_CSV, ZCTA_TXT, import_prospects
 from app.db.import_quickbooks import import_quickbooks
-from app.db.models import Account
+from app.db.models import Account, Rep
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "db"}  # "db" = the docker-compose service
 
@@ -62,6 +65,33 @@ def restore_overrides(saved: dict[str, tuple[int | None, int | None]]) -> list[s
         db.close()
 
 
+def save_reps() -> list[dict]:
+    db = SessionLocal()
+    try:
+        return [
+            {
+                "name": rep.name,
+                "role": rep.role,
+                "hire_date": rep.hire_date,
+                "is_active": rep.is_active,
+                "needs_review": rep.needs_review,
+                "agent_code": rep.agent_code,
+            }
+            for rep in db.execute(select(Rep).order_by(Rep.id)).scalars()
+        ]
+    finally:
+        db.close()
+
+
+def restore_reps(saved: list[dict]) -> None:
+    db = SessionLocal()
+    try:
+        db.add_all(Rep(**fields) for fields in saved)
+        db.commit()
+    finally:
+        db.close()
+
+
 def rebuild(confirm: bool = True) -> None:
     if not is_local_database(settings.database_url):
         sys.exit("Refusing to rebuild: DATABASE_URL doesn't point at a local database.")
@@ -82,9 +112,15 @@ def rebuild(confirm: bool = True) -> None:
     except Exception:  # noqa: BLE001 -- tables missing or out of date; nothing to keep
         overrides = {}
     print(f"Saved {len(overrides)} visit-interval override(s).")
+    try:
+        reps = save_reps()
+    except Exception:  # noqa: BLE001 -- tables missing or out of date; nothing to keep
+        reps = []
+    print(f"Saved {len(reps)} rep(s).")
 
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    restore_reps(reps)
 
     print("\n== Mobisoft visits")
     import_data()
