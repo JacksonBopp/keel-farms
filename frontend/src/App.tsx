@@ -50,7 +50,11 @@ const ALL_TABS: { key: Tab; label: string }[] = [
 // the real deployment (once there is one) are unaffected: this env var
 // is never set for them, so every tab shows as it always has.
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true'
-const TABS = DEMO_MODE ? ALL_TABS.filter((t) => t.key !== 'assistant') : ALL_TABS
+// The public demo hides the Assistant (no hosted LLM) and the screens that
+// bring data in -- its server refuses imports (backend/app/core/access.py),
+// since it only ever shows sample data.
+const DEMO_HIDDEN_TABS: Tab[] = ['assistant', 'imports', 'data-sources']
+const TABS = DEMO_MODE ? ALL_TABS.filter((t) => !DEMO_HIDDEN_TABS.includes(t.key)) : ALL_TABS
 
 // Grouped to match the actual business narrative (accounts -> routes ->
 // a manager-editable plan, then growth and insight views) instead of one

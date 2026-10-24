@@ -54,7 +54,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.db.models import Account, AccountGradeHistory, ImportBatch, MonthlySales
+from app.db.models import Account, AccountGradeHistory, ImportBatch, MonthlySales, Visit
 
 POLICY_PATH = Path(__file__).with_name("grading_policy.json")
 
@@ -149,8 +149,15 @@ class GradeState:
         return self.flag == WATCHING
 
 
-def latest_grade_states(db: Session, account_ids: list[int] | None = None) -> dict[int, GradeState]:
+def latest_grade_states(
+    db: Session, account_ids: list[int] | None = None, as_of: date | None = None
+) -> dict[int, GradeState]:
+    """Each account's last recorded grade -- the last one on or before
+    as_of when given, so grading a past day never compares against a
+    grade recorded after it."""
     latest = select(func.max(AccountGradeHistory.id)).group_by(AccountGradeHistory.account_id)
+    if as_of is not None:
+        latest = latest.where(AccountGradeHistory.recorded_on <= as_of)
     if account_ids is not None:
         latest = latest.where(AccountGradeHistory.account_id.in_(account_ids))
     rows = db.execute(select(AccountGradeHistory).where(AccountGradeHistory.id.in_(latest))).scalars()
@@ -235,12 +242,17 @@ def _measured_grade(account: Account, as_of: date, last_year_sales: float | None
         return AccountGrade(TBD, "New account", "Visit now", None, 0.0, "New account with no visits yet -- visit to set a baseline.")
     first = min(visit_dates)
     age = (as_of - first).days
-    if age < POLICY.new_account_days:
+    # "First visit" is the first one in the Mobisoft export, which only goes
+    # back to early 2026 -- a customer who bought last year (QuickBooks)
+    # isn't new, just recently visited again, so it's graded normally.
+    returning = bool(last_year_sales)
+    if age < POLICY.new_account_days and not returning:
         return _new_account_grade(account, first, age, as_of, last_year_sales)
 
-    # An account younger than the window is measured over its real age, so
-    # its months before the first visit don't count as months of no sales.
-    days = min(GRADE_LOOKBACK_DAYS, age + 1)
+    # A genuinely new account younger than the window is measured over its
+    # real age, so the months before it existed don't count as months of no
+    # sales. A returning customer was around all along: full window.
+    days = GRADE_LOOKBACK_DAYS if returning else min(GRADE_LOOKBACK_DAYS, age + 1)
     monthly = _monthly_sales(account, as_of, days)
     letter = next((grade for grade, floor in GRADE_THRESHOLDS if monthly >= floor), "D")
     last_year_note = f" Last year: ${last_year_sales:,.0f}." if last_year_sales else ""
@@ -299,12 +311,25 @@ def _after_previous(account: Account, measured: AccountGrade, previous: GradeSta
     return AccountGrade(held, action, frequency, interval, measured.monthly_sales, reason, WATCHING)
 
 
+def grading_date(db: Session, as_of: date) -> date:
+    """The day grades are measured on: as_of, but never past the latest
+    visit in the data. A Mobisoft export is a snapshot -- if the newest
+    one ends Sept 9, grading "as of" Oct 16 would count five empty weeks
+    as five weeks of no sales and quietly demote good accounts (44 of
+    them on the real data). Due dates still use the real calendar; only
+    the measurement waits for the data."""
+    latest = db.execute(select(func.max(Visit.visit_date))).scalar()
+    return min(as_of, latest) if latest else as_of
+
+
 def grade_all_accounts(db: Session, as_of: date, states: dict[int, GradeState] | None = None) -> dict[int, AccountGrade]:
-    """Every account's grade on as_of, each compared with its last recorded
-    grade (`states`, read from the grade history unless given)."""
+    """Every account's grade, each compared with its last recorded grade
+    (`states`, read from the grade history unless given). Measured on
+    grading_date(), not past the end of the data."""
+    as_of = grading_date(db, as_of)
     last_year = sales_by_account_for_year(db, as_of.year - 1)
     if states is None:
-        states = latest_grade_states(db)
+        states = latest_grade_states(db, as_of=as_of)
     # Visits loaded in one query up front, not one lazy query per account.
     accounts = db.execute(select(Account).options(selectinload(Account.visits))).scalars().all()
     return {a.id: grade_account(a, as_of, last_year.get(a.id), states.get(a.id)) for a in accounts}

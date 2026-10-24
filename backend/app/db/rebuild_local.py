@@ -24,11 +24,12 @@ Run: python -m app.db.rebuild_local        (asks before wiping)
 
 import argparse
 import sys
+from collections import Counter
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 from sqlalchemy import select
 
+from app.core.access import is_local_database
 from app.core.config import settings
 from app.db.base import Base, SessionLocal, engine
 from app.db.import_mobisoft import IMPORT_SOURCE, MOBISOFT_CSV, import_data
@@ -37,38 +38,58 @@ from app.db.import_quickbooks import import_quickbooks
 from app.db.models import Account, AccountGradeHistory, ImportBatch, Rep
 from app.services.grade_history import record_grades
 
-LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "db"}  # "db" = the docker-compose service
+_OVERRIDE_FIELDS = ("override_interval_days", "override_weekday", "override_grade")
 
 
-def is_local_database(url: str) -> bool:
-    host = urlparse(url.replace("+psycopg", "")).hostname
-    return url.startswith("sqlite") or host in LOCAL_HOSTS
+def _account_ref(account: Account) -> dict:
+    return {"code": account.mobisoft_code, "name": account.name}
 
 
-Overrides = tuple[int | None, int | None, str | None]  # interval, weekday, grade
+class _AccountFinder:
+    """Finds a rebuilt account from a saved reference: by its Mobisoft
+    customer code when it had one, since names change in Mobisoft and
+    repeat across chain stores; otherwise by name, but only when exactly
+    one account has it -- a guess would put a manager's pin or a grade
+    history on the wrong store."""
+
+    def __init__(self, db):
+        accounts = db.execute(select(Account.id, Account.name, Account.mobisoft_code)).all()
+        self.by_code = {code: account_id for account_id, _, code in accounts if code}
+        counts = Counter(name for _, name, _ in accounts)
+        self.by_name = {name: account_id for account_id, name, _ in accounts if counts[name] == 1}
+
+    def find(self, ref: dict) -> int | None:
+        return self.by_code.get(ref["code"]) if ref["code"] else self.by_name.get(ref["name"])
 
 
-def save_overrides() -> dict[str, Overrides]:
+def save_overrides() -> list[dict]:
     db = SessionLocal()
     try:
-        return {
-            a.name: (a.override_interval_days, a.override_weekday, a.override_grade)
+        return [
+            {**_account_ref(a), **{f: getattr(a, f) for f in _OVERRIDE_FIELDS}}
             for a in db.execute(select(Account)).scalars()
-            if a.override_interval_days is not None or a.override_weekday is not None or a.override_grade is not None
-        }
+            if any(getattr(a, f) is not None for f in _OVERRIDE_FIELDS)
+        ]
     finally:
         db.close()
 
 
-def restore_overrides(saved: dict[str, Overrides]) -> list[str]:
-    """Returns the account names that no longer exist after the rebuild."""
+def restore_overrides(saved: list[dict]) -> list[str]:
+    """Returns the names of accounts that couldn't be found after the rebuild."""
     db = SessionLocal()
     try:
-        accounts = db.execute(select(Account).where(Account.name.in_(saved))).scalars().all()
-        for account in accounts:
-            account.override_interval_days, account.override_weekday, account.override_grade = saved[account.name]
+        finder = _AccountFinder(db)
+        missing = []
+        for entry in saved:
+            account_id = finder.find(entry)
+            if account_id is None:
+                missing.append(entry["name"])
+                continue
+            account = db.get(Account, account_id)
+            for f in _OVERRIDE_FIELDS:
+                setattr(account, f, entry[f])
         db.commit()
-        return sorted(set(saved) - {a.name for a in accounts})
+        return sorted(missing)
     finally:
         db.close()
 
@@ -104,28 +125,30 @@ _HISTORY_FIELDS = ("recorded_on", "recorded_at", "grade", "previous_grade", "fla
 
 
 def save_grade_history() -> list[dict]:
-    """Oldest first, by account name. The imports they came from are
-    rebuilt with new ids, so the link to them isn't kept."""
+    """Oldest first, each with its account's code and name. The imports
+    they came from are rebuilt with new ids, so the link to them isn't kept."""
     db = SessionLocal()
     try:
         rows = db.execute(select(AccountGradeHistory).order_by(AccountGradeHistory.id)).scalars()
-        return [{"account": row.account.name, **{f: getattr(row, f) for f in _HISTORY_FIELDS}} for row in rows]
+        return [{**_account_ref(row.account), **{f: getattr(row, f) for f in _HISTORY_FIELDS}} for row in rows]
     finally:
         db.close()
 
 
 def restore_grade_history(saved: list[dict]) -> list[str]:
-    """Returns the account names that no longer exist after the rebuild."""
+    """Returns the names of accounts that couldn't be found after the rebuild."""
     db = SessionLocal()
     try:
-        ids = dict(db.execute(select(Account.name, Account.id)).all())
-        db.add_all(
-            AccountGradeHistory(account_id=ids[entry["account"]], **{f: entry[f] for f in _HISTORY_FIELDS})
-            for entry in saved
-            if entry["account"] in ids
-        )
+        finder = _AccountFinder(db)
+        missing = set()
+        for entry in saved:
+            account_id = finder.find(entry)
+            if account_id is None:
+                missing.add(entry["name"])
+                continue
+            db.add(AccountGradeHistory(account_id=account_id, **{f: entry[f] for f in _HISTORY_FIELDS}))
         db.commit()
-        return sorted({entry["account"] for entry in saved} - set(ids))
+        return sorted(missing)
     finally:
         db.close()
 
@@ -163,7 +186,7 @@ def rebuild(confirm: bool = True) -> None:
     try:
         overrides = save_overrides()
     except Exception:  # noqa: BLE001 -- tables missing or out of date; nothing to keep
-        overrides = {}
+        overrides = []
     print(f"Saved {len(overrides)} visit-interval override(s).")
     try:
         reps = save_reps()

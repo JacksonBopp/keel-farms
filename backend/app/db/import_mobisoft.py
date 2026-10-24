@@ -680,8 +680,16 @@ def combine_day(surveys: list[dict], rule: str, assigned_code: str | None = None
     day's largest order; on a tie, to whoever filed more surveys that day;
     still tied, to the account's assigned rep (assigned_code), else the
     lowest agent code.
+
+    "sum" adds up one rep's separate invoices that day (in the real export,
+    a rep's second invoice on a day is usually a small add-on order, not a
+    revised total). If two reps filed different invoice numbers for the
+    same day, it takes the larger rep total rather than both -- most likely
+    one order logged twice. (Reps sharing invoice numbers count once
+    anyway, like any re-filed invoice.)
     """
     invoices: dict[str, float] = {}
+    invoice_rep: dict[str, str] = {}
     best_order: dict[str, float] = {}
     surveys_by_rep: Counter = Counter()
     for survey in surveys:
@@ -691,13 +699,17 @@ def combine_day(surveys: list[dict], rule: str, assigned_code: str | None = None
             if line["invoice_no"]:
                 amount = line["invoice_amount"]
                 invoices[line["invoice_no"]] = max(amount, invoices.get(line["invoice_no"], 0.0))
+                invoice_rep.setdefault(line["invoice_no"], code)
                 best_order[code] = max(amount, best_order.get(code, 0.0))
     if not invoices:
         sale_amount = 0.0
     elif rule == "max":
         sale_amount = max(invoices.values())
     else:
-        sale_amount = round(sum(invoices.values()), 2)
+        totals_by_rep: Counter = Counter()
+        for invoice_no, amount in invoices.items():
+            totals_by_rep[invoice_rep[invoice_no]] += amount
+        sale_amount = round(max(totals_by_rep.values()), 2)
     return DayVisit(
         agent_code=min(
             surveys_by_rep,

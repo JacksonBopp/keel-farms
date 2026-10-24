@@ -275,12 +275,12 @@ def _surveys(env, status) -> list[str]:
 def test_accepting_a_changed_amount_updates_the_visit(env):
     _import_with(env)
     _import_with(env, AMOUNT_EDIT)
-    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 120.0  # held until accepted
+    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 200.0  # $80 + $120, held until accepted
 
     res = env["client"].post("/api/imports/mobisoft/surveys/5004/accept")
 
     assert res.json()["effects"] == ["visit on 2026-03-03 updated"]
-    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 125.0
+    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 205.0  # $80 + the accepted $125
     assert _surveys(env, "changed") == []
 
 
@@ -329,7 +329,7 @@ def test_a_rejected_change_is_not_asked_again_but_a_new_one_is(env):
     _import_with(env, AMOUNT_EDIT)
 
     assert env["client"].post("/api/imports/mobisoft/surveys/5004/reject").status_code == 200
-    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 120.0
+    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 200.0
     assert (_surveys(env, "changed"), _surveys(env, "rejected")) == ([], ["5004"])
 
     _import_with(env, AMOUNT_EDIT, DATE_EDIT)  # the same declined amount, plus another edit
@@ -346,7 +346,7 @@ def test_a_rejected_change_can_still_be_accepted(env):
 
     env["client"].post("/api/imports/mobisoft/surveys/5004/accept")
 
-    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 125.0
+    assert _visits(env)[("Synthetic Tavern", "2026-03-03")] == 205.0
     assert _surveys(env, "rejected") == []
 
 

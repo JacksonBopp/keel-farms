@@ -9,8 +9,16 @@ from sqlalchemy.orm import sessionmaker
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import Base
 from app.db.models import Account, AccountType, MonthlySales, Rep, RepRole, RouteSnapshot, Visit
-from app.services.grading import grade_account, grade_all_accounts, resolve_visit_interval_days
+from app.services.grading import (
+    GRADE_ORDER,
+    grade_account,
+    grade_all_accounts,
+    resolve_visit_interval_days,
+)
 from app.services.routing import generate_routes
+
+# Grading rules are tested on the exact date given (see conftest.grade_on_as_of).
+pytestmark = pytest.mark.usefixtures("grade_on_as_of")
 
 TODAY = date(2026, 9, 3)
 MONTHS_IN_WINDOW = 150 / 30.44
@@ -148,15 +156,19 @@ def test_a_new_account_is_graded_from_its_sixtieth_day(db_session):
     assert "its 61 days since the first visit" in later.reason
 
 
-def test_a_returning_customer_is_tbd_and_named_as_returning(db_session):
+def test_a_returning_customer_is_graded_normally_not_tbd(db_session):
+    # Its first visit in the (2026-only) Mobisoft export is recent, but it
+    # bought last year -- not a new account, so it gets a real grade over
+    # the full window, with last year shown for context.
     account, _ = _new_account(db_session, 0.0)
     db_session.add(MonthlySales(account=account, customer_name="New Store", year=TODAY.year - 1, month=3, amount=900.0))
     db_session.commit()
 
     grade = grade_all_accounts(db_session, TODAY)[account.id]
 
-    assert grade.grade == "TBD"
-    assert "Returning customer: $900" in grade.reason
+    assert grade.grade in GRADE_ORDER
+    assert "over the last 5 months" in grade.reason
+    assert "$900 last year" in grade.reason
 
 
 def test_a_managers_pinned_grade_wins_over_tbd(db_session):

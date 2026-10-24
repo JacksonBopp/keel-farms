@@ -66,7 +66,11 @@ def test_overrides_survive_the_round_trip(monkeypatch):
     db.commit()
 
     saved = rebuild_local.save_overrides()
-    assert saved == {"Kept": (21, None, None), "Gone": (None, 2, None), "Pinned": (None, None, "B")}
+    assert {s["name"]: (s["override_interval_days"], s["override_weekday"], s["override_grade"]) for s in saved} == {
+        "Kept": (21, None, None),
+        "Gone": (None, 2, None),
+        "Pinned": (None, None, "B"),
+    }
 
     # Simulate the rebuild: same accounts re-imported without overrides,
     # except one that no longer exists.
@@ -79,6 +83,53 @@ def test_overrides_survive_the_round_trip(monkeypatch):
     assert missing == ["Gone"]
     assert db.query(Account).filter_by(name="Kept").one().override_interval_days == 21
     assert db.query(Account).filter_by(name="Pinned").one().override_grade == "B"
+    db.close()
+
+
+def test_overrides_follow_the_mobisoft_code_not_the_name(monkeypatch):
+    """Mobisoft renames accounts and chain stores share names, so a pin is
+    put back on the account with the same customer code -- and an account
+    without a code is matched by name only when the name is unique."""
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(rebuild_local, "SessionLocal", session_factory)
+
+    db = session_factory()
+    rep = Rep(name="Rep", role=RepRole.ROUTE_PEDAL)
+    db.add_all(
+        [
+            Account(name="Old Name", mobisoft_code="C100", account_type=AccountType.BAR, city="Tampa", rep=rep,
+                    override_interval_days=14),
+            Account(name="Publix", mobisoft_code="C200", account_type=AccountType.GROCERY, city="Tampa", rep=rep,
+                    override_grade="A"),
+            Account(name="Twin", account_type=AccountType.BAR, city="Tampa", rep=rep, override_weekday=3),
+        ]
+    )
+    db.commit()
+    saved = rebuild_local.save_overrides()
+
+    # The rebuild: C100 was renamed in Mobisoft, a second "Publix" appeared
+    # with another code, and a second "Twin" (no code) makes that name ambiguous.
+    db.query(Account).delete()
+    db.add_all(
+        [
+            Account(name="New Name", mobisoft_code="C100", account_type=AccountType.BAR, city="Tampa", rep=rep),
+            Account(name="Publix", mobisoft_code="C300", account_type=AccountType.GROCERY, city="Lakeland", rep=rep),
+            Account(name="Publix", mobisoft_code="C200", account_type=AccountType.GROCERY, city="Tampa", rep=rep),
+            Account(name="Twin", account_type=AccountType.BAR, city="Tampa", rep=rep),
+            Account(name="Twin", account_type=AccountType.BAR, city="Brandon", rep=rep),
+        ]
+    )
+    db.commit()
+
+    missing = rebuild_local.restore_overrides(saved)
+
+    assert missing == ["Twin"]
+    assert db.query(Account).filter_by(mobisoft_code="C100").one().override_interval_days == 14
+    assert db.query(Account).filter_by(mobisoft_code="C200").one().override_grade == "A"
+    assert db.query(Account).filter_by(mobisoft_code="C300").one().override_grade is None
+    assert all(a.override_weekday is None for a in db.query(Account).filter_by(name="Twin"))
     db.close()
 
 

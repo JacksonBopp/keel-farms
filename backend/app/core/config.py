@@ -26,5 +26,12 @@ class Settings(BaseSettings):
     # dependency for teammates who haven't set it up yet.
     osrm_base_url: str = "http://localhost:5001"
 
+    # Whether this server accepts data from files and outside sources
+    # (Mobisoft uploads, route-sheet imports, data-source uploads). Unset:
+    # only when the database is local -- so the public demo, whose database
+    # is hosted, can't be fed real records by anyone with its URL. A real
+    # deployment behind a login sets ALLOW_DATA_IMPORTS=true.
+    allow_data_imports: bool | None = None
+
 
 settings = Settings()

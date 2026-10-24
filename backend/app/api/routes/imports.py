@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core.access import require_data_imports
 from app.db.base import get_db
 from app.db.mobisoft_reader import MobisoftFileError
 from app.db.survey_changes import NoChangeToDecideError, SurveyNotFoundError
@@ -53,13 +54,13 @@ def _run(action, db: Session, body: MobisoftUpload) -> dict:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post("/imports/mobisoft/preview")
+@router.post("/imports/mobisoft/preview", dependencies=[Depends(require_data_imports)])
 def preview_mobisoft(body: MobisoftUpload, db: Session = Depends(get_db)) -> dict:
     """What importing this Mobisoft export would change. Saves nothing."""
     return _run(preview_upload, db, body)
 
 
-@router.post("/imports/mobisoft/apply")
+@router.post("/imports/mobisoft/apply", dependencies=[Depends(require_data_imports)])
 def apply_mobisoft(body: MobisoftUpload, db: Session = Depends(get_db)) -> dict:
     """Import the export, all or nothing. 409 if this exact file was
     already imported or another import is running."""
@@ -91,14 +92,14 @@ def _decide(action, db: Session, survey_id: str) -> dict:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.post("/imports/mobisoft/surveys/{survey_id}/accept")
+@router.post("/imports/mobisoft/surveys/{survey_id}/accept", dependencies=[Depends(require_data_imports)])
 def post_accept_survey(survey_id: str, db: Session = Depends(get_db)) -> dict:
     """Apply the new values Mobisoft has for this survey; its visits (old
     and new day) or call are recomputed. Returns what changed."""
     return _decide(accept_survey, db, survey_id)
 
 
-@router.post("/imports/mobisoft/surveys/{survey_id}/reject")
+@router.post("/imports/mobisoft/surveys/{survey_id}/reject", dependencies=[Depends(require_data_imports)])
 def post_reject_survey(survey_id: str, db: Session = Depends(get_db)) -> dict:
     """Keep the values the app has; the same change won't be flagged again."""
     return _decide(reject_survey, db, survey_id)
