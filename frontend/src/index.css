@@ -1473,6 +1473,36 @@ button.map-legend-item[aria-pressed='false'] {
   margin: -2px 0 8px;
 }
 
+/* "Copy for <rep>" and the day's Google Maps links, on an approved week. */
+.route-day-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: -2px 0 8px;
+  font-size: 12px;
+}
+
+.route-day-map-link {
+  color: var(--accent);
+}
+
+.route-day-send-status {
+  color: var(--text);
+}
+
+.route-day-message {
+  flex-basis: 100%;
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-h);
+  resize: vertical;
+}
+
 /* "Move to..." in a stop's edit row: sized like the compact buttons. */
 .plan-stop-day-select {
   font: inherit;
