@@ -15,8 +15,10 @@ import random
 from collections import Counter
 from datetime import date, timedelta
 
+from sqlalchemy.orm import Session
+
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON, HOME_BASE_RADIUS_MILES
-from app.db.base import Base, SessionLocal, engine
+from app.db.base import Base, engine
 from app.db.models import Account, AccountType, Prospect, Rep, RepRole, Visit
 
 random.seed(42)
@@ -220,11 +222,19 @@ def make_visits(accounts: list[Account]) -> list[Visit]:
 
 
 def seed() -> None:
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+    """Rebuild every table and load the synthetic data in one transaction.
 
-    db = SessionLocal()
-    try:
+    The hosted demo runs this on every deploy while the previous server is
+    still answering requests. PostgreSQL drops and creates tables inside a
+    transaction, so that server sees the complete old data until the commit
+    and the complete new data after it -- never empty tables -- and a seed
+    that fails partway leaves the old data in place.
+    """
+    with engine.begin() as connection:
+        Base.metadata.drop_all(bind=connection)
+        Base.metadata.create_all(bind=connection)
+
+        db = Session(bind=connection, autoflush=False)
         reps = [Rep(name=r["name"], role=r["role"], hire_date=r["hire_date"]) for r in REPS]
         db.add_all(reps)
         db.flush()
@@ -239,14 +249,12 @@ def seed() -> None:
 
         prospects = make_prospects()
         db.add_all(prospects)
-
-        db.commit()
-        print(
-            f"Seeded {len(reps)} reps, {len(accounts)} accounts, {len(visits)} visits, "
-            f"{len(prospects)} prospects."
-        )
-    finally:
+        db.flush()
         db.close()
+    print(
+        f"Seeded {len(reps)} reps, {len(accounts)} accounts, {len(visits)} visits, "
+        f"{len(prospects)} prospects."
+    )
 
 
 if __name__ == "__main__":
