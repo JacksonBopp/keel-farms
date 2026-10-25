@@ -16,6 +16,7 @@ import {
 } from '../api'
 import { downloadCsv } from '../csv'
 import { REP_COLORS } from '../mapColors'
+import { dayRouteLinks, repDayMessage, type MessageStop } from '../routeMessage'
 import type {
   AccountRecommendation,
   PlanDay,
@@ -464,6 +465,11 @@ export function WeekPlanView() {
     .filter((a) => a.latitude !== null && a.longitude !== null && !activeAccountIds.has(a.account_id))
     .sort((a, b) => a.account_name.localeCompare(b.account_name))
 
+  // A day goes to its rep only once the manager has approved the week
+  // (goal G2): never from a draft or the live suggestion, and not for a
+  // week that is already over.
+  const canSendDays = view === 'plan' && plan?.status === 'approved' && !plan.is_past
+
   const exportButton = plan && display && (
     <Button
       className="export-button"
@@ -731,6 +737,9 @@ export function WeekPlanView() {
                       {day.stops} {day.stops === 1 ? 'stop' : 'stops'} · {day.miles} mi · est. {formatMoney(day.est_revenue)}
                     </span>
                   </h3>
+                  {canSendDays && day.day_label && (
+                    <SendDayToRep repName={repName} dayLabel={day.day_label} stops={stops} />
+                  )}
                   {(day.stops > day.usual_max_stops || !day.is_usual_work_day) && (
                     <div className="plan-stop-badges route-day-flags">
                       {day.stops > day.usual_max_stops && (
@@ -831,6 +840,57 @@ export function WeekPlanView() {
             </div>
           )}
         </>
+      )}
+    </div>
+  )
+}
+
+// Copies the day's message for the manager to paste into a text or email,
+// and links the route so they can check it in Google Maps first. If the
+// browser won't allow the clipboard, the message is shown to copy by hand.
+function SendDayToRep({ repName, dayLabel, stops }: { repName: string; dayLabel: string; stops: MessageStop[] }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle')
+  const message = repDayMessage(repName, dayLabel, stops)
+  const links = dayRouteLinks(stops)
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(message)
+      setCopyState('copied')
+    } catch {
+      setCopyState('manual')
+    }
+  }
+
+  return (
+    <div className="route-day-send">
+      <Button variant="secondary" className="btn-compact" onClick={copy} aria-label={`Copy ${dayLabel} for ${repName}`}>
+        Copy for rep
+      </Button>
+      {links.map((link, i) => (
+        <a
+          key={link.href}
+          href={link.href}
+          target="_blank"
+          rel="noreferrer"
+          className="route-day-map-link"
+          title={`Open stops ${link.firstStop}-${link.lastStop} in Google Maps`}
+        >
+          {links.length === 1 ? 'Google Maps' : `Map ${i + 1}`}
+        </a>
+      ))}
+      <span role="status" className="route-day-send-status">
+        {copyState === 'copied' && 'Copied. Paste it into a text or email.'}
+      </span>
+      {copyState === 'manual' && (
+        <textarea
+          className="route-day-message"
+          readOnly
+          value={message}
+          rows={Math.min(stops.length + 5, 16)}
+          aria-label={`Message for ${repName}, ${dayLabel}`}
+          onFocus={(e) => e.currentTarget.select()}
+        />
       )}
     </div>
   )

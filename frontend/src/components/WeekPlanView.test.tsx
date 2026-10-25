@@ -698,6 +698,67 @@ describe('WeekPlanView', () => {
     })
   })
 
+  describe('sending a day to its rep', () => {
+    const APPROVED = { changes: UNCHANGED, status: 'approved' as const, editable: false }
+    const twoStops = {
+      'Rep A': [
+        stop({}),
+        stop({ stop_id: 12, account_id: 3, account_name: 'Delta Bar', city: 'Lakeland', stop_order: 2, day_stop_order: 2, latitude: 28.05, longitude: -81.95 }),
+      ],
+    }
+
+    it("copies an approved day's stops and Google Maps route for the rep", async () => {
+      const user = userEvent.setup()
+      await renderPlanFirst({ ...APPROVED, routes: twoStops })
+
+      const monday = screen.getByRole('region', { name: 'Rep A, Mon Oct 5' })
+      const mapLink = within(monday).getByRole('link', { name: 'Google Maps' })
+      expect(mapLink).toHaveAttribute('target', '_blank')
+      expect(mapLink.getAttribute('href')).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&/)
+
+      await user.click(within(monday).getByRole('button', { name: 'Copy Mon Oct 5 for Rep A' }))
+
+      const copied = await navigator.clipboard.readText()
+      expect(copied.split('\n').slice(0, 3)).toEqual([
+        'Keel Farms route for Rep A, Mon Oct 5 (2 stops)',
+        '1. Alpha Vineyard, Plant City',
+        '2. Delta Bar, Lakeland',
+      ])
+      expect(copied).toContain(mapLink.getAttribute('href'))
+      expect(within(monday).getByRole('status')).toHaveTextContent('Copied. Paste it into a text or email.')
+    })
+
+    it('shows the message to copy by hand when the browser blocks the clipboard', async () => {
+      const user = userEvent.setup()
+      vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
+      await renderPlanFirst({ ...APPROVED, routes: twoStops })
+
+      await user.click(screen.getByRole('button', { name: 'Copy Mon Oct 5 for Rep A' }))
+
+      const box = screen.getByRole('textbox', { name: 'Message for Rep A, Mon Oct 5' })
+      expect((box as HTMLTextAreaElement).value).toMatch(/^Keel Farms route for Rep A, Mon Oct 5 \(2 stops\)\n/)
+    })
+
+    it('offers nothing to send until the week is approved', async () => {
+      await renderPlanFirst({ routes: twoStops })
+
+      expect(screen.queryByRole('button', { name: /^copy .* for /i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: /google maps/i })).not.toBeInTheDocument()
+    })
+
+    it('offers nothing to send from the suggested route or a past week', async () => {
+      await renderPlanFirst({ ...APPROVED, routes: twoStops })
+      await userEvent.click(screen.getByRole('button', { name: /show suggested/i }))
+      expect(screen.queryByRole('button', { name: /^copy .* for /i })).not.toBeInTheDocument()
+    })
+
+    it('offers nothing to send for a week that is over', async () => {
+      await renderPlanFirst({ ...APPROVED, routes: twoStops, is_past: true, is_current: false })
+
+      expect(screen.queryByRole('button', { name: /^copy .* for /i })).not.toBeInTheDocument()
+    })
+  })
+
   it('shows an error when the week fails to load', async () => {
     mockedOpenWeekPlan.mockRejectedValue(new Error('Plan request failed (500)'))
     render(<WeekPlanView />)
