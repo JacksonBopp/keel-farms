@@ -1491,6 +1491,42 @@ button.map-legend-item[aria-pressed='false'] {
   color: var(--text);
 }
 
+/* Prospects on the way: licensed stores a rep could drop in on that day. */
+.route-day-prospects {
+  margin: -2px 0 10px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent-border);
+  background: var(--accent-bg);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.route-day-prospects-title {
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.route-day-prospects ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.route-day-prospects li + li {
+  margin-top: 3px;
+}
+
+.route-day-prospects .badge {
+  margin-left: 6px;
+  font-size: 11px;
+  padding: 1px 6px;
+}
+
+.route-day-prospects-none {
+  margin: -2px 0 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+
 .route-day-message {
   flex-basis: 100%;
   font: inherit;

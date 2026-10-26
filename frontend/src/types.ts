@@ -329,6 +329,15 @@ export type Prospect = {
   next_step?: string
 }
 
+// A prospect a rep could drop in on during a planned day, for a few extra
+// miles at most (backend app/services/route_prospects.py).
+export type OnTheWayProspect = Prospect & {
+  extra_miles: number
+  // The stop it fits after: 0 = on the way out from Keel Farms; the day's
+  // last stop number = on the way back.
+  after_stop: number
+}
+
 export type ActivationCandidate = {
   area_label: string
   latitude: number

@@ -102,6 +102,22 @@ describe('repDayMessage', () => {
     expect(lines.find((l) => l.startsWith('Part 2'))).toMatch(/^Part 2 \(stops 8-12, then back to Keel Farms\): https:/)
   })
 
+  it('adds prospects to drop in on, saying where each fits on the day', () => {
+    const day = stops(3)
+    day[1] = { ...day[1], latitude: null, longitude: null } // stop 2 has no pin, so the route is 1, 3
+    const lines = repDayMessage('Dana', 'Tue Oct 28', day, [
+      { name: 'Corner Bar', city: 'Lakeland', after_stop: 1, extra_miles: 0.42 },
+      { name: 'Out Market', city: 'Dover', after_stop: 0, extra_miles: 0.04 },
+      { name: 'Back Tavern', city: 'Plant City', after_stop: 2, extra_miles: 1.5 },
+    ]).split('\n')
+    expect(lines.slice(-4)).toEqual([
+      'If you have time, drop in with samples (not customers yet):',
+      '- Corner Bar, Lakeland: after stop 1, about 0.4 extra mi',
+      '- Out Market, Dover: on the way out, under 0.1 extra mi',
+      '- Back Tavern, Plant City: on the way back, about 1.5 extra mi',
+    ])
+  })
+
   it('says which stops have no map pin, and sends no link when none can be routed', () => {
     const message = repDayMessage('Dana', 'Tue Oct 28', [
       { account_name: 'Corner Bar', city: 'Tampa', day_stop_order: 1, latitude: null, longitude: null },

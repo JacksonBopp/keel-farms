@@ -1,11 +1,12 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   addWeekPlanStop,
   approveWeekPlan,
   fetchAccountRecommendations,
   fetchPlanWeeks,
+  fetchProspectsOnTheWay,
   fetchReps,
   fetchWeekSuggestion,
   openWeekPlan,
@@ -18,7 +19,7 @@ import {
 } from '../api'
 import { downloadCsv } from '../csv'
 import { leafletMock } from '../test/leafletMock'
-import type { PlanDay, PlanStop, PlanWeek, SuggestedStop, WeekPlan, WeekSuggestion } from '../types'
+import type { OnTheWayProspect, PlanDay, PlanStop, PlanWeek, SuggestedStop, WeekPlan, WeekSuggestion } from '../types'
 import { WeekPlanView } from './WeekPlanView'
 
 vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
@@ -39,6 +40,7 @@ const mockedReopen = vi.mocked(reopenWeekPlan)
 const mockedReoptimize = vi.mocked(reoptimizeWeekPlan)
 const mockedReset = vi.mocked(resetWeekPlan)
 const mockedDownloadCsv = vi.mocked(downloadCsv)
+const mockedOnTheWay = vi.mocked(fetchProspectsOnTheWay)
 
 function stop(overrides: Partial<PlanStop>): PlanStop {
   return {
@@ -730,7 +732,10 @@ describe('WeekPlanView', () => {
 
     it('shows the message to copy by hand when the browser blocks the clipboard', async () => {
       const user = userEvent.setup()
-      vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
+      const blocked = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
+      // clearAllMocks doesn't undo an implementation; without this the
+      // clipboard stays blocked for every later test.
+      onTestFinished(() => blocked.mockRestore())
       await renderPlanFirst({ ...APPROVED, routes: twoStops })
 
       await user.click(screen.getByRole('button', { name: 'Copy Mon Oct 5 for Rep A' }))
@@ -756,6 +761,97 @@ describe('WeekPlanView', () => {
       await renderPlanFirst({ ...APPROVED, routes: twoStops, is_past: true, is_current: false })
 
       expect(screen.queryByRole('button', { name: /^copy .* for /i })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('prospects on the way', () => {
+    const routes = {
+      'Rep A': [
+        stop({ day_stop_order: 2, stop_order: 2, stop_id: 12, account_id: 3, account_name: 'Delta Bar', latitude: 28.2, longitude: -82.0 }),
+        stop({}),
+        stop({ stop_id: 13, account_id: 4, account_name: 'No Pin Pub', day_stop_order: 3, stop_order: 3, latitude: null, longitude: null }),
+      ],
+      'Rep B': [stop({ stop_id: 11, account_id: 2, account_name: 'Beta Farm', city: 'Dover' })],
+    }
+    const cornerBar: OnTheWayProspect = {
+      prospect_id: 7,
+      name: 'Corner Bar',
+      account_type: 'bar',
+      city: 'Lakeland',
+      latitude: 28.15,
+      longitude: -82.1,
+      street_address: null,
+      license_series: null,
+      chain: null,
+      miles_from_home: 6,
+      nearby_high_performer_count: 2,
+      nearest_existing_stop_miles: 0.5,
+      tier: 'high_potential',
+      reason: '2 bar accounts within 10mi are already grade A or B.',
+      next_step: 'Ask for the bar manager.',
+      extra_miles: 0.42,
+      after_stop: 1,
+    }
+
+    it("asks for each rep's days, routable stops in driving order, and lists what it finds under each day", async () => {
+      mockedOnTheWay.mockResolvedValue({ 'Rep A|2026-10-05': [cornerBar], 'Rep B|2026-10-05': [] })
+      await renderPlanFirst({ routes })
+
+      await userEvent.click(screen.getByRole('button', { name: 'Prospects on the way' }))
+
+      expect(mockedOnTheWay).toHaveBeenCalledWith([
+        { key: 'Rep A|2026-10-05', stops: [[28.1, -82.2], [28.2, -82.0]] },
+        { key: 'Rep B|2026-10-05', stops: [[28.1, -82.2]] },
+      ])
+      const repA = screen.getByRole('region', { name: 'Rep A, Mon Oct 5' })
+      expect(within(repA).getByText('Corner Bar')).toBeInTheDocument()
+      expect(within(repA).getByText(/after stop 1 · about 0\.4 extra mi/)).toBeInTheDocument()
+      expect(within(repA).getByText('High Potential')).toBeInTheDocument()
+      const repB = screen.getByRole('region', { name: 'Rep B, Mon Oct 5' })
+      expect(within(repB).getByText('No prospects within 2 extra miles of this day.')).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: 'Hide prospects' }))
+      expect(screen.queryByText('Corner Bar')).not.toBeInTheDocument()
+    })
+
+    it('drops the results once the route changes, instead of showing stale ones', async () => {
+      mockedOnTheWay.mockResolvedValue({ 'Rep A|2026-10-05': [cornerBar] })
+      await renderPlanFirst({ routes })
+      await userEvent.click(screen.getByRole('button', { name: 'Prospects on the way' }))
+      expect(screen.getByText('Corner Bar')).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedUpdateStop.mockResolvedValue(weekPlan({ changes: EDITED, routes }))
+      await userEvent.click(screen.getAllByRole('button', { name: /^lock$/i })[0])
+
+      await waitFor(() => expect(screen.queryByText('Corner Bar')).not.toBeInTheDocument())
+      // Offered again (alongside Export) once editing is done.
+      await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+      expect(screen.getByRole('button', { name: 'Prospects on the way' })).toBeInTheDocument()
+    })
+
+    it("adds the day's prospects to the message for the rep", async () => {
+      const user = userEvent.setup()
+      mockedOnTheWay.mockResolvedValue({ 'Rep A|2026-10-05': [cornerBar] })
+      await renderPlanFirst({ changes: UNCHANGED, status: 'approved', editable: false, routes })
+      await user.click(screen.getByRole('button', { name: 'Prospects on the way' }))
+
+      await user.click(screen.getByRole('button', { name: 'Copy Mon Oct 5 for Rep A' }))
+
+      const copied = await navigator.clipboard.readText()
+      expect(copied.split('\n').slice(-2)).toEqual([
+        'If you have time, drop in with samples (not customers yet):',
+        '- Corner Bar, Lakeland: after stop 1, about 0.4 extra mi',
+      ])
+    })
+
+    it('says so when the lookup fails', async () => {
+      mockedOnTheWay.mockRejectedValue(new Error('Failed to find prospects on the way (500)'))
+      await renderPlanFirst({ routes })
+
+      await userEvent.click(screen.getByRole('button', { name: 'Prospects on the way' }))
+
+      expect(await screen.findByText('Failed to find prospects on the way (500)')).toBeInTheDocument()
     })
   })
 

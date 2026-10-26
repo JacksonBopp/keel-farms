@@ -73,7 +73,7 @@ function SortArrow({ active, asc }: { active: boolean; asc: boolean }) {
   return <span className="sort-arrow">{asc ? ' ▲' : ' ▼'}</span>
 }
 
-function TierBadge({ tier }: { tier: ProspectTier }) {
+export function TierBadge({ tier }: { tier: ProspectTier }) {
   return <span className={`badge badge-prospect-${tier}`}>{TIER_LABELS[tier]}</span>
 }
 
