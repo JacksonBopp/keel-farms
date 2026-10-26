@@ -4,6 +4,7 @@ import {
   approveWeekPlan,
   fetchAccountRecommendations,
   fetchPlanWeeks,
+  fetchProspectsOnTheWay,
   fetchReps,
   fetchWeekSuggestion,
   openWeekPlan,
@@ -16,9 +17,17 @@ import {
 } from '../api'
 import { downloadCsv } from '../csv'
 import { REP_COLORS } from '../mapColors'
-import { dayRouteLinks, repDayMessage, type MessageStop } from '../routeMessage'
+import {
+  dayRouteLinks,
+  dropInPlace,
+  extraMilesLabel,
+  repDayMessage,
+  type DropIn,
+  type MessageStop,
+} from '../routeMessage'
 import type {
   AccountRecommendation,
+  OnTheWayProspect,
   PlanDay,
   PlanStop,
   PlanTotals,
@@ -29,6 +38,7 @@ import type {
   WeekPlan,
   WeekSuggestion,
 } from '../types'
+import { TierBadge } from './ProspectsView'
 import { RouteMap } from './RouteMap'
 import { Button } from './ui/Button'
 import { ConfirmButton } from './ui/ConfirmButton'
@@ -86,6 +96,24 @@ type DayFilter = string
 
 function matchesDay(dayDate: string | null, filter: DayFilter): boolean {
   return filter === 'all' || dayDate === filter
+}
+
+// Same limit as the backend (MAX_DETOUR_MILES in route_prospects.py).
+const MAX_DETOUR_MILES = 2
+
+// One rep's day, as the prospects-on-the-way request and response key it.
+function dayKey(rep: string, dayDate: string): string {
+  return `${rep}|${dayDate}`
+}
+
+// A day's stops that have a map pin, in driving order -- the route the
+// prospects are measured against (the same stops the Maps links use).
+function routableStops<T extends { latitude: number | null; longitude: number | null; day_stop_order: number }>(
+  stops: T[],
+): (T & { latitude: number; longitude: number })[] {
+  return [...stops]
+    .sort((a, b) => a.day_stop_order - b.day_stop_order)
+    .filter((s): s is T & { latitude: number; longitude: number } => s.latitude !== null && s.longitude !== null)
 }
 
 function sumDays(days: PlanDay[]): PlanTotals {
@@ -323,6 +351,13 @@ export function WeekPlanView() {
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [accounts, setAccounts] = useState<AccountRecommendation[]>([])
+  // Prospects on the way, with the route they were found for: any edit or
+  // switch replaces that route object, so stale results simply stop showing.
+  const [onTheWay, setOnTheWay] = useState<{ source: DisplayRoute; byDay: Record<string, OnTheWayProspect[]> } | null>(
+    null,
+  )
+  const [findingProspects, setFindingProspects] = useState(false)
+  const [prospectsError, setProspectsError] = useState<string | null>(null)
   // Ignores responses from a week the user has already clicked away from.
   const latestRequest = useRef(0)
 
@@ -465,6 +500,32 @@ export function WeekPlanView() {
     .filter((a) => a.latitude !== null && a.longitude !== null && !activeAccountIds.has(a.account_id))
     .sort((a, b) => a.account_name.localeCompare(b.account_name))
 
+  const prospectsByDay = onTheWay && onTheWay.source === display ? onTheWay.byDay : null
+
+  async function findProspectsOnTheWay() {
+    if (!display) return
+    const source = display
+    const days = Object.entries(source.days_by_rep).flatMap(([rep, repDays]) =>
+      repDays
+        .filter((d) => d.day_date !== null)
+        .map((d) => ({
+          key: dayKey(rep, d.day_date as string),
+          stops: routableStops(source.routes[rep].filter((s) => s.day_date === d.day_date)).map(
+            (s): [number, number] => [s.latitude, s.longitude],
+          ),
+        })),
+    )
+    setFindingProspects(true)
+    setProspectsError(null)
+    try {
+      setOnTheWay({ source, byDay: await fetchProspectsOnTheWay(days) })
+    } catch (err) {
+      setProspectsError((err as Error).message)
+    } finally {
+      setFindingProspects(false)
+    }
+  }
+
   // A day goes to its rep only once the manager has approved the week
   // (goal G2): never from a draft or the live suggestion, and not for a
   // week that is already over.
@@ -536,6 +597,7 @@ export function WeekPlanView() {
       ) : (
         <>
           {actionError && <div className="plan-notice plan-notice-error">Couldn't save that change: {actionError}</div>}
+          {prospectsError && <div className="plan-notice plan-notice-error">{prospectsError}</div>}
 
           <div className="plan-actions">
             {isEditing ? (
@@ -594,6 +656,21 @@ export function WeekPlanView() {
                 )}
                 {plan.is_past && <span className="dashboard-hint">This week is over -- its plan is read-only.</span>}
                 {exportButton}
+                {!plan.is_past &&
+                  (prospectsByDay ? (
+                    <Button variant="secondary" onClick={() => setOnTheWay(null)}>
+                      Hide prospects
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      onClick={findProspectsOnTheWay}
+                      disabled={findingProspects || repNames.length === 0}
+                      title={`Licensed stores within ${MAX_DETOUR_MILES} extra miles of each day's route`}
+                    >
+                      {findingProspects ? 'Finding prospects...' : 'Prospects on the way'}
+                    </Button>
+                  ))}
               </>
             )}
           </div>
@@ -738,7 +815,15 @@ export function WeekPlanView() {
                     </span>
                   </h3>
                   {canSendDays && day.day_label && (
-                    <SendDayToRep repName={repName} dayLabel={day.day_label} stops={stops} />
+                    <SendDayToRep
+                      repName={repName}
+                      dayLabel={day.day_label}
+                      stops={stops}
+                      dropIns={day.day_date ? (prospectsByDay?.[dayKey(repName, day.day_date)] ?? []) : []}
+                    />
+                  )}
+                  {prospectsByDay && day.day_date && (
+                    <DayProspects prospects={prospectsByDay[dayKey(repName, day.day_date)] ?? []} stops={stops} />
                   )}
                   {(day.stops > day.usual_max_stops || !day.is_usual_work_day) && (
                     <div className="plan-stop-badges route-day-flags">
@@ -848,9 +933,19 @@ export function WeekPlanView() {
 // Copies the day's message for the manager to paste into a text or email,
 // and links the route so they can check it in Google Maps first. If the
 // browser won't allow the clipboard, the message is shown to copy by hand.
-function SendDayToRep({ repName, dayLabel, stops }: { repName: string; dayLabel: string; stops: MessageStop[] }) {
+function SendDayToRep({
+  repName,
+  dayLabel,
+  stops,
+  dropIns,
+}: {
+  repName: string
+  dayLabel: string
+  stops: MessageStop[]
+  dropIns: DropIn[]
+}) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle')
-  const message = repDayMessage(repName, dayLabel, stops)
+  const message = repDayMessage(repName, dayLabel, stops, dropIns)
   const links = dayRouteLinks(stops)
 
   async function copy() {
@@ -892,6 +987,27 @@ function SendDayToRep({ repName, dayLabel, stops }: { repName: string; dayLabel:
           onFocus={(e) => e.currentTarget.select()}
         />
       )}
+    </div>
+  )
+}
+
+// The prospects worth a drop-in on one day, each placed on the route.
+function DayProspects({ prospects, stops }: { prospects: OnTheWayProspect[]; stops: MessageStop[] }) {
+  if (prospects.length === 0) {
+    return <p className="route-day-prospects-none">No prospects within {MAX_DETOUR_MILES} extra miles of this day.</p>
+  }
+  return (
+    <div className="route-day-prospects">
+      <span className="route-day-prospects-title">On the way, not customers yet:</span>
+      <ul>
+        {prospects.map((p) => (
+          <li key={p.prospect_id} title={`${p.reason} ${p.next_step ?? ''}`.trim()}>
+            <strong>{p.name}</strong> ({p.account_type.replace('_', ' ')}, {p.city}) · {dropInPlace(p.after_stop, stops)} ·{' '}
+            {extraMilesLabel(p.extra_miles)}
+            <TierBadge tier={p.tier} />
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

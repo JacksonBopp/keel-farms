@@ -13,6 +13,7 @@ import type {
   ImportGradeChanges,
   ImportPreview,
   ImportProblemDetail,
+  OnTheWayProspect,
   PlanWeek,
   Prospect,
   RepInfo,
@@ -68,6 +69,22 @@ export async function fetchProspects(): Promise<Prospect[]> {
   const res = await fetch(`${API_BASE_URL}/api/prospects`)
   if (!res.ok) {
     throw new Error(`Failed to load prospects (${res.status})`)
+  }
+  return res.json()
+}
+
+/** The best prospects near each day's route, keyed like `days`. Each day's
+ * stops are [lat, lon] in driving order. */
+export async function fetchProspectsOnTheWay(
+  days: { key: string; stops: [number, number][] }[],
+): Promise<Record<string, OnTheWayProspect[]>> {
+  const res = await fetch(`${API_BASE_URL}/api/prospects/on-the-way`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ days }),
+  })
+  if (!res.ok) {
+    throw new Error(`Failed to find prospects on the way (${res.status})`)
   }
   return res.json()
 }

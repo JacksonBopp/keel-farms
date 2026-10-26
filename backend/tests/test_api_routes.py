@@ -141,6 +141,28 @@ def test_prospects_endpoint(client):
     assert data[0]["name"] == "Test Prospect"
 
 
+def test_prospects_on_the_way_endpoint(client):
+    # The fixture's prospect (28.05, -82.15) sits beside a day driving from
+    # Keel Farms to a stop just north of it; a day far to the south passes nowhere near.
+    res = client.post(
+        "/api/prospects/on-the-way",
+        json={"days": [{"key": "north", "stops": [[28.08, -82.15]]}, {"key": "south", "stops": [[27.5, -82.15]]}]},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert [p["name"] for p in data["north"]] == ["Test Prospect"]
+    assert data["north"][0]["after_stop"] in (0, 1)
+    assert data["north"][0]["extra_miles"] <= 2.0
+    assert data["south"] == []
+
+
+def test_prospects_on_the_way_rejects_oversized_requests(client):
+    too_many_days = {"days": [{"key": str(i), "stops": []} for i in range(61)]}
+    assert client.post("/api/prospects/on-the-way", json=too_many_days).status_code == 422
+    too_many_stops = {"days": [{"key": "d", "stops": [[28.0, -82.0]] * 61}]}
+    assert client.post("/api/prospects/on-the-way", json=too_many_stops).status_code == 422
+
+
 def test_reps_endpoint(client):
     res = client.get("/api/reps")
     assert res.status_code == 200

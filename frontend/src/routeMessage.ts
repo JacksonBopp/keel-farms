@@ -75,8 +75,27 @@ export function dayRouteLinks(stops: MessageStop[]): RouteLink[] {
   return links
 }
 
-/** The message a manager sends a rep for one day. */
-export function repDayMessage(repName: string, dayLabel: string, stops: MessageStop[]): string {
+// A prospect to drop in on during the day (see OnTheWayProspect).
+export type DropIn = { name: string; city: string; after_stop: number; extra_miles: number }
+
+/** Where a drop-in fits: `afterStop` counts the day's routable stops
+ * (those with a map pin), 0 being the drive out from Keel Farms. */
+export function dropInPlace(afterStop: number, stops: MessageStop[]): string {
+  const routable = [...stops]
+    .sort((a, b) => a.day_stop_order - b.day_stop_order)
+    .filter((s) => s.latitude !== null && s.longitude !== null)
+  if (afterStop <= 0) return 'on the way out'
+  if (afterStop >= routable.length) return 'on the way back'
+  return `after stop ${routable[afterStop - 1].day_stop_order}`
+}
+
+export function extraMilesLabel(miles: number): string {
+  return miles < 0.1 ? 'under 0.1 extra mi' : `about ${miles.toFixed(1)} extra mi`
+}
+
+/** The message a manager sends a rep for one day, with any prospects on
+ * the way the manager has looked up. */
+export function repDayMessage(repName: string, dayLabel: string, stops: MessageStop[], dropIns: DropIn[] = []): string {
   const ordered = [...stops].sort((a, b) => a.day_stop_order - b.day_stop_order)
   const lines = [`Keel Farms route for ${repName}, ${dayLabel} (${ordered.length} ${ordered.length === 1 ? 'stop' : 'stops'})`]
   for (const s of ordered) {
@@ -94,6 +113,12 @@ export function repDayMessage(repName: string, dayLabel: string, stops: MessageS
       const back = i === links.length - 1 ? ', then back to Keel Farms' : ''
       lines.push(`Part ${i + 1} (${range}${back}): ${link.href}`)
     })
+  }
+  if (dropIns.length > 0) {
+    lines.push('', 'If you have time, drop in with samples (not customers yet):')
+    for (const d of dropIns) {
+      lines.push(`- ${d.name}, ${d.city}: ${dropInPlace(d.after_stop, ordered)}, ${extraMilesLabel(d.extra_miles)}`)
+    }
   }
   return lines.join('\n')
 }
