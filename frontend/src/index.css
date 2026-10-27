@@ -1215,8 +1215,29 @@ th.sortable:hover {
   padding-left: 18px;
 }
 
-.account-row-inactive {
+/* Faded, except the Actions cell so "Reactivate" stays fully legible. */
+.account-row-inactive td:not(.account-actions-cell) {
   opacity: 0.55;
+}
+
+/* Manage Accounts row actions: Deactivate/Reactivate + History. */
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.account-actions-cell {
+  white-space: nowrap;
+}
+
+/* Plain buttons like the rest of the app; red shows only when you're about
+   to deactivate. */
+.btn.account-deactivate:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.08);
+  border-color: rgba(220, 38, 38, 0.4);
+  color: #dc2626;
 }
 
 /* Visually hidden but still keyboard/screen-reader accessible -- the
@@ -1553,6 +1574,13 @@ button.map-legend-item[aria-pressed='false'] {
 
 .plan-stop-day-select:hover:not(:disabled) {
   border-color: var(--accent-border);
+}
+
+/* Same dimming as a disabled .btn, so a locked stop's controls read as one
+   greyed-out group. */
+.plan-stop-day-select:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* The day picker beside the account list only needs room for a day name. */

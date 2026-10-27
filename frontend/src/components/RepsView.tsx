@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createRep, fetchReps, updateRep } from '../api'
 import type { RepInfo } from '../types'
+import { Button } from './ui/Button'
 
 const ROLE_OPTIONS: { value: string; label: string }[] = [
   { value: '', label: 'Unknown' },
@@ -80,13 +81,25 @@ function RepRow({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
           {rep.is_active ? 'Active' : 'Left'}
         </span>
       </td>
-      <td>
-        <button className="sort-direction-toggle" onClick={() => save(changes)} disabled={busy || !dirty || !name.trim()}>
-          Save
-        </button>
-        <button className="sort-direction-toggle" onClick={() => save({ is_active: !rep.is_active })} disabled={busy}>
-          {rep.is_active ? 'Mark as left' : 'Mark as active'}
-        </button>
+      <td className="account-actions-cell">
+        <div className="account-actions">
+          <Button
+            variant="primary"
+            className="btn-compact"
+            onClick={() => save(changes)}
+            disabled={busy || !dirty || !name.trim()}
+          >
+            Save
+          </Button>
+          <Button
+            variant="secondary"
+            className={`btn-compact${rep.is_active ? ' account-deactivate' : ''}`}
+            onClick={() => save({ is_active: !rep.is_active })}
+            disabled={busy}
+          >
+            {rep.is_active ? 'Mark as left' : 'Mark as active'}
+          </Button>
+        </div>
         {error && <div className="dashboard-hint data-source-error">{error}</div>}
       </td>
     </tr>

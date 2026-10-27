@@ -14,6 +14,7 @@ from app.services.manager_control import (
     PastWeekError,
     PlanApprovedError,
     PlanNotFoundError,
+    StopLockedError,
     StopNotFoundError,
     WeekOutOfRangeError,
     add_stop,
@@ -410,6 +411,66 @@ def test_update_stop_can_lock_and_move(db_session, rep):
     assert [s.id for s in _active(plan)] == [second.id, first.id]
 
 
+def test_a_locked_stop_cannot_be_moved_by_hand(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    tuesday = _by_day(plan)[TUESDAY]
+    locked = tuesday[1]
+    update_stop(db_session, plan.id, locked.id, locked=True)
+    before = [(s.id, s.day_date, s.stop_order) for s in _active(plan)]
+
+    with pytest.raises(StopLockedError, match="unlock it before you move it"):
+        update_stop(db_session, plan.id, locked.id, position=locked.stop_order - 1)
+    with pytest.raises(StopLockedError):
+        update_stop(db_session, plan.id, locked.id, day_date=MONDAY)
+    # Asking to keep it locked while moving it is refused the same way.
+    with pytest.raises(StopLockedError):
+        update_stop(db_session, plan.id, locked.id, locked=True, day_date=FRIDAY)
+
+    assert [(s.id, s.day_date, s.stop_order) for s in _active(plan)] == before
+    assert locked.locked is True
+
+
+def test_a_locked_stop_cannot_be_removed(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    stop = _active(plan)[0]
+    update_stop(db_session, plan.id, stop.id, locked=True)
+
+    with pytest.raises(StopLockedError, match="unlock it before you remove it"):
+        remove_stop(db_session, plan.id, stop.id)
+
+    assert stop.removed is False
+    assert stop.locked is True
+
+
+def test_a_stop_can_be_moved_or_removed_once_unlocked(db_session, rep):
+    plan = _two_day_plan(db_session, rep)
+    first, second = _by_day(plan)[MONDAY][:2]
+    update_stop(db_session, plan.id, first.id, locked=True)
+    update_stop(db_session, plan.id, second.id, locked=True)
+
+    # Unlocking in the same call as the move lets it through.
+    plan = update_stop(db_session, plan.id, first.id, locked=False, day_date=TUESDAY)
+    assert first.locked is False
+    assert _by_day(plan)[TUESDAY][-1].id == first.id
+
+    update_stop(db_session, plan.id, second.id, locked=False)
+    plan = remove_stop(db_session, plan.id, second.id)
+    assert second.removed is True
+
+
+def test_locking_a_stop_that_is_not_moving_is_still_allowed(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    stop = _active(plan)[0]
+    update_stop(db_session, plan.id, stop.id, locked=True)
+
+    # Re-sending the lock, or a "move" to the day it's already on, isn't a move.
+    update_stop(db_session, plan.id, stop.id, locked=True, day_date=stop.day_date)
+
+    assert stop.locked is True
+
+
 def test_edits_update_last_edited(db_session, rep):
     _make_account(db_session, rep, "Account A")
     plan = open_week(db_session)
@@ -461,9 +522,9 @@ def test_reset_discards_every_edit(db_session, rep):
     account_b = _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
     extra = _make_account(db_session, rep, "Extra", lat=HOME_BASE_LAT + 0.04, days_ago=2)
     plan = open_week(db_session)
-    first, _ = _active(plan)
+    first, second = _active(plan)
     update_stop(db_session, plan.id, first.id, locked=True)
-    remove_stop(db_session, plan.id, first.id)
+    remove_stop(db_session, plan.id, second.id)
     add_stop(db_session, plan.id, rep.id, extra.id)
 
     plan = reset_plan(db_session, plan.id)

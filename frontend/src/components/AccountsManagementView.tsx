@@ -8,6 +8,7 @@ import {
   updateAccountOverride,
 } from '../api'
 import type { AccountGrade, AccountRecord, AccountType, GradeHistoryEntry, RepInfo } from '../types'
+import { Button } from './ui/Button'
 import { GradeFlagBadge } from './ui/GradeFlagBadge'
 
 const TYPE_LABELS: Record<AccountType, string> = {
@@ -151,18 +152,26 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
         </td>
         <td>{formatDate(account.created_at)}</td>
         <td>{formatDate(account.updated_at)}</td>
-        <td>
-          <button className="sort-direction-toggle" onClick={handleToggleActive} disabled={busy}>
-            {account.is_active ? 'Deactivate' : 'Reactivate'}
-          </button>
-          <button
-            className="sort-direction-toggle"
-            onClick={() => setShowHistory(!showHistory)}
-            aria-expanded={showHistory}
-            aria-label={`Grade history of ${account.name}`}
-          >
-            {showHistory ? 'Hide history' : 'History'}
-          </button>
+        <td className="account-actions-cell">
+          <div className="account-actions">
+            <Button
+              variant="secondary"
+              className={`btn-compact${account.is_active ? ' account-deactivate' : ''}`}
+              onClick={handleToggleActive}
+              disabled={busy}
+            >
+              {account.is_active ? 'Deactivate' : 'Reactivate'}
+            </Button>
+            <Button
+              variant="secondary"
+              className="btn-compact"
+              onClick={() => setShowHistory(!showHistory)}
+              aria-expanded={showHistory}
+              aria-label={`Grade history of ${account.name}`}
+            >
+              {showHistory ? 'Hide history' : 'History'}
+            </Button>
+          </div>
           {error && <div className="dashboard-hint data-source-error">{error}</div>}
         </td>
       </tr>
