@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchActivationCandidates } from '../api'
 import type { ActivationCandidate } from '../types'
 import { ActivationsView } from './ActivationsView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('../api')
 
@@ -32,6 +33,7 @@ describe('ActivationsView', () => {
     render(<ActivationsView />)
     expect(await screen.findByText(/#1 Near Plant City/)).toBeInTheDocument()
     expect(screen.getByText('$180/stop')).toBeInTheDocument()
+    await expectNoA11yViolations()
   })
 
   it('shows an error message when the fetch fails', async () => {

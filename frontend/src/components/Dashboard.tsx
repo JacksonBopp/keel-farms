@@ -426,7 +426,7 @@ export function Dashboard() {
             </option>
           ))}
         </select>
-        <select value={actionFilter} onChange={(e) => setActionFilter(e.target.value)}>
+        <select value={actionFilter} onChange={(e) => setActionFilter(e.target.value)} aria-label="Filter by recommendation">
           <option value="all">All Recommendations</option>
           {ACTION_ORDER.map((action) => (
             <option key={action} value={action}>
@@ -434,7 +434,7 @@ export function Dashboard() {
             </option>
           ))}
         </select>
-        <select value={lookbackDays} onChange={(e) => setLookbackDays(Number(e.target.value))}>
+        <select value={lookbackDays} onChange={(e) => setLookbackDays(Number(e.target.value))} aria-label="Lookback period">
           {TIME_WINDOW_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}

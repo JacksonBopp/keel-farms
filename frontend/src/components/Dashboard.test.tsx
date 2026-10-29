@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchAccountRecommendations, updateAccountOverride } from '../api'
 import type { AccountRecommendation } from '../types'
 import { Dashboard } from './Dashboard'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('../api')
 
@@ -52,6 +53,7 @@ describe('Dashboard', () => {
     render(<Dashboard />)
     expect(screen.getByText(/loading recommendations/i)).toBeInTheDocument()
     expect(await screen.findByText('Alpha Vineyard')).toBeInTheDocument()
+    await expectNoA11yViolations()
   })
 
   it('shows an error message when the fetch fails', async () => {

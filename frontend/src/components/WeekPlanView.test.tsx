@@ -31,6 +31,7 @@ import type {
   WeekSuggestion,
 } from '../types'
 import { WeekPlanView } from './WeekPlanView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
 vi.mock('../api')
@@ -240,6 +241,7 @@ describe('WeekPlanView', () => {
       expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /re-optimize/i })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /show suggested/i })).not.toBeInTheDocument()
+      await expectNoA11yViolations()
     })
 
     it('opens an edited week on its plan, with Edit, Show suggested and Export', async () => {
@@ -302,7 +304,7 @@ describe('WeekPlanView', () => {
       mockedOpenWeekPlan.mockResolvedValueOnce(weekPlan())
       render(<WeekPlanView />)
       await screen.findByText('Suggested Alpha')
-      expect(screen.getByRole('button', { name: /previous week/i })).toBeDisabled()
+      expect(screen.getByRole('button', { name: /^previous$/i })).toBeDisabled()
 
       mockedOpenWeekPlan.mockResolvedValueOnce(
         weekPlan({ id: 2, week_start: '2026-10-12', week_end: '2026-10-18', is_current: false }),
@@ -310,7 +312,7 @@ describe('WeekPlanView', () => {
       mockedFetchSuggestion.mockResolvedValueOnce(
         weekSuggestion({ week_start: '2026-10-12', routes: { 'Rep A': [suggestedStop({ account_name: 'Gamma Store' })] } }),
       )
-      await userEvent.click(screen.getByRole('button', { name: /next week/i }))
+      await userEvent.click(screen.getByRole('button', { name: /^next$/i }))
 
       expect(await screen.findByText('Gamma Store')).toBeInTheDocument()
       expect(mockedOpenWeekPlan).toHaveBeenLastCalledWith('2026-10-12')
@@ -330,7 +332,7 @@ describe('WeekPlanView', () => {
       render(<WeekPlanView />)
       await screen.findByText('Suggested Alpha')
 
-      expect(screen.getByRole('button', { name: /next week/i })).toBeDisabled()
+      expect(screen.getByRole('button', { name: /^next$/i })).toBeDisabled()
     })
 
     it('filters route cards by the rep pill', async () => {
@@ -754,6 +756,7 @@ describe('WeekPlanView', () => {
       ])
       expect(copied).toContain(mapLink.getAttribute('href'))
       expect(within(monday).getByRole('status')).toHaveTextContent('Copied. Paste it into a text or email.')
+      await expectNoA11yViolations()
     })
 
     it('shows the message to copy by hand when the browser blocks the clipboard', async () => {
@@ -836,6 +839,7 @@ describe('WeekPlanView', () => {
       const repB = screen.getByRole('region', { name: 'Rep B, Mon Oct 5' })
       expect(within(repB).getByText('No prospects within 2 extra miles of this day.')).toBeInTheDocument()
 
+      await expectNoA11yViolations()
       await userEvent.click(screen.getByRole('button', { name: 'Hide prospects' }))
       expect(screen.queryByText('Corner Bar')).not.toBeInTheDocument()
     })
@@ -918,6 +922,7 @@ describe('WeekPlanView', () => {
       expect(within(panel).getByRole('columnheader', { name: 'Skipped' })).toBeInTheDocument()
       expect(within(panel).getByText(/^Skipped \(1\)$/)).toBeInTheDocument()
       expect(within(panel).getByText('Delta Bar')).toBeInTheDocument()
+      await expectNoA11yViolations()
     })
 
     it("says how far the data reaches mid-week, and doesn't call stops skipped yet", async () => {

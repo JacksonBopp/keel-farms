@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchProspects } from '../api'
 import type { Prospect } from '../types'
 import { ProspectsView } from './ProspectsView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('../api')
 
@@ -38,6 +39,7 @@ describe('ProspectsView', () => {
     mockedFetch.mockResolvedValue([prospect({})])
     render(<ProspectsView />)
     expect(await screen.findByText('Alpha Restaurant')).toBeInTheDocument()
+    await expectNoA11yViolations()
   })
 
   it('searches by name, city, or address', async () => {

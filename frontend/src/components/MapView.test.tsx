@@ -5,6 +5,7 @@ import { fetchAccountRecommendations, fetchProspects } from '../api'
 import { leafletMock } from '../test/leafletMock'
 import type { AccountRecommendation, Prospect } from '../types'
 import { MapView } from './MapView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
 vi.mock('../api')
@@ -88,6 +89,7 @@ describe('MapView', () => {
     expect(reviewMarker).toBeDefined()
     expect(maintainMarker).toBeDefined()
     expect(prospectMarker).toBeDefined()
+    await expectNoA11yViolations()
   })
 
   it('hides account markers when "Show accounts" is unchecked', async () => {

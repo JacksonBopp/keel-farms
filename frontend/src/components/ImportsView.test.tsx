@@ -15,6 +15,7 @@ import {
 } from '../api'
 import type { GradeHistoryEntry, ImportBatchRecord, ImportPreview, RepInfo, SurveyReviewItem } from '../types'
 import { ImportsView } from './ImportsView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('../api')
 
@@ -152,6 +153,7 @@ describe('ImportsView', () => {
     expect(mocked.apply).toHaveBeenCalledWith('surveys.xlsx', 'YWJj')
     expect(await screen.findByText(/Imported surveys.xlsx: 7 new survey/)).toBeInTheDocument()
     await waitFor(() => expect(mocked.imports).toHaveBeenCalledTimes(2)) // the page reloads
+    await expectNoA11yViolations()
   })
 
   it("won't import a file that was already imported", async () => {

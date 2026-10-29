@@ -243,7 +243,7 @@ export function AccountsManagementView() {
 
       <div className="filters data-source-add-form">
         <input type="text" placeholder="Account name" value={newName} onChange={(e) => setNewName(e.target.value)} />
-        <select value={newType} onChange={(e) => setNewType(e.target.value as AccountType)}>
+        <select value={newType} onChange={(e) => setNewType(e.target.value as AccountType)} aria-label="New account type">
           {Object.entries(TYPE_LABELS).map(([value, label]) => (
             <option key={value} value={value}>
               {label}
@@ -251,7 +251,7 @@ export function AccountsManagementView() {
           ))}
         </select>
         <input type="text" placeholder="City" value={newCity} onChange={(e) => setNewCity(e.target.value)} />
-        <select value={newRepId} onChange={(e) => setNewRepId(e.target.value ? Number(e.target.value) : '')}>
+        <select value={newRepId} onChange={(e) => setNewRepId(e.target.value ? Number(e.target.value) : '')} aria-label="Rep for the new account">
           <option value="">Assign to rep...</option>
           {reps.map((rep) => (
             <option key={rep.id} value={rep.id}>
