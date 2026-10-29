@@ -18,7 +18,6 @@ import type {
   Prospect,
   RepInfo,
   RepPerformance,
-  RoutePlanDetail,
   RouteImportFormatReport,
   RouteImportResult,
   RoutesByRep,
@@ -262,7 +261,7 @@ export async function setAccountStatus(accountId: number, isActive: boolean): Pr
   return res.json()
 }
 
-async function planRequest<T = RoutePlanDetail>(url: string, method: string, body?: unknown): Promise<T> {
+async function planRequest<T>(url: string, method: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -288,44 +287,7 @@ export async function refreshDataSource(id: number, approve = false): Promise<Da
   return res.json()
 }
 
-export function createRoutePlan(asOf?: string, planningDays: number = 7): Promise<RoutePlanDetail> {
-  return planRequest(`${API_BASE_URL}/api/plans`, 'POST', { as_of: asOf ?? null, planning_days: planningDays })
-}
-
-export function fetchRoutePlan(planId: number): Promise<RoutePlanDetail> {
-  return planRequest(`${API_BASE_URL}/api/plans/${planId}`, 'GET')
-}
-
-export function addPlanStop(
-  planId: number,
-  body: { rep_id: number; account_id: number; position?: number },
-): Promise<RoutePlanDetail> {
-  return planRequest(`${API_BASE_URL}/api/plans/${planId}/stops`, 'POST', body)
-}
-
-export function updatePlanStop(
-  planId: number,
-  stopId: number,
-  body: { locked?: boolean; position?: number },
-): Promise<RoutePlanDetail> {
-  return planRequest(`${API_BASE_URL}/api/plans/${planId}/stops/${stopId}`, 'PATCH', body)
-}
-
-export function removePlanStop(planId: number, stopId: number): Promise<RoutePlanDetail> {
-  return planRequest(`${API_BASE_URL}/api/plans/${planId}/stops/${stopId}`, 'DELETE')
-}
-
-export function reoptimizePlan(planId: number): Promise<RoutePlanDetail> {
-  return planRequest(`${API_BASE_URL}/api/plans/${planId}/reoptimize`, 'POST')
-}
-
-export function approvePlan(planId: number): Promise<RoutePlanDetail> {
-  return planRequest(`${API_BASE_URL}/api/plans/${planId}/approve`, 'POST')
-}
-
-// Weekly plans (one per Monday-Sunday week) for the combined Routes page.
-// Same endpoints as the functions above where they overlap, typed with the
-// full WeekPlan response; the ones above go away with the old Plan tab.
+// Weekly plans (one per Monday-Sunday week) for the Routes page.
 const plansUrl = `${API_BASE_URL}/api/plans`
 
 /** The plan for the week containing `day` (default: this week), created
