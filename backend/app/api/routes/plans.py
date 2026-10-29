@@ -34,11 +34,6 @@ class OpenWeekRequest(BaseModel):
     day: date | None = None
 
 
-class LegacyCreatePlanRequest(BaseModel):
-    as_of: date | None = None
-    planning_days: int = 7
-
-
 class AddStopRequest(BaseModel):
     rep_id: int
     account_id: int
@@ -96,18 +91,6 @@ def get_week_suggestion(day: date | None = None, db: Session = Depends(get_db)) 
         return suggest_week(db, day)
     except WeekOutOfRangeError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
-
-
-@router.post("/plans")
-def create_route_plan(body: LegacyCreatePlanRequest, db: Session = Depends(get_db)) -> dict:
-    """Kept only so the current Plan tab keeps working until the single
-    Routes page replaces it: opens the week containing `as_of` (default
-    this week) instead of creating a separate plan. `planning_days` is
-    accepted and ignored -- plans are always one week now.
-    """
-    if body.planning_days <= 0:
-        raise HTTPException(status_code=422, detail="planning_days must be positive")
-    return _open(db, body.as_of)
 
 
 @router.get("/plans/{plan_id}")

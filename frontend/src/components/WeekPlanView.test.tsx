@@ -150,7 +150,6 @@ function weekPlan(overrides: Partial<WeekPlan> = {}): WeekPlan {
     week_start: '2026-10-05',
     week_end: '2026-10-11',
     as_of: '2026-10-05',
-    planning_days: 7,
     status: 'draft',
     is_current: true,
     is_past: false,

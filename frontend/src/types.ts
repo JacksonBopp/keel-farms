@@ -74,15 +74,14 @@ export type RoutePlanByRep = Record<string, RoutePlanStop[]>
 export type RoutePlanDetail = {
   id: number
   as_of: string
-  planning_days: number
   status: PlanStatus
   created_at: string
   approved_at: string | null
   routes: RoutePlanByRep
 }
 
-// The full weekly plan the backend returns (manager_control.serialize_plan).
-// RoutePlanStop/RoutePlanDetail above are the subset the old Plan tab reads.
+// The full weekly plan the backend returns (manager_control.serialize_plan),
+// built on the stop and plan fields above.
 export type PlanStop = RoutePlanStop & {
   // Drivers work from a daily route: each stop belongs to one day of the
   // week. `day` numbers the rep's days 1, 2, 3...; `day_stop_order` is the
