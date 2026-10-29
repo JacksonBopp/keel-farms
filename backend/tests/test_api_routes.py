@@ -659,13 +659,11 @@ def test_plans_endpoint_404s_for_a_missing_plan_or_stop(plans_client):
     assert plans_client.post(f"/api/plans/{plan['id']}/stops/999/restore").status_code == 404
 
 
-def test_legacy_create_plan_opens_the_week_instead_of_duplicating(plans_client):
-    first = plans_client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 7}).json()
-    second = plans_client.post("/api/plans", json={"as_of": TODAY.isoformat(), "planning_days": 14}).json()
-
-    assert first["id"] == second["id"]
-    assert first["week_start"] == WEEK_START
-    assert plans_client.post("/api/plans", json={"planning_days": 0}).status_code == 422
+def test_the_old_plan_tab_route_is_gone(plans_client):
+    # Weeks are opened with POST /api/plans/week; the old Plan tab's
+    # POST /api/plans was removed with that tab.
+    assert plans_client.post("/api/plans", json={"as_of": TODAY.isoformat()}).status_code == 404
+    assert "planning_days" not in _open_this_week(plans_client)
 
 
 def test_account_records_show_the_route_sheet_grade_as_dated_history(client):

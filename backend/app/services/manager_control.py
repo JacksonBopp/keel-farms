@@ -827,9 +827,6 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
         "week_start": plan.week_start.isoformat(),
         "week_end": week_end.isoformat(),
         "as_of": plan.as_of.isoformat(),
-        # Always one week now. Kept only so the current Plan tab keeps
-        # working until the single Routes page replaces it.
-        "planning_days": DAYS_IN_WEEK,
         "status": plan.status.value,
         "is_current": plan.week_start == current_week,
         "is_past": is_past,
