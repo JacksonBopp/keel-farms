@@ -132,6 +132,7 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
         </td>
         <td>
           <select
+            className="grade-select"
             value={account.override_grade ?? ''}
             onChange={(e) => handleGradeOverride(e.target.value)}
             disabled={busy}

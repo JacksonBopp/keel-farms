@@ -20,6 +20,7 @@ import type {
   RepInfo,
   SurveyReviewItem,
 } from '../types'
+import { Button } from './ui/Button'
 import { GradeFlagBadge } from './ui/GradeFlagBadge'
 
 const ROLE_OPTIONS: { value: string; label: string }[] = [
@@ -153,7 +154,7 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
           id="mobisoft-upload"
           className="data-source-file-input"
         />
-        <label htmlFor="mobisoft-upload" className="sort-direction-toggle">
+        <label htmlFor="mobisoft-upload" className="btn btn-primary" aria-disabled={busy}>
           {busy && !pending ? 'Checking file...' : 'Choose file'}
         </label>
       </div>
@@ -186,12 +187,12 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
             </div>
           )}
           <div className="data-source-actions">
-            <button className="export-button" onClick={handleApply} disabled={busy || Boolean(preview.already_imported_at)}>
+            <Button variant="primary" onClick={handleApply} disabled={busy || Boolean(preview.already_imported_at)}>
               Import
-            </button>
-            <button className="sort-direction-toggle" onClick={() => setPending(null)} disabled={busy}>
+            </Button>
+            <Button variant="secondary" onClick={() => setPending(null)} disabled={busy}>
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -233,9 +234,9 @@ function RepToName({ rep, onSaved }: { rep: RepInfo; onSaved: () => void }) {
         </select>
       </td>
       <td>
-        <button className="sort-direction-toggle" onClick={handleSave} disabled={busy || !name.trim()}>
+        <Button variant="primary" className="btn-compact" onClick={handleSave} disabled={busy || !name.trim()}>
           Save
-        </button>
+        </Button>
         {error && <div className="dashboard-hint data-source-error">{error}</div>}
       </td>
     </tr>
@@ -284,11 +285,19 @@ function SurveyRow({
       {showChanges && <td>{survey.changes.join('; ')}</td>}
       {decisions.length > 0 && (
         <td>
-          {decisions.map((decision) => (
-            <button key={decision} className="sort-direction-toggle" onClick={() => decide(decision)} disabled={busy}>
-              {decision === 'accept' ? 'Accept' : 'Reject'}
-            </button>
-          ))}
+          <div className="account-actions">
+            {decisions.map((decision) => (
+              <Button
+                key={decision}
+                variant={decision === 'accept' ? 'primary' : 'secondary'}
+                className={`btn-compact${decision === 'reject' ? ' account-deactivate' : ''}`}
+                onClick={() => decide(decision)}
+                disabled={busy}
+              >
+                {decision === 'accept' ? 'Accept' : 'Reject'}
+              </Button>
+            ))}
+          </div>
           {error && <div className="dashboard-hint data-source-error">{error}</div>}
         </td>
       )}
@@ -373,12 +382,14 @@ function HistoryRow({ batch }: { batch: ImportBatchRecord }) {
         </td>
         <td>{batch.calls_added}</td>
         <td>
-          <button className="sort-direction-toggle" onClick={() => toggle('problems')} aria-expanded={open === 'problems'}>
-            {open === 'problems' ? 'Hide' : 'Problem rows'}
-          </button>
-          <button className="sort-direction-toggle" onClick={() => toggle('grades')} aria-expanded={open === 'grades'}>
-            {open === 'grades' ? 'Hide' : 'Grade changes'}
-          </button>
+          <div className="account-actions">
+            <Button variant="secondary" className="btn-compact" onClick={() => toggle('problems')} aria-expanded={open === 'problems'}>
+              {open === 'problems' ? 'Hide' : 'Problem rows'}
+            </Button>
+            <Button variant="secondary" className="btn-compact" onClick={() => toggle('grades')} aria-expanded={open === 'grades'}>
+              {open === 'grades' ? 'Hide' : 'Grade changes'}
+            </Button>
+          </div>
         </td>
       </tr>
       {open && (

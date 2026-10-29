@@ -55,21 +55,25 @@ function RepRow({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
   return (
     <tr className={rep.is_active ? undefined : 'account-row-inactive'}>
       <td>
-        <input type="text" value={name} onChange={(e) => setName(e.target.value)} aria-label={`Name of ${rep.name}`} />
-        {rep.needs_review && <span className="badge badge-review">Needs a name</span>}
+        <div className="rep-name-cell">
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} aria-label={`Name of ${rep.name}`} />
+          {rep.needs_review && <span className="badge badge-review">Needs a name</span>}
+        </div>
       </td>
       <td>
         <RoleSelect value={role} onChange={setRole} label={`Role of ${rep.name}`} />
       </td>
       <td>
-        {rep.agent_code ?? (
+        {rep.agent_code ? (
+          <span className="rep-code">{rep.agent_code}</span>
+        ) : (
           <input
+            className="rep-code-input"
             type="text"
             placeholder="e.g. 0005"
             value={agentCode}
             onChange={(e) => setAgentCode(e.target.value)}
             aria-label={`Agent code for ${rep.name}`}
-            size={6}
           />
         )}
       </td>
@@ -194,24 +198,26 @@ export function RepsView() {
       {reps.length === 0 ? (
         <p className="dashboard-hint">No reps yet.</p>
       ) : (
-        <table className="accounts-management-table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Role</th>
-              <th>Agent code</th>
-              <th>Hire date</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {reps.map((rep) => (
-              // Keyed on the values too, so a reload resets the row's fields.
-              <RepRow key={`${rep.id}-${rep.name}-${rep.role}-${rep.hire_date}-${rep.agent_code}`} rep={rep} onChange={load} />
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table className="accounts-management-table reps-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Agent code</th>
+                <th>Hire date</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reps.map((rep) => (
+                // Keyed on the values too, so a reload resets the row's fields.
+                <RepRow key={`${rep.id}-${rep.name}-${rep.role}-${rep.hire_date}-${rep.agent_code}`} rep={rep} onChange={load} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )
