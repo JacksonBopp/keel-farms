@@ -551,6 +551,20 @@ def test_plans_open_week_creates_then_returns_the_same_plan(plans_client):
     assert plans_client.get(f"/api/plans/{plan['id']}").json()["id"] == plan["id"]
 
 
+def test_plans_review_compares_the_plan_with_logged_visits(plans_client):
+    plan = _open_this_week(plans_client)
+
+    res = plans_client.get(f"/api/plans/{plan['id']}/review")
+
+    assert res.status_code == 200
+    review = res.json()
+    # The fixture's visits end 2026-08-27, before this week starts.
+    assert (review["coverage"], review["data_through"]) == ("none", "2026-08-27")
+    assert review["overall"]["planned"] == 1
+    assert [s["account_name"] for s in review["not_visited"]] == ["Test Account"]
+    assert plans_client.get("/api/plans/9999/review").status_code == 404
+
+
 def test_plans_open_week_rejects_past_and_too_far_ahead_weeks(plans_client):
     assert plans_client.post("/api/plans/week", json={"day": "2026-08-20"}).status_code == 404
     assert plans_client.post("/api/plans/week", json={"day": "2026-09-21"}).status_code == 422

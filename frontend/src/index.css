@@ -1491,6 +1491,60 @@ button.map-legend-item[aria-pressed='false'] {
   color: var(--text);
 }
 
+/* How the week went: the plan against the visits Mobisoft logged. */
+.week-review {
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.week-review h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  color: var(--text-h);
+}
+
+.week-review-headline {
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.week-review-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.week-review-table th,
+.week-review-table td {
+  padding: 4px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.week-review-table thead th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.week-review-missed {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.week-review-missed ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.week-review-pending {
+  margin: 0 0 12px;
+}
+
 /* Prospects on the way: licensed stores a rep could drop in on that day. */
 .route-day-prospects {
   margin: -2px 0 10px;

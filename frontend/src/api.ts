@@ -14,6 +14,7 @@ import type {
   ImportPreview,
   ImportProblemDetail,
   OnTheWayProspect,
+  PlanReview,
   PlanWeek,
   Prospect,
   RepInfo,
@@ -306,6 +307,11 @@ export function fetchWeekSuggestion(day?: string): Promise<WeekSuggestion> {
   const url = new URL(`${plansUrl}/suggestion`)
   if (day) url.searchParams.set('day', day)
   return planRequest<WeekSuggestion>(url.toString(), 'GET')
+}
+
+/** How a plan's week went: its stops against the visits Mobisoft logged. */
+export function fetchPlanReview(planId: number): Promise<PlanReview> {
+  return planRequest<PlanReview>(`${plansUrl}/${planId}/review`, 'GET')
 }
 
 export function addWeekPlanStop(
