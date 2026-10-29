@@ -135,7 +135,7 @@ export function RepPerformanceView() {
       </p>
 
       <div className="filters">
-        <select value={lookbackDays} onChange={(e) => setLookbackDays(Number(e.target.value))}>
+        <select value={lookbackDays} onChange={(e) => setLookbackDays(Number(e.target.value))} aria-label="Lookback period">
           {TIME_WINDOW_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchChatSummary, fetchReps } from '../api'
 import { ChatSummary } from './ChatSummary'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('../api')
 
@@ -20,6 +21,7 @@ describe('ChatSummary', () => {
     ])
     render(<ChatSummary />)
     expect(await screen.findByRole('option', { name: 'Rep A' })).toBeInTheDocument()
+    await expectNoA11yViolations()
   })
 
   it('asks a question and renders the answer', async () => {

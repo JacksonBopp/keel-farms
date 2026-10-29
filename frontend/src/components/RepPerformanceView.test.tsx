@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchRepPerformance } from '../api'
 import type { RepPerformance } from '../types'
 import { RepPerformanceView } from './RepPerformanceView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('../api')
 
@@ -37,6 +38,7 @@ describe('RepPerformanceView', () => {
     expect(screen.getByText('$130')).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: /new pods/i })).toBeInTheDocument()
     expect(screen.getByText('3')).toBeInTheDocument()
+    await expectNoA11yViolations()
   })
 
   it('shows an error message when the fetch fails', async () => {

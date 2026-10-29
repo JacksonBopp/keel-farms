@@ -576,9 +576,8 @@ export function WeekPlanView() {
           variant="ghost"
           onClick={() => prevWeek && loadWeek(prevWeek.week_start)}
           disabled={!prevWeek || loading || busy}
-          aria-label="Previous week"
         >
-          ← Prev
+          <span aria-hidden="true">←</span> Previous
         </Button>
         <div className="week-picker-label">
           {plan ? (
@@ -601,9 +600,8 @@ export function WeekPlanView() {
           variant="ghost"
           onClick={() => nextWeek && loadWeek(nextWeek.week_start)}
           disabled={!nextWeek || loading || busy}
-          aria-label="Next week"
         >
-          Next →
+          Next <span aria-hidden="true">→</span>
         </Button>
         {plan && !plan.is_current && (
           <Button variant="secondary" onClick={() => loadWeek()} disabled={loading || busy}>

@@ -12,6 +12,7 @@ import {
 } from '../api'
 import type { DataSource, RouteImportFormatReport } from '../types'
 import { DataSourcesView } from './DataSourcesView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('../api')
 
@@ -63,6 +64,7 @@ describe('DataSourcesView', () => {
     render(<DataSourcesView />)
     expect(await screen.findByText('Florida ABT Feed')).toBeInTheDocument()
     expect(screen.getByText('Florida ABT Public License Feed', { selector: '.route-stop-city' })).toBeInTheDocument()
+    await expectNoA11yViolations()
   })
 
   it('shows an error message when the fetch fails', async () => {
