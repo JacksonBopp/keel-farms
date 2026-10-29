@@ -21,7 +21,6 @@ import type {
   RepPerformance,
   RouteImportFormatReport,
   RouteImportResult,
-  RoutesByRep,
   SurveyDecision,
   SurveyReviewItem,
   WeekPlan,
@@ -49,18 +48,6 @@ export async function fetchAccountRecommendations(
   const res = await fetch(url)
   if (!res.ok) {
     throw new Error(`Failed to load recommendations (${res.status})`)
-  }
-  return res.json()
-}
-
-export async function fetchRoutes(planningDays?: number): Promise<RoutesByRep> {
-  const url = new URL(`${API_BASE_URL}/api/routes`)
-  if (planningDays) {
-    url.searchParams.set('planning_days', String(planningDays))
-  }
-  const res = await fetch(url)
-  if (!res.ok) {
-    throw new Error(`Failed to load routes (${res.status})`)
   }
   return res.json()
 }
