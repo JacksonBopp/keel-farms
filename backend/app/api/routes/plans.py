@@ -24,6 +24,7 @@ from app.services.manager_control import (
     suggest_week,
     update_stop,
 )
+from app.services.plan_review import review_plan
 
 router = APIRouter()
 
@@ -116,6 +117,17 @@ def get_route_plan(plan_id: int, db: Session = Depends(get_db)) -> dict:
     except PlanNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     return serialize_plan(db, plan)
+
+
+@router.get("/plans/{plan_id}/review")
+def get_route_plan_review(plan_id: int, db: Session = Depends(get_db)) -> dict:
+    """How the plan's week went: planned stops against the visits Mobisoft
+    logged (plan_review)."""
+    try:
+        plan = get_plan(db, plan_id)
+    except PlanNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    return review_plan(db, plan)
 
 
 @router.post("/plans/{plan_id}/stops")
