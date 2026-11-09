@@ -31,6 +31,7 @@ from sqlalchemy import select
 
 from app.core.access import is_local_database
 from app.core.config import settings
+from app.db import migrations
 from app.db.base import Base, SessionLocal, engine
 from app.db.import_mobisoft import IMPORT_SOURCE, MOBISOFT_CSV, import_data
 from app.db.import_prospects import LICENSE_CSV, ZCTA_TXT, import_prospects
@@ -201,6 +202,9 @@ def rebuild(confirm: bool = True) -> None:
 
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    # Built from the models, so it is already at the latest migration.
+    with engine.begin() as connection:
+        migrations.stamp(connection)
     restore_reps(reps)
 
     print("\n== Mobisoft visits")

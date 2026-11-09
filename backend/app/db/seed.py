@@ -18,6 +18,7 @@ from datetime import date, timedelta
 from sqlalchemy.orm import Session
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON, HOME_BASE_RADIUS_MILES
+from app.db import migrations
 from app.db.base import Base, engine
 from app.db.models import Account, AccountType, Prospect, Rep, RepRole, Visit
 
@@ -233,6 +234,8 @@ def seed() -> None:
     with engine.begin() as connection:
         Base.metadata.drop_all(bind=connection)
         Base.metadata.create_all(bind=connection)
+        # Built from the models, so it is already at the latest migration.
+        migrations.stamp(connection)
 
         db = Session(bind=connection, autoflush=False)
         reps = [Rep(name=r["name"], role=r["role"], hire_date=r["hire_date"]) for r in REPS]

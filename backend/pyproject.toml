@@ -5,6 +5,10 @@ line-length = 100
 # B008: FastAPI's Depends()-in-default-argument is the idiomatic pattern, not a bug.
 ignore = ["B008"]
 
+[tool.ruff.lint.isort]
+# backend/alembic/ holds the migrations; the import is the installed package.
+known-third-party = ["alembic"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 
