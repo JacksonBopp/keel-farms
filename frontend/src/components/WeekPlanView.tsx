@@ -1137,6 +1137,10 @@ function PlanStopActions({
   onMoveToDay: (stop: PlanStop, dayDate: string) => void
   onRemove: (stop: PlanStop) => void
 }) {
+  // A locked stop stays put until it's unlocked -- the backend refuses to
+  // move or remove it, so those controls are greyed out here and only
+  // Unlock stays active.
+  const lockedTitle = stop.locked ? 'Locked -- unlock to move or remove' : undefined
   return (
     <div className="plan-stop-actions">
       <Button variant="ghost" className="btn-compact" onClick={() => onToggleLock(stop)} disabled={busy}>
@@ -1146,7 +1150,8 @@ function PlanStopActions({
         variant="ghost"
         className="btn-compact"
         onClick={() => onMove(stop, -1)}
-        disabled={busy || isFirst}
+        disabled={busy || isFirst || stop.locked}
+        title={lockedTitle}
         aria-label={`Move ${stop.account_name} up`}
       >
         <Icon name="chevron-up" /> Up
@@ -1155,7 +1160,8 @@ function PlanStopActions({
         variant="ghost"
         className="btn-compact"
         onClick={() => onMove(stop, 1)}
-        disabled={busy || isLast}
+        disabled={busy || isLast || stop.locked}
+        title={lockedTitle}
         aria-label={`Move ${stop.account_name} down`}
       >
         <Icon name="chevron-down" /> Down
@@ -1164,7 +1170,8 @@ function PlanStopActions({
         className="plan-stop-day-select"
         value=""
         onChange={(e) => e.target.value && onMoveToDay(stop, e.target.value)}
-        disabled={busy}
+        disabled={busy || stop.locked}
+        title={lockedTitle}
         aria-label={`Move ${stop.account_name} to another day`}
       >
         <option value="">Move to...</option>
@@ -1178,7 +1185,8 @@ function PlanStopActions({
         className="btn-compact"
         confirmLabel="Confirm remove?"
         onConfirm={() => onRemove(stop)}
-        disabled={busy}
+        disabled={busy || stop.locked}
+        title={lockedTitle}
         aria-label={`Remove ${stop.account_name}`}
       >
         <Icon name="x" /> Remove

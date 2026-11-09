@@ -379,6 +379,13 @@
   cursor: default;
 }
 
+/* A <label> styled as a button (the file picker) can't be :disabled. */
+.btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
+
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
@@ -1215,8 +1222,128 @@ th.sortable:hover {
   padding-left: 18px;
 }
 
-.account-row-inactive {
+/* Faded, except the Actions cell so "Reactivate" stays fully legible. */
+.account-row-inactive td:not(.account-actions-cell) {
   opacity: 0.55;
+}
+
+/* Reps table: the row's fields look like the app's other inputs instead of
+   browser defaults, sized so every column fits without sideways scrolling. */
+.reps-table td {
+  padding: 10px;
+  vertical-align: middle;
+}
+
+.reps-table input,
+.reps-table select {
+  font: inherit;
+  font-size: 13px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-h);
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.reps-table input:hover:not(:disabled),
+.reps-table select:hover:not(:disabled) {
+  border-color: var(--accent-border);
+}
+
+.reps-table input:focus-visible,
+.reps-table select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.reps-table input::placeholder {
+  color: var(--text);
+  opacity: 0.55;
+}
+
+.reps-table input[type='text'] {
+  width: 100%;
+  min-width: 140px;
+}
+
+.reps-table .rep-code-input {
+  width: 96px;
+  min-width: 0;
+}
+
+.reps-table input[type='date'] {
+  min-width: 140px;
+}
+
+.rep-name-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rep-code {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text-h);
+}
+
+/* The pinned-grade picker is built like a secondary .btn-compact (same
+   border, radius, type and hover) so it sits in line with the row's buttons. */
+.grade-select {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-h);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.grade-select:hover:not(:disabled) {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.grade-select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.grade-select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.grade-select option {
+  font-weight: 400;
+}
+
+/* Manage Accounts row actions: Deactivate/Reactivate + History. */
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.account-actions-cell {
+  white-space: nowrap;
+}
+
+/* Plain buttons like the rest of the app; red shows only when you're about
+   to deactivate. */
+.btn.account-deactivate:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.08);
+  border-color: rgba(220, 38, 38, 0.4);
+  color: #dc2626;
 }
 
 /* Visually hidden but still keyboard/screen-reader accessible -- the
@@ -1607,6 +1734,13 @@ button.map-legend-item[aria-pressed='false'] {
 
 .plan-stop-day-select:hover:not(:disabled) {
   border-color: var(--accent-border);
+}
+
+/* Same dimming as a disabled .btn, so a locked stop's controls read as one
+   greyed-out group. */
+.plan-stop-day-select:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* The day picker beside the account list only needs room for a day name. */

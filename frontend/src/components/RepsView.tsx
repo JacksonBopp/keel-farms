@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createRep, fetchReps, updateRep } from '../api'
 import type { RepInfo } from '../types'
+import { Button } from './ui/Button'
 
 const ROLE_OPTIONS: { value: string; label: string }[] = [
   { value: '', label: 'Unknown' },
@@ -54,21 +55,25 @@ function RepRow({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
   return (
     <tr className={rep.is_active ? undefined : 'account-row-inactive'}>
       <td>
-        <input type="text" value={name} onChange={(e) => setName(e.target.value)} aria-label={`Name of ${rep.name}`} />
-        {rep.needs_review && <span className="badge badge-review">Needs a name</span>}
+        <div className="rep-name-cell">
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} aria-label={`Name of ${rep.name}`} />
+          {rep.needs_review && <span className="badge badge-review">Needs a name</span>}
+        </div>
       </td>
       <td>
         <RoleSelect value={role} onChange={setRole} label={`Role of ${rep.name}`} />
       </td>
       <td>
-        {rep.agent_code ?? (
+        {rep.agent_code ? (
+          <span className="rep-code">{rep.agent_code}</span>
+        ) : (
           <input
+            className="rep-code-input"
             type="text"
             placeholder="e.g. 0005"
             value={agentCode}
             onChange={(e) => setAgentCode(e.target.value)}
             aria-label={`Agent code for ${rep.name}`}
-            size={6}
           />
         )}
       </td>
@@ -80,13 +85,25 @@ function RepRow({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
           {rep.is_active ? 'Active' : 'Left'}
         </span>
       </td>
-      <td>
-        <button className="sort-direction-toggle" onClick={() => save(changes)} disabled={busy || !dirty || !name.trim()}>
-          Save
-        </button>
-        <button className="sort-direction-toggle" onClick={() => save({ is_active: !rep.is_active })} disabled={busy}>
-          {rep.is_active ? 'Mark as left' : 'Mark as active'}
-        </button>
+      <td className="account-actions-cell">
+        <div className="account-actions">
+          <Button
+            variant="primary"
+            className="btn-compact"
+            onClick={() => save(changes)}
+            disabled={busy || !dirty || !name.trim()}
+          >
+            Save
+          </Button>
+          <Button
+            variant="secondary"
+            className={`btn-compact${rep.is_active ? ' account-deactivate' : ''}`}
+            onClick={() => save({ is_active: !rep.is_active })}
+            disabled={busy}
+          >
+            {rep.is_active ? 'Mark as left' : 'Mark as active'}
+          </Button>
+        </div>
         {error && <div className="dashboard-hint data-source-error">{error}</div>}
       </td>
     </tr>
@@ -171,9 +188,9 @@ export function RepsView() {
           aria-label="Agent code of the new rep"
         />
         <input type="date" value={newHireDate} onChange={(e) => setNewHireDate(e.target.value)} aria-label="Hire date of the new rep" />
-        <button className="export-button" onClick={handleAdd} disabled={adding || !newName.trim()}>
+        <Button variant="primary" className="export-button" onClick={handleAdd} disabled={adding || !newName.trim()}>
           Add rep
-        </button>
+        </Button>
       </div>
 
       {error && <div className="dashboard-hint data-source-error">{error}</div>}
@@ -181,24 +198,26 @@ export function RepsView() {
       {reps.length === 0 ? (
         <p className="dashboard-hint">No reps yet.</p>
       ) : (
-        <table className="accounts-management-table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Role</th>
-              <th>Agent code</th>
-              <th>Hire date</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {reps.map((rep) => (
-              // Keyed on the values too, so a reload resets the row's fields.
-              <RepRow key={`${rep.id}-${rep.name}-${rep.role}-${rep.hire_date}-${rep.agent_code}`} rep={rep} onChange={load} />
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table className="accounts-management-table reps-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Agent code</th>
+                <th>Hire date</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reps.map((rep) => (
+                // Keyed on the values too, so a reload resets the row's fields.
+                <RepRow key={`${rep.id}-${rep.name}-${rep.role}-${rep.hire_date}-${rep.agent_code}`} rep={rep} onChange={load} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

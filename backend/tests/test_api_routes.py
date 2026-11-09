@@ -603,6 +603,12 @@ def test_plans_full_lifecycle(plans_client):
     assert lock_res.status_code == 200
     assert lock_res.json()["routes"]["Test Rep"][0]["locked"] is True
 
+    # A locked stop can't be moved or removed until it's unlocked.
+    locked_delete = plans_client.delete(f"{url}/stops/{stop['stop_id']}")
+    assert locked_delete.status_code == 409
+    assert "unlock it" in locked_delete.json()["detail"]
+    assert plans_client.patch(f"{url}/stops/{stop['stop_id']}", json={"position": 2}).status_code == 409
+
     assert plans_client.post(f"{url}/reoptimize").status_code == 200
 
     approve_res = plans_client.post(f"{url}/approve")

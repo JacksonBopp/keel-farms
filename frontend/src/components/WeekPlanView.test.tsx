@@ -462,6 +462,10 @@ describe('WeekPlanView', () => {
 
       expect(mockedUpdateStop).toHaveBeenCalledWith(1, 10, { locked: true })
       expect(await screen.findByText('Locked:')).toBeInTheDocument()
+      // A locked stop can't be moved or removed until it's unlocked.
+      expect(screen.getByRole('button', { name: /remove alpha vineyard/i })).toBeDisabled()
+      expect(screen.getByRole('combobox', { name: /move alpha vineyard to another day/i })).toBeDisabled()
+      expect(screen.getByRole('button', { name: /^unlock$/i })).toBeEnabled()
     })
 
     it('moves a stop down one position', async () => {
