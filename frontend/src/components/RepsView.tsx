@@ -188,9 +188,9 @@ export function RepsView() {
           aria-label="Agent code of the new rep"
         />
         <input type="date" value={newHireDate} onChange={(e) => setNewHireDate(e.target.value)} aria-label="Hire date of the new rep" />
-        <button className="export-button" onClick={handleAdd} disabled={adding || !newName.trim()}>
+        <Button variant="primary" className="export-button" onClick={handleAdd} disabled={adding || !newName.trim()}>
           Add rep
-        </button>
+        </Button>
       </div>
 
       {error && <div className="dashboard-hint data-source-error">{error}</div>}

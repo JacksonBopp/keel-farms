@@ -9,6 +9,7 @@ import {
   uploadDataSourceCsv,
 } from '../api'
 import type { DataSource, DataSourceKind, RouteImportChangeSummary } from '../types'
+import { Button } from './ui/Button'
 
 const KIND_LABELS: Record<DataSourceKind, string> = {
   florida_abt: 'Florida ABT Public License Feed',
@@ -215,13 +216,17 @@ function SourceRow({
               id={`csv-upload-${source.id}`}
               className="data-source-file-input"
             />
-            <label htmlFor={`csv-upload-${source.id}`} className="sort-direction-toggle">
+            <label
+              htmlFor={`csv-upload-${source.id}`}
+              className={`btn ${source.has_uploaded_file ? 'btn-secondary' : 'btn-primary'}`}
+              aria-disabled={busy}
+            >
               {source.has_uploaded_file ? 'Replace file' : 'Choose file'}
             </label>
           </>
         )}
-        <button
-          className="sort-direction-toggle"
+        <Button
+          variant={source.last_refresh_status === 'review_required' ? 'primary' : 'secondary'}
           onClick={() => handleRefresh(source.last_refresh_status === 'review_required')}
           disabled={
             busy || !source.enabled || (source.kind === 'csv_upload' && !source.has_uploaded_file)
@@ -232,13 +237,13 @@ function SourceRow({
             : source.upload_type === 'route_sheet'
               ? 'Review import'
               : 'Refresh now'}
-        </button>
-        <button className="sort-direction-toggle" onClick={handleToggleEnabled} disabled={busy}>
+        </Button>
+        <Button variant="secondary" onClick={handleToggleEnabled} disabled={busy}>
           {source.enabled ? 'Disable' : 'Enable'}
-        </button>
-        <button className="sort-direction-toggle" onClick={handleRemove} disabled={busy}>
+        </Button>
+        <Button variant="secondary" className="account-deactivate" onClick={handleRemove} disabled={busy}>
           Remove
-        </button>
+        </Button>
       </div>
       {pendingRoute && (
         <div className="dashboard-hint">
@@ -279,9 +284,9 @@ function SourceRow({
           <ul>
             {pendingRoute.issues.map((issue) => <li key={issue}>{issue}</li>)}
           </ul>
-          <button className="export-button" onClick={approveRouteImport} disabled={busy}>
+          <Button variant="primary" onClick={approveRouteImport} disabled={busy}>
             Approve and import
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -354,9 +359,9 @@ export function DataSourcesView() {
           <option value="florida_abt">{KIND_LABELS.florida_abt}</option>
           <option value="csv_upload">{KIND_LABELS.csv_upload}</option>
         </select>
-        <button className="export-button" onClick={handleAdd} disabled={adding || !newName.trim()}>
+        <Button variant="primary" className="export-button" onClick={handleAdd} disabled={adding || !newName.trim()}>
           Add source
-        </button>
+        </Button>
       </div>
 
       {sources.length === 0 ? (

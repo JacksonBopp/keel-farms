@@ -269,13 +269,14 @@ export function AccountsManagementView() {
             </option>
           ))}
         </select>
-        <button
+        <Button
+          variant="primary"
           className="export-button"
           onClick={handleAdd}
           disabled={adding || !newName.trim() || !newCity.trim() || newRepId === ''}
         >
           Add account
-        </button>
+        </Button>
       </div>
 
       {error && <div className="dashboard-hint data-source-error">{error}</div>}
