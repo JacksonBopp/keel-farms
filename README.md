@@ -39,12 +39,10 @@ patterns) -- it is not real Keel Farms data. See
 [docs/requirements.md](docs/requirements.md#discovery-findings-kickoff-meeting-2026-09-03)
 for why we're developing against synthetic data.
 
-**There are no database migrations in this prototype.** If you already have
-a running local Postgres from before and pull changes that touch
-`app/db/models.py`, you'll hit `relation "..." does not exist` errors until
-you re-run `python -m app.db.seed` -- it drops and recreates every table,
-so this is expected, not a bug (and fine, since it's all synthetic data
-anyway).
+If you pull changes that touch `app/db/models.py`, bring your database up to
+date with `python -m alembic upgrade head` (see [Database](#database)), or
+re-run `python -m app.db.seed`, which drops and recreates every table with
+synthetic data.
 
 ### Frontend
 
@@ -66,10 +64,23 @@ provided via Docker:
 docker compose up -d
 ```
 
-There are no migrations: every table can be recreated, so after a model
-change just rebuild.
+**Schema changes are Alembic migrations** (`backend/alembic/`), so a database
+holding real plans and manager settings is upgraded in place instead of
+rebuilt:
 
-- **Synthetic data:** `python -m app.db.seed` drops and recreates the tables.
+- **Bring a database up to date:** `python -m alembic upgrade head` (from
+  `backend/`). A new real-data database starts this way too.
+- **Changing a model:** after editing `app/db/models.py`, run
+  `python -m alembic revision --autogenerate -m "what changed"`, read the
+  generated file in `alembic/versions/`, and commit it with the model change.
+  `tests/test_migrations.py` fails if the models and migrations disagree.
+- **A database made before migrations existed** (built by `create_all`):
+  run `python -m alembic stamp 0001` once, then `upgrade head`.
+
+To start over instead:
+
+- **Synthetic data:** `python -m app.db.seed` drops and recreates the tables
+  (and marks them as current, so a later upgrade only runs newer migrations).
 - **Real data** (only if you have the raw exports in `backend/data/raw/`,
   which are never committed):
 

@@ -1,8 +1,10 @@
 import pytest
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.db import seed
+from app.db import migrations, seed
 from app.db.models import Account, Prospect, Rep, Visit
 
 
@@ -32,6 +34,10 @@ def test_seed_builds_the_synthetic_demo_database(monkeypatch, tmp_path):
         assert db.query(Account).filter(Account.quickbooks_name.isnot(None)).count() == 0
     finally:
         db.close()
+    # Stamped at the latest migration, so a later upgrade has nothing to redo.
+    with engine.connect() as connection:
+        current = MigrationContext.configure(connection).get_current_revision()
+    assert current == ScriptDirectory.from_config(migrations._config(None)).get_current_head()
 
 
 def test_a_seed_that_fails_partway_leaves_the_old_data(monkeypatch, tmp_path):
