@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRep, fetchReps, updateRep } from '../api'
 import type { RepInfo } from '../types'
 import { RepsView } from './RepsView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('../api')
 
@@ -51,6 +52,7 @@ describe('RepsView', () => {
     // Only a rep without a code gets a field to set one.
     expect(screen.getByLabelText('Agent code for Dana')).toBeInTheDocument()
     expect(screen.queryByLabelText('Agent code for Carlos')).not.toBeInTheDocument()
+    await expectNoA11yViolations()
   })
 
   it('names a rep from a new agent code, sending only what changed', async () => {

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAccount, fetchAccountRecords, fetchGradeHistory, fetchReps, setAccountStatus, updateAccountOverride } from '../api'
 import type { AccountRecord, GradeHistoryEntry, RepInfo } from '../types'
 import { AccountsManagementView } from './AccountsManagementView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('../api')
 
@@ -74,6 +75,7 @@ describe('AccountsManagementView', () => {
     expect(screen.getByText('Closed Store')).toBeInTheDocument()
     expect(screen.getAllByText('Active')).toHaveLength(1)
     expect(screen.getAllByText('Inactive')).toHaveLength(1)
+    await expectNoA11yViolations()
   })
 
   it("shows the sponsor sheet's grade with its date, next to the computed grade", async () => {

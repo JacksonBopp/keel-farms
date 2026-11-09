@@ -3,6 +3,7 @@ import {
   addWeekPlanStop,
   approveWeekPlan,
   fetchAccountRecommendations,
+  fetchPlanReview,
   fetchPlanWeeks,
   fetchProspectsOnTheWay,
   fetchReps,
@@ -29,6 +30,7 @@ import type {
   AccountRecommendation,
   OnTheWayProspect,
   PlanDay,
+  PlanReview,
   PlanStop,
   PlanTotals,
   PlanWeek,
@@ -356,6 +358,8 @@ export function WeekPlanView() {
   const [onTheWay, setOnTheWay] = useState<{ source: DisplayRoute; byDay: Record<string, OnTheWayProspect[]> } | null>(
     null,
   )
+  // How the week went, for the plan (id and version) it was loaded for.
+  const [review, setReview] = useState<{ planKey: string; data: PlanReview } | null>(null)
   const [findingProspects, setFindingProspects] = useState(false)
   const [prospectsError, setProspectsError] = useState<string | null>(null)
   // Ignores responses from a week the user has already clicked away from.
@@ -502,6 +506,24 @@ export function WeekPlanView() {
 
   const prospectsByDay = onTheWay && onTheWay.source === display ? onTheWay.byDay : null
 
+  // A week that has started can be checked against what Mobisoft logged.
+  const reviewKey = plan && view === 'plan' && (plan.is_current || plan.is_past) ? `${plan.id}@${plan.updated_at}` : null
+  const reviewPlanId = plan?.id
+  useEffect(() => {
+    if (!reviewKey || reviewPlanId === undefined) return
+    let cancelled = false
+    fetchPlanReview(reviewPlanId)
+      .then((data) => {
+        if (!cancelled) setReview({ planKey: reviewKey, data })
+      })
+      // The review is extra information; the plan itself still works without it.
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [reviewKey, reviewPlanId])
+  const weekReview = review && review.planKey === reviewKey ? review.data : null
+
   async function findProspectsOnTheWay() {
     if (!display) return
     const source = display
@@ -554,9 +576,8 @@ export function WeekPlanView() {
           variant="ghost"
           onClick={() => prevWeek && loadWeek(prevWeek.week_start)}
           disabled={!prevWeek || loading || busy}
-          aria-label="Previous week"
         >
-          ← Prev
+          <span aria-hidden="true">←</span> Previous
         </Button>
         <div className="week-picker-label">
           {plan ? (
@@ -579,9 +600,8 @@ export function WeekPlanView() {
           variant="ghost"
           onClick={() => nextWeek && loadWeek(nextWeek.week_start)}
           disabled={!nextWeek || loading || busy}
-          aria-label="Next week"
         >
-          Next →
+          Next <span aria-hidden="true">→</span>
         </Button>
         {plan && !plan.is_current && (
           <Button variant="secondary" onClick={() => loadWeek()} disabled={loading || busy}>
@@ -751,6 +771,7 @@ export function WeekPlanView() {
                   <ul>
                     {plan.newly_due.map((a) => (
                       <li key={a.account_id}>
+                        {a.skipped_last_week && <span className="plan-badge plan-badge-warn">Skipped last week</span>}{' '}
                         <strong>{a.account_name}</strong> ({a.city}, {a.rep_name}) -- {a.reason}
                         {isEditing && (
                           <Button
@@ -769,6 +790,8 @@ export function WeekPlanView() {
               )}
             </div>
           )}
+
+          {weekReview && <WeekReview review={weekReview} isPast={plan.is_past} />}
 
           {repNames.length === 0 && <EmptyState icon="route" title="No stops are due this week." />}
 
@@ -988,6 +1011,85 @@ function SendDayToRep({
         />
       )}
     </div>
+  )
+}
+
+function percent(share: number | null): string {
+  return share === null ? '--' : `${Math.round(share * 100)}%`
+}
+
+// The plan against the visits Mobisoft logged for the week. Stops are only
+// called skipped once the imported data covers the whole week.
+function WeekReview({ review, isPast }: { review: PlanReview; isPast: boolean }) {
+  const through = review.data_through ? formatDay(review.data_through) : null
+  if (review.coverage === 'none') {
+    return (
+      <p className="dashboard-hint week-review-pending">
+        How the week went: no Mobisoft visits imported for this week yet
+        {through ? ` (the data runs through ${through})` : ''}.
+      </p>
+    )
+  }
+  const complete = review.coverage === 'complete'
+  const missedLabel = complete ? 'Skipped' : 'Not visited yet'
+  return (
+    <section className="week-review" aria-label="How the week went">
+      <h3>
+        How the week went{' '}
+        <span className="week-review-headline">
+          {review.overall.visited} of {review.overall.planned} planned stops visited ({percent(review.overall.completion)})
+        </span>
+      </h3>
+      {!complete && (
+        <p className="dashboard-hint">
+          The Mobisoft data runs through {through}, so later visits aren't counted yet.
+        </p>
+      )}
+      <table className="week-review-table">
+        <thead>
+          <tr>
+            <th scope="col">Rep</th>
+            <th scope="col">Visited</th>
+            <th scope="col">{missedLabel}</th>
+            <th scope="col">Off-plan visits</th>
+            <th scope="col">Zero-sale visits</th>
+            <th scope="col">Sales logged</th>
+          </tr>
+        </thead>
+        <tbody>
+          {review.by_rep.map((r) => (
+            <tr key={r.rep_name}>
+              <th scope="row">{r.rep_name}</th>
+              <td>
+                {r.visited} of {r.planned} ({percent(r.completion)})
+              </td>
+              <td>{r.not_visited}</td>
+              <td title={r.off_plan_accounts.join(', ')}>{r.off_plan_visits}</td>
+              <td>
+                {r.zero_sale_visits} of {r.visits_logged}
+              </td>
+              <td>{formatMoney(r.sales_logged)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {review.not_visited.length > 0 && (
+        <details className="week-review-missed">
+          <summary>
+            {missedLabel} ({review.not_visited.length})
+            {complete && !isPast && ' -- these are carried into next week'}
+          </summary>
+          <ul>
+            {review.not_visited.map((s) => (
+              <li key={s.account_id}>
+                <strong>{s.account_name}</strong> ({s.city}, {s.rep_name}
+                {s.day_label ? `, ${s.day_label}` : ''})
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   )
 }
 

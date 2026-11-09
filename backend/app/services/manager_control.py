@@ -31,6 +31,7 @@ from app.services.distance import (
     haversine_miles,
     is_osrm_available,
 )
+from app.services.plan_review import skipped_accounts
 from app.services.recommendation import recommend_daily_assignments
 from app.services.rep_schedule import DEFAULT_SCHEDULE, rep_schedules
 from app.services.routing import (
@@ -821,6 +822,18 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
         _build(None)
 
     in_plan = {s.account_id for s in plan.stops}
+    # Planned last week but not visited (once the data covers that week):
+    # these lead the list, so a skipped stop is carried into this week.
+    skipped = (
+        set()
+        if is_past
+        else skipped_accounts(
+            db,
+            db.execute(
+                select(RoutePlan).where(RoutePlan.week_start == plan.week_start - timedelta(days=DAYS_IN_WEEK))
+            ).scalar_one_or_none(),
+        )
+    )
     newly_due = (
         []
         if is_past
@@ -833,11 +846,12 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                     "rep_name": due["rep_name"],
                     "due_date": due["due_date"].isoformat(),
                     "reason": due["reason"],
+                    "skipped_last_week": account_id in skipped,
                 }
                 for account_id, due in due_by_account.items()
                 if account_id not in in_plan and due["due_date"] <= week_end
             ),
-            key=lambda d: (d["due_date"], d["account_name"]),
+            key=lambda d: (not d["skipped_last_week"], d["due_date"], d["account_name"]),
         )
     )
 
@@ -848,9 +862,6 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
         "week_start": plan.week_start.isoformat(),
         "week_end": week_end.isoformat(),
         "as_of": plan.as_of.isoformat(),
-        # Always one week now. Kept only so the current Plan tab keeps
-        # working until the single Routes page replaces it.
-        "planning_days": DAYS_IN_WEEK,
         "status": plan.status.value,
         "is_current": plan.week_start == current_week,
         "is_past": is_past,

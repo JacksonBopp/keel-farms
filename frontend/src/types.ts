@@ -74,15 +74,14 @@ export type RoutePlanByRep = Record<string, RoutePlanStop[]>
 export type RoutePlanDetail = {
   id: number
   as_of: string
-  planning_days: number
   status: PlanStatus
   created_at: string
   approved_at: string | null
   routes: RoutePlanByRep
 }
 
-// The full weekly plan the backend returns (manager_control.serialize_plan).
-// RoutePlanStop/RoutePlanDetail above are the subset the old Plan tab reads.
+// The full weekly plan the backend returns (manager_control.serialize_plan),
+// built on the stop and plan fields above.
 export type PlanStop = RoutePlanStop & {
   // Drivers work from a daily route: each stop belongs to one day of the
   // week. `day` numbers the rep's days 1, 2, 3...; `day_stop_order` is the
@@ -139,6 +138,39 @@ export type NewlyDueAccount = {
   rep_name: string
   due_date: string
   reason: string
+  // Planned last week but not visited (once the data covers that week).
+  // Optional so older responses and fixtures still type-check.
+  skipped_last_week?: boolean
+}
+
+// How a plan's week went (backend app/services/plan_review.py).
+export type RepWeekReview = {
+  rep_name: string
+  planned: number
+  visited: number
+  not_visited: number
+  // Share of planned stops visited, 0-1; null with nothing planned.
+  completion: number | null
+  off_plan_visits: number
+  off_plan_accounts: string[]
+  visits_logged: number
+  zero_sale_visits: number
+  sales_logged: number
+}
+
+export type PlanReview = {
+  plan_id: number
+  week_start: string
+  week_end: string
+  status: string
+  // The last day the imported Mobisoft visits reach.
+  data_through: string | null
+  // none: no visits imported for the week yet; partial: the data ends
+  // mid-week; complete: it covers the whole week.
+  coverage: 'none' | 'partial' | 'complete'
+  by_rep: RepWeekReview[]
+  overall: { planned: number; visited: number; completion: number | null; off_plan_visits: number; sales_logged: number }
+  not_visited: { account_id: number; account_name: string; city: string; rep_name: string; day_label: string | null }[]
 }
 
 export type WeekPlan = Omit<RoutePlanDetail, 'routes'> & {

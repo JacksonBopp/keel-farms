@@ -10,6 +10,7 @@ Thumbs.db
 .venv/
 __pycache__/
 *.pyc
+.coverage
 
 # Local SQLite dev database (used when Postgres/Docker isn't available)
 *.db

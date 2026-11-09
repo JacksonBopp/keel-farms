@@ -183,7 +183,7 @@ export function ProspectsView() {
             setVisibleCount(PAGE_SIZE)
           }}
         />
-        <select value={tierFilter} onChange={(e) => setTierFilter(e.target.value)}>
+        <select value={tierFilter} onChange={(e) => setTierFilter(e.target.value)} aria-label="Filter by tier">
           <option value="all">All Tiers</option>
           {TIER_ORDER.map((tier) => (
             <option key={tier} value={tier}>
@@ -191,7 +191,7 @@ export function ProspectsView() {
             </option>
           ))}
         </select>
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="Filter by business type">
           <option value="all">All Types</option>
           {accountTypes.map((type) => (
             <option key={type} value={type}>

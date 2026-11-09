@@ -5,6 +5,7 @@ import {
   addWeekPlanStop,
   approveWeekPlan,
   fetchAccountRecommendations,
+  fetchPlanReview,
   fetchPlanWeeks,
   fetchProspectsOnTheWay,
   fetchReps,
@@ -19,8 +20,18 @@ import {
 } from '../api'
 import { downloadCsv } from '../csv'
 import { leafletMock } from '../test/leafletMock'
-import type { OnTheWayProspect, PlanDay, PlanStop, PlanWeek, SuggestedStop, WeekPlan, WeekSuggestion } from '../types'
+import type {
+  OnTheWayProspect,
+  PlanDay,
+  PlanReview,
+  PlanStop,
+  PlanWeek,
+  SuggestedStop,
+  WeekPlan,
+  WeekSuggestion,
+} from '../types'
 import { WeekPlanView } from './WeekPlanView'
+import { expectNoA11yViolations } from '../test/axe'
 
 vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
 vi.mock('../api')
@@ -41,6 +52,22 @@ const mockedReoptimize = vi.mocked(reoptimizeWeekPlan)
 const mockedReset = vi.mocked(resetWeekPlan)
 const mockedDownloadCsv = vi.mocked(downloadCsv)
 const mockedOnTheWay = vi.mocked(fetchProspectsOnTheWay)
+const mockedReview = vi.mocked(fetchPlanReview)
+
+function planReview(overrides: Partial<PlanReview> = {}): PlanReview {
+  return {
+    plan_id: 1,
+    week_start: '2026-10-05',
+    week_end: '2026-10-11',
+    status: 'approved',
+    data_through: '2026-10-02',
+    coverage: 'none',
+    by_rep: [],
+    overall: { planned: 0, visited: 0, completion: null, off_plan_visits: 0, sales_logged: 0 },
+    not_visited: [],
+    ...overrides,
+  }
+}
 
 function stop(overrides: Partial<PlanStop>): PlanStop {
   return {
@@ -124,7 +151,6 @@ function weekPlan(overrides: Partial<WeekPlan> = {}): WeekPlan {
     week_start: '2026-10-05',
     week_end: '2026-10-11',
     as_of: '2026-10-05',
-    planning_days: 7,
     status: 'draft',
     is_current: true,
     is_past: false,
@@ -184,6 +210,7 @@ beforeEach(() => {
   mockedFetchPlanWeeks.mockResolvedValue(WEEKS)
   mockedFetchAccounts.mockResolvedValue([])
   mockedFetchSuggestion.mockResolvedValue(weekSuggestion())
+  mockedReview.mockResolvedValue(planReview())
 })
 
 afterEach(() => {
@@ -214,6 +241,7 @@ describe('WeekPlanView', () => {
       expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /re-optimize/i })).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /show suggested/i })).not.toBeInTheDocument()
+      await expectNoA11yViolations()
     })
 
     it('opens an edited week on its plan, with Edit, Show suggested and Export', async () => {
@@ -276,7 +304,7 @@ describe('WeekPlanView', () => {
       mockedOpenWeekPlan.mockResolvedValueOnce(weekPlan())
       render(<WeekPlanView />)
       await screen.findByText('Suggested Alpha')
-      expect(screen.getByRole('button', { name: /previous week/i })).toBeDisabled()
+      expect(screen.getByRole('button', { name: /^previous$/i })).toBeDisabled()
 
       mockedOpenWeekPlan.mockResolvedValueOnce(
         weekPlan({ id: 2, week_start: '2026-10-12', week_end: '2026-10-18', is_current: false }),
@@ -284,7 +312,7 @@ describe('WeekPlanView', () => {
       mockedFetchSuggestion.mockResolvedValueOnce(
         weekSuggestion({ week_start: '2026-10-12', routes: { 'Rep A': [suggestedStop({ account_name: 'Gamma Store' })] } }),
       )
-      await userEvent.click(screen.getByRole('button', { name: /next week/i }))
+      await userEvent.click(screen.getByRole('button', { name: /^next$/i }))
 
       expect(await screen.findByText('Gamma Store')).toBeInTheDocument()
       expect(mockedOpenWeekPlan).toHaveBeenLastCalledWith('2026-10-12')
@@ -304,7 +332,7 @@ describe('WeekPlanView', () => {
       render(<WeekPlanView />)
       await screen.findByText('Suggested Alpha')
 
-      expect(screen.getByRole('button', { name: /next week/i })).toBeDisabled()
+      expect(screen.getByRole('button', { name: /^next$/i })).toBeDisabled()
     })
 
     it('filters route cards by the rep pill', async () => {
@@ -732,6 +760,7 @@ describe('WeekPlanView', () => {
       ])
       expect(copied).toContain(mapLink.getAttribute('href'))
       expect(within(monday).getByRole('status')).toHaveTextContent('Copied. Paste it into a text or email.')
+      await expectNoA11yViolations()
     })
 
     it('shows the message to copy by hand when the browser blocks the clipboard', async () => {
@@ -814,6 +843,7 @@ describe('WeekPlanView', () => {
       const repB = screen.getByRole('region', { name: 'Rep B, Mon Oct 5' })
       expect(within(repB).getByText('No prospects within 2 extra miles of this day.')).toBeInTheDocument()
 
+      await expectNoA11yViolations()
       await userEvent.click(screen.getByRole('button', { name: 'Hide prospects' }))
       expect(screen.queryByText('Corner Bar')).not.toBeInTheDocument()
     })
@@ -856,6 +886,92 @@ describe('WeekPlanView', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Prospects on the way' }))
 
       expect(await screen.findByText('Failed to find prospects on the way (500)')).toBeInTheDocument()
+    })
+  })
+
+  describe('how the week went', () => {
+    const danaRow = {
+      rep_name: 'Rep A',
+      planned: 4,
+      visited: 3,
+      not_visited: 1,
+      completion: 0.75,
+      off_plan_visits: 1,
+      off_plan_accounts: ['Corner Store'],
+      visits_logged: 4,
+      zero_sale_visits: 1,
+      sales_logged: 640,
+    }
+    const missed = [{ account_id: 3, account_name: 'Delta Bar', city: 'Lakeland', rep_name: 'Rep A', day_label: 'Tue Oct 6' }]
+
+    it("compares a past week's plan with the visits logged, and names the skipped stops", async () => {
+      mockedReview.mockResolvedValue(
+        planReview({
+          coverage: 'complete',
+          data_through: '2026-10-14',
+          by_rep: [danaRow],
+          overall: { planned: 4, visited: 3, completion: 0.75, off_plan_visits: 1, sales_logged: 640 },
+          not_visited: missed,
+        }),
+      )
+      await renderPlanFirst({ status: 'approved', editable: false, is_past: true, is_current: false })
+
+      const panel = await screen.findByRole('region', { name: 'How the week went' })
+      expect(mockedReview).toHaveBeenCalledWith(1)
+      expect(within(panel).getByText('3 of 4 planned stops visited (75%)')).toBeInTheDocument()
+      const row = within(panel).getByRole('row', { name: /rep a/i })
+      expect(within(row).getByText('3 of 4 (75%)')).toBeInTheDocument()
+      expect(within(row).getByText('$640')).toBeInTheDocument()
+      expect(within(row).getByTitle('Corner Store')).toHaveTextContent('1')
+      expect(within(panel).getByRole('columnheader', { name: 'Skipped' })).toBeInTheDocument()
+      expect(within(panel).getByText(/^Skipped \(1\)$/)).toBeInTheDocument()
+      expect(within(panel).getByText('Delta Bar')).toBeInTheDocument()
+      await expectNoA11yViolations()
+    })
+
+    it("says how far the data reaches mid-week, and doesn't call stops skipped yet", async () => {
+      mockedReview.mockResolvedValue(
+        planReview({ coverage: 'partial', data_through: '2026-10-07', by_rep: [danaRow], not_visited: missed }),
+      )
+      await renderPlanFirst()
+
+      const panel = await screen.findByRole('region', { name: 'How the week went' })
+      expect(within(panel).getByText(/data runs through Wed Oct 7/)).toBeInTheDocument()
+      expect(within(panel).getByRole('columnheader', { name: 'Not visited yet' })).toBeInTheDocument()
+      expect(within(panel).queryByText(/skipped/i)).not.toBeInTheDocument()
+    })
+
+    it('says when no visits are imported for the week yet', async () => {
+      await renderPlanFirst()
+
+      expect(
+        await screen.findByText(/no Mobisoft visits imported for this week yet \(the data runs through Fri Oct 2\)/),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'How the week went' })).not.toBeInTheDocument()
+    })
+
+    it("isn't checked for a week that hasn't started", async () => {
+      await renderPlanFirst({ is_current: false })
+
+      expect(mockedReview).not.toHaveBeenCalled()
+    })
+
+    it('flags an account skipped last week, among those come due', async () => {
+      await renderPlanFirst({
+        newly_due: [
+          {
+            account_id: 9,
+            account_name: 'Omega Market',
+            city: 'Brandon',
+            rep_name: 'Rep A',
+            due_date: '2026-10-01',
+            reason: 'Overdue by 4 days.',
+            skipped_last_week: true,
+          },
+        ],
+      })
+
+      expect(screen.getByText('Skipped last week')).toBeInTheDocument()
     })
   })
 

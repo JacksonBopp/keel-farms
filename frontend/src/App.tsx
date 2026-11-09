@@ -6,7 +6,6 @@ import { ChatSummary } from './components/ChatSummary'
 import { Dashboard } from './components/Dashboard'
 import { DataSourcesView } from './components/DataSourcesView'
 import { MapView } from './components/MapView'
-import { PlanView } from './components/PlanView'
 import { ProspectsView } from './components/ProspectsView'
 import { RepPerformanceView } from './components/RepPerformanceView'
 import { RepsView } from './components/RepsView'
@@ -20,7 +19,6 @@ type Tab =
   | 'imports'
   | 'reps'
   | 'routes'
-  | 'plan'
   | 'prospects'
   | 'map'
   | 'performance'
@@ -34,7 +32,6 @@ const ALL_TABS: { key: Tab; label: string }[] = [
   { key: 'imports', label: 'Imports' },
   { key: 'reps', label: 'Reps' },
   { key: 'routes', label: 'Routes' },
-  { key: 'plan', label: 'Plan' },
   { key: 'prospects', label: 'Prospects' },
   { key: 'map', label: 'Map' },
   { key: 'performance', label: 'Performance' },
@@ -69,10 +66,6 @@ const NAV_GROUPS: { label: string; tabs: { key: Tab; icon: IconName }[] }[] = [
       { key: 'imports', icon: 'upload' },
       { key: 'reps', icon: 'users' },
       { key: 'routes', icon: 'route' },
-      // The Plan tab is hidden: its features now live on the Routes tab
-      // (weekly plans). PlanView stays in place until the new page has been
-      // reviewed -- restore this line to bring the old tab back.
-      // { key: 'plan', icon: 'clipboard' },
     ],
   },
   {
@@ -203,7 +196,6 @@ function App() {
               {tab === 'imports' && <ImportsView />}
               {tab === 'reps' && <RepsView />}
               {tab === 'routes' && <WeekPlanView />}
-              {tab === 'plan' && <PlanView />}
               {tab === 'prospects' && <ProspectsView />}
               {tab === 'map' && <MapView />}
               {tab === 'performance' && <RepPerformanceView />}

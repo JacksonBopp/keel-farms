@@ -350,7 +350,7 @@ export function DataSourcesView() {
           value={newName}
           onChange={(e) => setNewName(e.target.value)}
         />
-        <select value={newKind} onChange={(e) => setNewKind(e.target.value as DataSourceKind)}>
+        <select value={newKind} onChange={(e) => setNewKind(e.target.value as DataSourceKind)} aria-label="Source type">
           <option value="florida_abt">{KIND_LABELS.florida_abt}</option>
           <option value="csv_upload">{KIND_LABELS.csv_upload}</option>
         </select>

@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchAccountRecommendations, fetchHealth } from './api'
+import { expectNoA11yViolations } from './test/axe'
 
 vi.mock('./api')
 
@@ -25,6 +26,7 @@ describe('App demo mode', () => {
     const { default: App } = await import('./App')
     render(<App />)
     expect(await screen.findByRole('button', { name: 'Assistant' })).toBeInTheDocument()
+    await expectNoA11yViolations()
   })
 
   it('hides the Assistant tab when VITE_DEMO_MODE is "true" (hosted demo build only)', async () => {

@@ -14,7 +14,7 @@ the reps go back before the re-import, so it finds every agent code
 already taken instead of creating placeholder reps, and the grade history
 goes back before grades are recorded for the re-imported data. Route plans are
 not kept -- they're a snapshot of the routes on the day they were made, and
-get regenerated from the Plan tab.
+get regenerated from the Routes tab.
 
 Refuses to run against anything but a local database.
 
