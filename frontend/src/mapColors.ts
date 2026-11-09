@@ -1,4 +1,4 @@
-/** Shared between RouteMap.tsx (the polylines) and RoutesView.tsx (the
+/** Shared between RouteMap.tsx (the polylines) and WeekPlanView.tsx (the
  * legend) -- kept in its own module so both stay in sync, and so
  * component files only export components (Vite Fast Refresh requirement).
  */
