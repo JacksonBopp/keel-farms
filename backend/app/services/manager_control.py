@@ -34,6 +34,7 @@ from app.services.distance import (
 from app.services.plan_review import skipped_accounts
 from app.services.recommendation import recommend_daily_assignments
 from app.services.rep_schedule import DEFAULT_SCHEDULE, rep_schedules
+from app.services.reps import days_off_by_rep
 from app.services.routing import (
     _nearest_neighbor_order,
     day_label,
@@ -236,6 +237,7 @@ def _day_summary(
     usual_max_stops: int,
     weekdays: tuple[int, ...] | list[int],
     route_geometry: list[list[float]] | None,
+    days_off: frozenset[date] | set[date] = frozenset(),
 ) -> dict:
     """One rep's day, as the Routes page shows it above that day's stops.
     `usual_max_stops` and `is_usual_work_day` come from the rep's own
@@ -251,6 +253,9 @@ def _day_summary(
         "est_revenue": round(est_revenue, 2),
         "usual_max_stops": usual_max_stops,
         "is_usual_work_day": day_date is None or day_date.weekday() in weekdays,
+        # Marked unavailable after the plan was made (S-3.10): its stops
+        # need moving, or the week resetting to a fresh suggestion.
+        "rep_day_off": day_date is not None and day_date in days_off,
         "route_geometry": route_geometry,
     }
 
@@ -750,6 +755,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
     totals_by_rep: dict[str, dict] = {}
     days_by_rep: dict[str, list[dict]] = {}
     schedules = rep_schedules(db)
+    days_off = days_off_by_rep(db, plan.week_start, week_end)
 
     def _build(client: httpx.Client | None) -> None:
         for rep_name in reps:
@@ -812,6 +818,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                         schedule.stops_per_day,
                         schedule.weekdays,
                         geometry,
+                        days_off.get(rep_stops[0].rep_id, set()),
                     )
                 )
             routes[rep_name] = rep_routes

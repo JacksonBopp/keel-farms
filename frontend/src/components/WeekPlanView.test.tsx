@@ -746,6 +746,13 @@ describe('WeekPlanView', () => {
       expect(screen.getByText('Not a usual work day')).toBeInTheDocument()
     })
 
+    it('flags a day the rep was marked unavailable after the plan was made', async () => {
+      const routes = { 'Rep A': [stop({})] }
+      await renderPlanFirst({ routes, days_by_rep: daysFrom(routes, { rep_day_off: true }) })
+
+      expect(screen.getByText('Rep marked unavailable: move these stops or reset')).toBeInTheDocument()
+    })
+
     it('shows no flags on a normal day', async () => {
       await renderPlanFirst({ routes: twoDayRoutes })
 

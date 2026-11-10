@@ -13,6 +13,7 @@ from app.services.reps import (
     RepNotFoundError,
     create_rep,
     list_reps,
+    set_day_off,
     update_rep,
 )
 
@@ -64,6 +65,23 @@ def patch_rep(rep_id: int, body: RepUpdate, db: Session = Depends(get_db)) -> di
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RepConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.put("/reps/{rep_id}/days-off/{day}")
+def put_day_off(rep_id: int, day: date, db: Session = Depends(get_db)) -> dict:
+    """Mark the rep unavailable on `day` (S-3.10): new plans give them no stops."""
+    try:
+        return set_day_off(db, rep_id, day, off=True)
+    except RepNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/reps/{rep_id}/days-off/{day}")
+def delete_day_off(rep_id: int, day: date, db: Session = Depends(get_db)) -> dict:
+    try:
+        return set_day_off(db, rep_id, day, off=False)
+    except RepNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/reps/performance")

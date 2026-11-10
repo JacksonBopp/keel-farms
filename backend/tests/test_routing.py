@@ -9,6 +9,7 @@ from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import Base
 from app.db.models import Account, AccountType, Rep, RepRole, Visit
 from app.services.distance import haversine_miles
+from app.services.reps import set_day_off
 from app.services.routing import generate_routes
 
 TODAY = date(2026, 9, 3)
@@ -431,6 +432,56 @@ def test_stops_beyond_the_reps_capacity_overflow_instead_of_cramming_days(db_ses
     assert max(s["day"] for s in route["stops"]) == 5
     weekdays = {date.fromisoformat(s["day_date"]).weekday() for s in route["stops"]}
     assert weekdays <= {0, 1, 2, 3, 4}
+
+
+def test_a_rep_marked_unavailable_gets_no_stops_that_day(db_session):
+    """S-3.10 / TC-3.10.1, AC-3.10.1: a day off leaves that rep zero stops
+    that day; what no longer fits is listed as over capacity (S-3.7)."""
+    rep = _new_rep(db_session)
+    for i in range(100):
+        _make_account(db_session, rep, f"Stop {i}", HOME_BASE_LAT + 0.01 * (i % 10), HOME_BASE_LON + 0.01 * (i // 10))
+    db_session.commit()
+    monday = TODAY - timedelta(days=TODAY.weekday())
+    tuesday = monday + timedelta(days=1)
+    set_day_off(db_session, rep.id, tuesday, off=True)
+
+    route = generate_routes(db_session, as_of=monday, planning_days=7)["Test Rep"]
+
+    assert tuesday.isoformat() not in {s["day_date"] for s in route["stops"]}
+    assert route["capacity"] == 40  # four work days of 10, not five
+    assert len(route["stops"]) == 40
+    assert len(route["overflow"]) == 60
+
+
+def test_a_rep_off_all_week_gets_no_stops_and_every_due_account_is_listed(db_session):
+    rep = _new_rep(db_session)
+    for i in range(5):
+        _make_account(db_session, rep, f"Stop {i}", HOME_BASE_LAT + 0.01 * i, HOME_BASE_LON)
+    db_session.commit()
+    monday = TODAY - timedelta(days=TODAY.weekday())
+    for offset in range(5):
+        set_day_off(db_session, rep.id, monday + timedelta(days=offset), off=True)
+
+    route = generate_routes(db_session, as_of=monday, planning_days=7)["Test Rep"]
+
+    assert route["stops"] == []
+    assert len(route["overflow"]) == 5
+
+
+def test_a_day_off_for_one_rep_leaves_the_others_alone(db_session):
+    dana = _new_rep(db_session)
+    eli = Rep(name="Eli", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(eli)
+    for i in range(30):
+        _make_account(db_session, dana if i % 2 else eli, f"Stop {i}", HOME_BASE_LAT + 0.01 * (i % 6), HOME_BASE_LON + 0.01 * (i // 6))
+    db_session.commit()
+    monday = TODAY - timedelta(days=TODAY.weekday())
+    set_day_off(db_session, dana.id, monday, off=True)
+
+    routes = generate_routes(db_session, as_of=monday, planning_days=7)
+
+    assert routes["Test Rep"]["capacity"] == 40
+    assert routes["Eli"]["capacity"] == 50
 
 
 def test_overflow_keeps_grade_a_accounts_on_the_route(db_session):

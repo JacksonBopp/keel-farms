@@ -1233,6 +1233,37 @@ th.sortable:hover {
   opacity: 0.55;
 }
 
+/* Days a rep is marked unavailable (S-3.10): one chip per day, then a
+   picker to add another. */
+.rep-days-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.rep-day-off {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-bg);
+  font-size: 12px;
+  color: var(--text-h);
+}
+
+.rep-day-off-remove {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 4px;
+  color: var(--text);
+}
+
 /* Reps table: the row's fields look like the app's other inputs instead of
    browser defaults, sized so every column fits without sideways scrolling. */
 .reps-table td {
