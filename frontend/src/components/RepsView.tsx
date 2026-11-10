@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { createRep, fetchReps, updateRep } from '../api'
+import { createRep, fetchReps, setRepDayOff, updateRep } from '../api'
 import type { RepInfo } from '../types'
 import { Button } from './ui/Button'
 
@@ -18,6 +18,56 @@ function RoleSelect({ value, onChange, label }: { value: string; onChange: (valu
         </option>
       ))}
     </select>
+  )
+}
+
+// 'Tue Nov 17' for a YYYY-MM-DD day, read as a local date (not UTC).
+function formatDayOff(iso: string): string {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+}
+
+// Days the rep can't work (S-3.10): new route plans give them no stops then.
+function DaysOff({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
+  const [day, setDay] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function change(iso: string, off: boolean) {
+    setBusy(true)
+    setError(null)
+    try {
+      await setRepDayOff(rep.id, iso, off)
+      if (off) setDay('')
+      onChange()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="rep-days-off">
+      {(rep.days_off ?? []).map((iso) => (
+        <span key={iso} className="rep-day-off">
+          {formatDayOff(iso)}
+          <button
+            type="button"
+            className="rep-day-off-remove"
+            onClick={() => change(iso, false)}
+            disabled={busy}
+            aria-label={`${rep.name} is available ${formatDayOff(iso)}`}
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      <input type="date" value={day} onChange={(e) => setDay(e.target.value)} aria-label={`Day off for ${rep.name}`} />
+      <Button variant="secondary" className="btn-compact" onClick={() => change(day, true)} disabled={busy || !day}>
+        Add day off
+      </Button>
+      {error && <div className="dashboard-hint data-source-error">{error}</div>}
+    </div>
   )
 }
 
@@ -79,6 +129,9 @@ function RepRow({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
       </td>
       <td>
         <input type="date" value={hireDate} onChange={(e) => setHireDate(e.target.value)} aria-label={`Hire date of ${rep.name}`} />
+      </td>
+      <td>
+        <DaysOff rep={rep} onChange={onChange} />
       </td>
       <td>
         <span className={`badge ${rep.is_active ? 'badge-increase_frequency' : 'badge-review'}`}>
@@ -206,6 +259,7 @@ export function RepsView() {
                 <th>Role</th>
                 <th>Agent code</th>
                 <th>Hire date</th>
+                <th>Days off</th>
                 <th>Status</th>
                 <th>Actions</th>
               </tr>

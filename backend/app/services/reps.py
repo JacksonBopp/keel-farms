@@ -10,10 +10,10 @@ name or role shows everywhere at once, and later imports never change it.
 from datetime import date, datetime, timezone
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.db.mobisoft_reader import AGENT_CODE_WIDTH
-from app.db.models import Rep, RepRole
+from app.db.models import Rep, RepDayOff, RepRole
 
 DAYS_PER_YEAR = 365
 DAYS_PER_MONTH = 30
@@ -60,12 +60,14 @@ def _serialize(rep: Rep, as_of: date) -> dict:
         "agent_code": rep.agent_code,
         "is_active": rep.is_active,
         "needs_review": rep.needs_review,
+        # Upcoming days the manager marked the rep unavailable (S-3.10).
+        "days_off": sorted(d.day.isoformat() for d in rep.days_off if d.day >= as_of),
     }
 
 
 def list_reps(db: Session, as_of: date | None = None) -> list[dict]:
     as_of = as_of or datetime.now(tz=timezone.utc).date()
-    reps = db.execute(select(Rep)).scalars().all()
+    reps = db.execute(select(Rep).options(selectinload(Rep.days_off))).scalars().all()
     return [_serialize(rep, as_of) for rep in reps]
 
 
@@ -157,3 +159,29 @@ def update_rep(db: Session, rep_id: int, changes: dict) -> dict:
     db.commit()
     db.refresh(rep)
     return _serialize(rep, datetime.now(tz=timezone.utc).date())
+
+
+def set_day_off(db: Session, rep_id: int, day: date, off: bool) -> dict:
+    """Mark a rep unavailable on `day`, or available again (S-3.10). Plans
+    generated after this give the rep no stops that day; a plan that
+    already exists is regenerated with "Reset to suggested". Idempotent."""
+    rep = db.get(Rep, rep_id)
+    if rep is None:
+        raise RepNotFoundError(f"No rep with id {rep_id}")
+    existing = next((d for d in rep.days_off if d.day == day), None)
+    if off and existing is None:
+        rep.days_off.append(RepDayOff(day=day))
+    elif not off and existing is not None:
+        rep.days_off.remove(existing)
+    db.commit()
+    db.refresh(rep)
+    return _serialize(rep, datetime.now(tz=timezone.utc).date())
+
+
+def days_off_by_rep(db: Session, start: date, end: date) -> dict[int, set[date]]:
+    """rep id -> the days between start and end (inclusive) they are off."""
+    rows = db.execute(select(RepDayOff).where(RepDayOff.day >= start, RepDayOff.day <= end)).scalars()
+    result: dict[int, set[date]] = {}
+    for row in rows:
+        result.setdefault(row.rep_id, set()).add(row.day)
+    return result

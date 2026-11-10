@@ -181,6 +181,23 @@ def test_renaming_a_rep_shows_on_its_accounts_and_recommendations(client):
     assert {a["rep_name"] for a in client.get("/api/recommendations/accounts").json()} == {"Dana"}
 
 
+def test_a_manager_marks_a_rep_off_and_back_on(client):
+    """S-3.10: days off are listed with the rep (upcoming ones only) and
+    marking the same day twice changes nothing."""
+    rep_id = client.get("/api/reps").json()[0]["id"]
+    later = (datetime.now(tz=timezone.utc).date() + timedelta(days=10)).isoformat()
+    earlier = (datetime.now(tz=timezone.utc).date() - timedelta(days=10)).isoformat()
+
+    assert client.put(f"/api/reps/{rep_id}/days-off/{later}").json()["days_off"] == [later]
+    assert client.put(f"/api/reps/{rep_id}/days-off/{later}").json()["days_off"] == [later]
+    client.put(f"/api/reps/{rep_id}/days-off/{earlier}")
+    assert client.get("/api/reps").json()[0]["days_off"] == [later]  # the past one isn't listed
+
+    assert client.delete(f"/api/reps/{rep_id}/days-off/{later}").json()["days_off"] == []
+    assert client.put(f"/api/reps/999/days-off/{later}").status_code == 404
+    assert client.put(f"/api/reps/{rep_id}/days-off/not-a-date").status_code == 422
+
+
 def test_a_rep_can_be_added_with_an_agent_code(client):
     res = client.post("/api/reps", json={"name": "New Hire", "agent_code": "5"})
 

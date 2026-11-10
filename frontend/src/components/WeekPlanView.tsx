@@ -853,7 +853,7 @@ export function WeekPlanView() {
                   {prospectsByDay && day.day_date && (
                     <DayProspects prospects={prospectsByDay[dayKey(repName, day.day_date)] ?? []} stops={stops} />
                   )}
-                  {(day.stops > day.usual_max_stops || !day.is_usual_work_day) && (
+                  {(day.stops > day.usual_max_stops || !day.is_usual_work_day || day.rep_day_off) && (
                     <div className="plan-stop-badges route-day-flags">
                       {day.stops > day.usual_max_stops && (
                         <span className="plan-badge plan-badge-warn">
@@ -861,6 +861,9 @@ export function WeekPlanView() {
                         </span>
                       )}
                       {!day.is_usual_work_day && <span className="plan-badge plan-badge-warn">Not a usual work day</span>}
+                      {day.rep_day_off && (
+                        <span className="plan-badge plan-badge-warn">Rep marked unavailable: move these stops or reset</span>
+                      )}
                     </div>
                   )}
                   <ol className="route-list">

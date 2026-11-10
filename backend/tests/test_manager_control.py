@@ -40,6 +40,7 @@ from app.services.manager_control import (
     suggest_week,
     update_stop,
 )
+from app.services.reps import set_day_off
 
 # Grading rules are tested on the exact date given (see conftest.grade_on_as_of).
 pytestmark = pytest.mark.usefixtures("grade_on_as_of")
@@ -801,6 +802,17 @@ def test_open_week_gives_every_stop_a_day_and_numbers_the_week_day_by_day(db_ses
     assert max(len(stops) for stops in days.values()) <= 10
     # stop_order runs through Monday before Tuesday starts.
     assert [s.day_date for s in _active(plan)] == [MONDAY] * len(days[MONDAY]) + [TUESDAY] * len(days[TUESDAY])
+
+
+def test_a_day_marked_off_after_the_plan_was_made_is_flagged(db_session, rep):
+    """S-3.10 assumes days off come before the plan; one marked later
+    leaves stops on that day, so the plan says so."""
+    plan = _two_day_plan(db_session, rep)
+    set_day_off(db_session, rep.id, TUESDAY, off=True)
+
+    monday, tuesday = serialize_plan(db_session, plan)["days_by_rep"]["Test Rep"]
+
+    assert (monday["rep_day_off"], tuesday["rep_day_off"]) == (False, True)
 
 
 def test_serialize_plan_returns_each_day_with_its_own_numbering_and_totals(db_session, rep):

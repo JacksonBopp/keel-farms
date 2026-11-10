@@ -87,6 +87,21 @@ class Rep(Base):
 
     accounts: Mapped[list["Account"]] = relationship(back_populates="rep")
     visits: Mapped[list["Visit"]] = relationship(back_populates="rep")
+    days_off: Mapped[list["RepDayOff"]] = relationship(back_populates="rep", cascade="all, delete-orphan")
+
+
+class RepDayOff(Base):
+    """A day a manager has marked a rep unavailable (Specification S-3.10):
+    route generation gives that rep no stops that day."""
+
+    __tablename__ = "rep_days_off"
+    __table_args__ = (UniqueConstraint("rep_id", "day", name="uq_rep_days_off_rep_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    rep_id: Mapped[int] = mapped_column(ForeignKey("reps.id"), nullable=False, index=True)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+
+    rep: Mapped["Rep"] = relationship(back_populates="days_off")
 
 
 class Account(Base):

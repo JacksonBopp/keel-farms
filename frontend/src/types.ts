@@ -122,6 +122,8 @@ export type PlanDay = PlanTotals & {
   // usually off.
   usual_max_stops: number
   is_usual_work_day: boolean
+  // The rep was marked unavailable this day after the plan was made.
+  rep_day_off?: boolean
   // Road path for just this day; null when OSRM wasn't reachable, and
   // always null on the live suggestion.
   route_geometry: [number, number][] | null
@@ -311,6 +313,9 @@ export type RepInfo = {
   // True for a rep the importer created from an unknown agent code, until
   // a manager names them.
   needs_review: boolean
+  // Upcoming days a manager marked the rep unavailable (S-3.10), YYYY-MM-DD.
+  // Optional so older responses and test fixtures still type-check.
+  days_off?: string[]
 }
 
 export type AccountType = 'liquor_store' | 'restaurant' | 'grocery' | 'bar' | 'other'

@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRep, fetchReps, updateRep } from '../api'
+import { createRep, fetchReps, setRepDayOff, updateRep } from '../api'
 import type { RepInfo } from '../types'
 import { RepsView } from './RepsView'
 import { expectNoA11yViolations } from '../test/axe'
@@ -11,6 +11,7 @@ vi.mock('../api')
 const mockedFetch = vi.mocked(fetchReps)
 const mockedCreate = vi.mocked(createRep)
 const mockedUpdate = vi.mocked(updateRep)
+const mockedDayOff = vi.mocked(setRepDayOff)
 
 function rep(overrides: Partial<RepInfo>): RepInfo {
   return {
@@ -39,6 +40,21 @@ afterEach(() => {
 })
 
 describe('RepsView', () => {
+  it('marks a rep unavailable on a day, and available again (S-3.10)', async () => {
+    mockedFetch.mockResolvedValue([rep({ days_off: ['2026-11-17'] })])
+    mockedDayOff.mockResolvedValue(rep({}))
+    render(<RepsView />)
+
+    expect(await screen.findByText(/Tue, Nov 17|Tue Nov 17/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Day off for Carlos'), '2026-11-20')
+    await userEvent.click(screen.getByRole('button', { name: 'Add day off' }))
+    expect(mockedDayOff).toHaveBeenCalledWith(1, '2026-11-20', true)
+
+    await userEvent.click(screen.getByRole('button', { name: /Carlos is available/ }))
+    expect(mockedDayOff).toHaveBeenCalledWith(1, '2026-11-17', false)
+    await expectNoA11yViolations()
+  })
+
   it('lists every rep with their code and status, flagging the ones to name', async () => {
     mockedFetch.mockResolvedValue(REPS)
 

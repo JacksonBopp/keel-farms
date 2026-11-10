@@ -39,6 +39,7 @@ from app.services.distance import (
 from app.services.grading import AccountGrade, grade_all_accounts, resolve_visit_interval_days
 from app.services.recommendation import recommend_daily_assignments
 from app.services.rep_schedule import DEFAULT_SCHEDULE, WEEKDAY_NAMES, RepSchedule, rep_schedules
+from app.services.reps import days_off_by_rep
 
 # Real Mobisoft history: reps regularly run day trips out to ~75 miles
 # (Sarasota, Venice, Sebring), but every account beyond ~80 miles
@@ -208,10 +209,15 @@ def day_label(work_date: date) -> str:
     return f"{WEEKDAY_NAMES[work_date.weekday()]} {work_date.strftime('%b')} {work_date.day}"
 
 
-def _work_dates(as_of: date, planning_days: int, schedule: RepSchedule) -> list[date]:
+def _work_dates(
+    as_of: date, planning_days: int, schedule: RepSchedule, days_off: frozenset[date] = frozenset()
+) -> list[date]:
+    """The rep's usual work days in the window, less the days a manager has
+    marked them unavailable (S-3.10). Every day off can leave none: the rep
+    then gets no stops, and their due accounts are listed as over capacity."""
     window = [as_of + timedelta(days=i) for i in range(planning_days)]
-    dates = [d for d in window if d.weekday() in schedule.weekdays]
-    return dates or window[:1]
+    dates = [d for d in window if d.weekday() in schedule.weekdays] or window[:1]
+    return [d for d in dates if d not in days_off]
 
 
 def _build_rep_route(
@@ -221,6 +227,7 @@ def _build_rep_route(
     as_of: date,
     planning_days: int = 7,
     schedule: RepSchedule = DEFAULT_SCHEDULE,
+    days_off: frozenset[date] = frozenset(),
 ) -> dict:
     """Fit a rep's due stops to their own work days (see rep_schedule.py),
     split them into geographic days (see _split_into_days), order each
@@ -231,7 +238,7 @@ def _build_rep_route(
     Stops beyond what the rep's days can hold come back as `overflow`
     rather than being crammed into 20-stop days.
     """
-    dates = _work_dates(as_of, planning_days, schedule)
+    dates = _work_dates(as_of, planning_days, schedule, days_off)
     capacity = len(dates) * schedule.stops_per_day
     by_priority = sorted(stops, key=lambda s: (_PRIORITY.get(s["grade"], 3), s["due_date"]))
     scheduled, overflow = by_priority[:capacity], by_priority[capacity:]
@@ -429,6 +436,8 @@ def generate_routes(
     use_osrm = is_osrm_available()
     schedules = rep_schedules(db)
     schedule_by_rep: dict[str, RepSchedule] = {}
+    off = days_off_by_rep(db, as_of, as_of + timedelta(days=planning_days - 1))
+    days_off_by_name: dict[str, frozenset[date]] = {}
 
     routes: dict[str, list[dict]] = {}
     for stop in due_stops_by_account(db, as_of, planned_visits, recommendations).values():
@@ -437,12 +446,13 @@ def generate_routes(
         rep_name = stop.pop("rep_name")
         rep_id = stop.pop("rep_id")
         schedule_by_rep[rep_name] = schedules.get(rep_id, DEFAULT_SCHEDULE)
+        days_off_by_name[rep_name] = frozenset(off.get(rep_id, ()))
         routes.setdefault(rep_name, []).append(stop)
 
     if not use_osrm:
         return {
             rep_name: _build_rep_route(
-                stops, use_osrm, None, as_of, planning_days, schedule_by_rep[rep_name]
+                stops, use_osrm, None, as_of, planning_days, schedule_by_rep[rep_name], days_off_by_name[rep_name]
             )
             for rep_name, stops in routes.items()
         }
@@ -453,7 +463,7 @@ def generate_routes(
     with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as client:
         return {
             rep_name: _build_rep_route(
-                stops, use_osrm, client, as_of, planning_days, schedule_by_rep[rep_name]
+                stops, use_osrm, client, as_of, planning_days, schedule_by_rep[rep_name], days_off_by_name[rep_name]
             )
             for rep_name, stops in routes.items()
         }

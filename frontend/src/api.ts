@@ -382,6 +382,12 @@ export async function updateRep(
   return jsonOrError(res, 'Failed to update rep')
 }
 
+/** Mark a rep unavailable on a day, or available again (S-3.10). */
+export async function setRepDayOff(repId: number, day: string, off: boolean): Promise<RepInfo> {
+  const res = await fetch(`${API_BASE_URL}/api/reps/${repId}/days-off/${day}`, { method: off ? 'PUT' : 'DELETE' })
+  return jsonOrError(res, off ? 'Failed to mark the day off' : 'Failed to clear the day off')
+}
+
 async function mobisoftUpload<T>(action: 'preview' | 'apply', filename: string, contentBase64: string): Promise<T> {
   const res = await fetch(`${API_BASE_URL}/api/imports/mobisoft/${action}`, {
     method: 'POST',
