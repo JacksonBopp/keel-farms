@@ -118,6 +118,18 @@ describe('repDayMessage', () => {
     ])
   })
 
+  it('tells the rep a stop is a delivery or brand ambassador activity', () => {
+    const day = stops(3)
+    day[0] = { ...day[0], activity_type: 'delivery' }
+    day[1] = { ...day[1], activity_type: 'sales_visit' }
+    day[2] = { ...day[2], activity_type: 'brand_ambassador' }
+    expect(repDayMessage('Dana', 'Tue Oct 28', day).split('\n').slice(1, 4)).toEqual([
+      '1. Store 1, Lakeland [Delivery]',
+      '2. Store 2, Lakeland',
+      '3. Store 3, Lakeland [Brand ambassador]',
+    ])
+  })
+
   it('says which stops have no map pin, and sends no link when none can be routed', () => {
     const message = repDayMessage('Dana', 'Tue Oct 28', [
       { account_name: 'Corner Bar', city: 'Tampa', day_stop_order: 1, latitude: null, longitude: null },

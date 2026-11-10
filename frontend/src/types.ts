@@ -82,7 +82,12 @@ export type RoutePlanDetail = {
 
 // The full weekly plan the backend returns (manager_control.serialize_plan),
 // built on the stop and plan fields above.
+// What a stop is for (S-4.10); a label only, routing ignores it.
+export type ActivityType = 'sales_visit' | 'delivery' | 'brand_ambassador'
+
 export type PlanStop = RoutePlanStop & {
+  // Optional so older responses and test fixtures still type-check.
+  activity_type?: ActivityType
   // Drivers work from a daily route: each stop belongs to one day of the
   // week. `day` numbers the rep's days 1, 2, 3...; `day_stop_order` is the
   // stop's place within its day (`stop_order` is its place in the week).

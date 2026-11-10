@@ -7,7 +7,16 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import Base
-from app.db.models import Account, AccountType, PlanStatus, Rep, RepRole, RoutePlan, Visit
+from app.db.models import (
+    Account,
+    AccountType,
+    ActivityType,
+    PlanStatus,
+    Rep,
+    RepRole,
+    RoutePlan,
+    Visit,
+)
 from app.services import manager_control
 from app.services.distance import haversine_miles
 from app.services.manager_control import (
@@ -469,6 +478,47 @@ def test_locking_a_stop_that_is_not_moving_is_still_allowed(db_session, rep):
     update_stop(db_session, plan.id, stop.id, locked=True, day_date=stop.day_date)
 
     assert stop.locked is True
+
+
+def test_stops_are_sales_visits_unless_labeled_otherwise(db_session, rep):
+    """S-4.10 / TC-4.10.1: a manager labels stops as deliveries or brand
+    ambassador activities; the label shows in the plan and changes no route."""
+    _make_account(db_session, rep, "Account A")
+    _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02)
+    plan = open_week(db_session)
+    first, _second = _active(plan)
+    added = _make_account(db_session, rep, "Account C", lat=HOME_BASE_LAT + 0.04)
+    assert first.activity_type == ActivityType.SALES_VISIT
+    order_before = [s.id for s in _active(plan)]
+
+    update_stop(db_session, plan.id, first.id, activity_type=ActivityType.DELIVERY)
+    plan = add_stop(db_session, plan.id, rep.id, added.id, activity_type=ActivityType.BRAND_AMBASSADOR)
+
+    by_account = {s["account_name"]: s["activity_type"] for s in serialize_plan(db_session, plan)["routes"]["Test Rep"]}
+    assert by_account == {"Account A": "delivery", "Account B": "sales_visit", "Account C": "brand_ambassador"}
+    assert [s.id for s in _active(plan)][:2] == order_before
+
+
+def test_a_locked_stop_can_still_be_relabeled(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    stop = _active(plan)[0]
+    update_stop(db_session, plan.id, stop.id, locked=True)
+
+    update_stop(db_session, plan.id, stop.id, activity_type=ActivityType.DELIVERY)
+
+    assert (stop.locked, stop.activity_type) == (True, ActivityType.DELIVERY)
+
+
+def test_an_approved_plan_cannot_be_relabeled(db_session, rep):
+    _make_account(db_session, rep, "Account A")
+    plan = open_week(db_session)
+    stop = _active(plan)[0]
+    approve_plan(db_session, plan.id)
+
+    with pytest.raises(PlanApprovedError):
+        update_stop(db_session, plan.id, stop.id, activity_type=ActivityType.DELIVERY)
+    assert stop.activity_type == ActivityType.SALES_VISIT
 
 
 def test_edits_update_last_edited(db_session, rep):

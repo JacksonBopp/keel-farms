@@ -702,6 +702,12 @@
   border-color: rgba(22, 163, 74, 0.4);
 }
 
+/* A stop labeled as a delivery or brand ambassador activity (S-4.10). */
+.plan-badge-activity {
+  color: #2563eb;
+  border-color: rgba(37, 99, 235, 0.4);
+}
+
 .plan-badge-warn {
   color: var(--accent);
   border-color: var(--accent-border);

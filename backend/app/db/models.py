@@ -29,6 +29,15 @@ class PlanStatus(str, enum.Enum):
     APPROVED = "approved"
 
 
+class ActivityType(str, enum.Enum):
+    """What a planned stop is for (Specification S-4.10). A label only:
+    routing treats every stop the same."""
+
+    SALES_VISIT = "sales_visit"
+    DELIVERY = "delivery"
+    BRAND_AMBASSADOR = "brand_ambassador"
+
+
 class AccountType(str, enum.Enum):
     LIQUOR_STORE = "liquor_store"
     RESTAURANT = "restaurant"
@@ -328,6 +337,14 @@ class RoutePlanStop(Base):
     # added), so the plan can tell a stop moved to another day from one
     # that only shifted because something else moved.
     original_day_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Stored as text, not a database enum type, so adding a kind later is a
+    # code change rather than a type migration.
+    activity_type: Mapped[ActivityType] = mapped_column(
+        SAEnum(ActivityType, native_enum=False, length=20),
+        nullable=False,
+        default=ActivityType.SALES_VISIT,
+        server_default=ActivityType.SALES_VISIT.name,
+    )
 
     plan: Mapped["RoutePlan"] = relationship(back_populates="stops")
     rep: Mapped["Rep"] = relationship()

@@ -19,6 +19,7 @@ import {
 import { downloadCsv } from '../csv'
 import { REP_COLORS } from '../mapColors'
 import {
+  ACTIVITY_LABELS,
   dayRouteLinks,
   dropInPlace,
   extraMilesLabel,
@@ -28,6 +29,7 @@ import {
 } from '../routeMessage'
 import type {
   AccountRecommendation,
+  ActivityType,
   OnTheWayProspect,
   PlanDay,
   PlanReview,
@@ -50,7 +52,7 @@ import { Icon } from './ui/Icon'
 // What the page draws: either the week's saved plan or its live
 // suggestion. Plan-only details (stop ids, locks, flags) are optional.
 type DisplayStop = SuggestedStop &
-  Partial<Pick<PlanStop, 'stop_id' | 'locked' | 'manually_added' | 'visited_this_week' | 'no_longer_due'>>
+  Partial<Pick<PlanStop, 'stop_id' | 'locked' | 'manually_added' | 'visited_this_week' | 'no_longer_due' | 'activity_type'>>
 
 type DisplayRoute = {
   week_start: string
@@ -235,6 +237,7 @@ type CsvRow = {
   distance_from_previous_miles: number
   due_date: string
   locked: string
+  activity: string
   reason: string
 }
 
@@ -247,6 +250,7 @@ const CSV_COLUMNS: { key: keyof CsvRow; header: string }[] = [
   { key: 'distance_from_previous_miles', header: 'Distance from Previous (mi)' },
   { key: 'due_date', header: 'Due' },
   { key: 'locked', header: 'Locked' },
+  { key: 'activity', header: 'Activity' },
   { key: 'reason', header: 'Why' },
 ]
 
@@ -265,6 +269,7 @@ function toCsvRows(display: DisplayRoute, repNames: string[], dayFilter: DayFilt
       distance_from_previous_miles: s.distance_from_previous_miles,
       due_date: s.due_date ?? '',
       locked: s.locked ? 'Yes' : '',
+      activity: ACTIVITY_LABELS[s.activity_type ?? 'sales_visit'],
       reason: s.reason,
     })),
   )
@@ -883,6 +888,9 @@ export function WeekPlanView() {
                             {due && <span className="plan-stop-due"> · {due}</span>}
                           </div>
                           <div className="plan-stop-badges">
+                            {stop.activity_type && stop.activity_type !== 'sales_visit' && (
+                              <span className="plan-badge plan-badge-activity">{ACTIVITY_LABELS[stop.activity_type]}</span>
+                            )}
                             {stop.manually_added && <span className="plan-badge">Added</span>}
                             {stop.visited_this_week && <span className="plan-badge plan-badge-good">Visited ✓</span>}
                             {stop.no_longer_due && <span className="plan-badge plan-badge-warn">No longer due</span>}
@@ -901,6 +909,9 @@ export function WeekPlanView() {
                               }
                               onMove={moveStop}
                               onRemove={(s) => applyEdit((id) => removeWeekPlanStop(id, s.stop_id))}
+                              onSetActivity={(s, activity) =>
+                                applyEdit((id) => updateWeekPlanStop(id, s.stop_id, { activity_type: activity }))
+                              }
                             />
                           )}
                         </li>
@@ -1124,6 +1135,7 @@ function PlanStopActions({
   onMove,
   onMoveToDay,
   onRemove,
+  onSetActivity,
 }: {
   stop: PlanStop
   // First / last stop of its day: Up and Down reorder within the day, and
@@ -1136,6 +1148,7 @@ function PlanStopActions({
   onMove: (stop: PlanStop, direction: -1 | 1) => void
   onMoveToDay: (stop: PlanStop, dayDate: string) => void
   onRemove: (stop: PlanStop) => void
+  onSetActivity: (stop: PlanStop, activity: ActivityType) => void
 }) {
   // A locked stop stays put until it's unlocked -- the backend refuses to
   // move or remove it, so those controls are greyed out here and only
@@ -1178,6 +1191,20 @@ function PlanStopActions({
         {otherDays.map((iso) => (
           <option key={iso} value={iso}>
             {formatDay(iso)}
+          </option>
+        ))}
+      </select>
+      {/* A label, not a move: allowed on a locked stop too. */}
+      <select
+        className="plan-stop-day-select"
+        value={stop.activity_type ?? 'sales_visit'}
+        onChange={(e) => onSetActivity(stop, e.target.value as ActivityType)}
+        disabled={busy}
+        aria-label={`Activity for ${stop.account_name}`}
+      >
+        {(Object.keys(ACTIVITY_LABELS) as ActivityType[]).map((key) => (
+          <option key={key} value={key}>
+            {ACTIVITY_LABELS[key]}
           </option>
         ))}
       </select>
