@@ -17,11 +17,19 @@ type LatLon = [number, number]
 
 export type MessageStop = {
   account_name: string
+  // A sales visit unless labeled otherwise.
+  activity_type?: 'sales_visit' | 'delivery' | 'brand_ambassador'
   city: string
   day_stop_order: number
   latitude: number | null
   longitude: number | null
 }
+
+export const ACTIVITY_LABELS = {
+  sales_visit: 'Sales visit',
+  delivery: 'Delivery',
+  brand_ambassador: 'Brand ambassador',
+} as const
 
 export type RouteLink = {
   // Stop numbers (day_stop_order) this part drives to, e.g. 1-6.
@@ -100,7 +108,8 @@ export function repDayMessage(repName: string, dayLabel: string, stops: MessageS
   const lines = [`Keel Farms route for ${repName}, ${dayLabel} (${ordered.length} ${ordered.length === 1 ? 'stop' : 'stops'})`]
   for (const s of ordered) {
     const noPin = s.latitude === null || s.longitude === null ? ' (no map pin, not in the route links)' : ''
-    lines.push(`${s.day_stop_order}. ${s.account_name}, ${s.city}${noPin}`)
+    const activity = s.activity_type && s.activity_type !== 'sales_visit' ? ` [${ACTIVITY_LABELS[s.activity_type]}]` : ''
+    lines.push(`${s.day_stop_order}. ${s.account_name}, ${s.city}${activity}${noPin}`)
   }
 
   const links = dayRouteLinks(ordered)

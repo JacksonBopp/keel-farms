@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
-from app.db.models import Account, PlanStatus, Rep, RoutePlan, RoutePlanStop
+from app.db.models import Account, ActivityType, PlanStatus, Rep, RoutePlan, RoutePlanStop
 from app.services.distance import (
     OSRM_TIMEOUT_SECONDS,
     get_route_with_legs,
@@ -421,6 +421,7 @@ def add_stop(
     account_id: int,
     position: int | None = None,
     day_date: date | None = None,
+    activity_type: ActivityType | None = None,
 ) -> RoutePlan:
     """Adds a stop to a rep's week. With `day_date` it goes at the end of
     that day; with `position` (its place in the rep's whole week) it
@@ -472,6 +473,8 @@ def add_stop(
         stop.day_date = rep_stops[min(insert_at, len(rep_stops) - 1)].day_date
     elif stop.day_date is None:
         stop.day_date = _lightest_day(db, plan, rep_id, rep_stops)
+    if activity_type is not None:
+        stop.activity_type = activity_type
     rep_stops.insert(insert_at, stop)
     _renumber(rep_stops)
 
@@ -485,6 +488,7 @@ def update_stop(
     locked: bool | None = None,
     position: int | None = None,
     day_date: date | None = None,
+    activity_type: ActivityType | None = None,
 ) -> RoutePlan:
     """`day_date` moves the stop to the end of another day. `position` is
     its place in the rep's whole week (1-based); the stop joins the day
@@ -492,7 +496,8 @@ def update_stop(
     the day and moving past a day's edge crosses into the next one.
 
     A locked stop can't be moved; unlocking it in the same call (locked=False)
-    lets the move through.
+    lets the move through. `activity_type` only relabels the stop, so it is
+    allowed on a locked stop too.
     """
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
@@ -504,6 +509,8 @@ def update_stop(
 
     if locked is not None:
         stop.locked = locked
+    if activity_type is not None:
+        stop.activity_type = activity_type
 
     if day_date is not None and day_date != stop.day_date:
         _require_day_in_week(plan, day_date)
@@ -783,6 +790,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                             "day_stop_order": position,
                             "locked": stop.locked,
                             "manually_added": stop.manually_added,
+                            "activity_type": stop.activity_type.value,
                             "distance_from_previous_miles": round(miles, 1),
                             "due_date": due["due_date"].isoformat() if due else None,
                             "reason": _stop_reason(stop, due, week_end),

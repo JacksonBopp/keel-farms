@@ -599,6 +599,12 @@ def test_plans_full_lifecycle(plans_client):
     stop = plan["routes"]["Test Rep"][0]
     url = f"/api/plans/{plan['id']}"
 
+    assert stop["activity_type"] == "sales_visit"
+    labeled = plans_client.patch(f"{url}/stops/{stop['stop_id']}", json={"activity_type": "delivery"})
+    assert labeled.status_code == 200
+    assert labeled.json()["routes"]["Test Rep"][0]["activity_type"] == "delivery"
+    assert plans_client.patch(f"{url}/stops/{stop['stop_id']}", json={"activity_type": "party"}).status_code == 422
+
     lock_res = plans_client.patch(f"{url}/stops/{stop['stop_id']}", json={"locked": True})
     assert lock_res.status_code == 200
     assert lock_res.json()["routes"]["Test Rep"][0]["locked"] is True

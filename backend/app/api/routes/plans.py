@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
+from app.db.models import ActivityType
 from app.services.manager_control import (
     PlanLockedError,
     PlanNotFoundError,
@@ -40,6 +41,8 @@ class AddStopRequest(BaseModel):
     position: int | None = None
     # The day to drive it; omitted means the rep's lightest work day.
     day_date: date | None = None
+    # Omitted means a sales visit.
+    activity_type: ActivityType | None = None
 
 
 class UpdateStopRequest(BaseModel):
@@ -47,6 +50,7 @@ class UpdateStopRequest(BaseModel):
     position: int | None = None
     # Moves the stop to the end of another day in the same week.
     day_date: date | None = None
+    activity_type: ActivityType | None = None
 
 
 def _open(db: Session, day: date | None) -> dict:
@@ -118,7 +122,8 @@ def add_plan_stop(plan_id: int, body: AddStopRequest, db: Session = Depends(get_
     return _change(
         db,
         lambda: add_stop(
-            db, plan_id, body.rep_id, body.account_id, position=body.position, day_date=body.day_date
+            db, plan_id, body.rep_id, body.account_id, position=body.position, day_date=body.day_date,
+            activity_type=body.activity_type,
         ),
     )
 
@@ -128,7 +133,8 @@ def update_plan_stop(plan_id: int, stop_id: int, body: UpdateStopRequest, db: Se
     return _change(
         db,
         lambda: update_stop(
-            db, plan_id, stop_id, locked=body.locked, position=body.position, day_date=body.day_date
+            db, plan_id, stop_id, locked=body.locked, position=body.position, day_date=body.day_date,
+            activity_type=body.activity_type,
         ),
     )
 

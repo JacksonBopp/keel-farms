@@ -2,6 +2,7 @@ import type {
   AccountRecommendation,
   AccountRecord,
   AccountType,
+  ActivityType,
   ActivationCandidate,
   ChatSummaryResponse,
   DataSource,
@@ -311,7 +312,7 @@ export function addWeekPlanStop(
 export function updateWeekPlanStop(
   planId: number,
   stopId: number,
-  body: { locked?: boolean; position?: number; day_date?: string },
+  body: { locked?: boolean; position?: number; day_date?: string; activity_type?: ActivityType },
 ): Promise<WeekPlan> {
   return planRequest<WeekPlan>(`${plansUrl}/${planId}/stops/${stopId}`, 'PATCH', body)
 }

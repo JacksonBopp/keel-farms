@@ -468,6 +468,28 @@ describe('WeekPlanView', () => {
       expect(screen.getByRole('button', { name: /^unlock$/i })).toBeEnabled()
     })
 
+    it('labels a stop as a delivery (S-4.10)', async () => {
+      await renderPlanFirst()
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedUpdateStop.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Activity for Alpha Vineyard' }), 'delivery')
+
+      expect(mockedUpdateStop).toHaveBeenCalledWith(1, 10, { activity_type: 'delivery' })
+    })
+
+    it('shows a labeled stop on screen and in the export', async () => {
+      await renderPlanFirst({ routes: { 'Rep A': [stop({ activity_type: 'brand_ambassador' })] } })
+
+      expect(screen.getByText('Brand ambassador')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /export csv/i }))
+      expect(mockedDownloadCsv).toHaveBeenCalledWith(
+        expect.any(String),
+        [expect.objectContaining({ account_name: 'Alpha Vineyard', activity: 'Brand ambassador' })],
+        expect.arrayContaining([{ key: 'activity', header: 'Activity' }]),
+      )
+    })
+
     it('moves a stop down one position', async () => {
       await renderPlanFirst({
         routes: {
