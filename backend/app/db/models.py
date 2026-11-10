@@ -1,5 +1,5 @@
 import enum
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 
 from sqlalchemy import (
     JSON,
@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    Time,
     UniqueConstraint,
 )
 from sqlalchemy import Enum as SAEnum
@@ -128,6 +129,13 @@ class Account(Base):
     # A manager's pinned grade letter, overriding grade_account()'s computed
     # one entirely (not just the interval/weekday) -- see grading.py.
     override_grade: Mapped[str | None] = mapped_column(String, nullable=True)
+    # When the store will take a visit (Specification S-3.11), set by a
+    # manager: weekdays it can't (0 = Monday), and the hours it receives.
+    # Route generation keeps every stop off a blocked day and inside the
+    # hours, using planned arrival times (arrival.py).
+    blocked_weekdays: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    receiving_start: Mapped[time | None] = mapped_column(Time, nullable=True)
+    receiving_end: Mapped[time | None] = mapped_column(Time, nullable=True)
     street_address: Mapped[str | None] = mapped_column(String, nullable=True)
     zip_code: Mapped[str | None] = mapped_column(String, nullable=True)
     # Specification 1.2.1 -- the matching customer name in QuickBooks, which

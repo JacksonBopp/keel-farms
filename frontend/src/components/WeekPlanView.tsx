@@ -52,7 +52,7 @@ import { Icon } from './ui/Icon'
 // What the page draws: either the week's saved plan or its live
 // suggestion. Plan-only details (stop ids, locks, flags) are optional.
 type DisplayStop = SuggestedStop &
-  Partial<Pick<PlanStop, 'stop_id' | 'locked' | 'manually_added' | 'visited_this_week' | 'no_longer_due' | 'activity_type'>>
+  Partial<Pick<PlanStop, 'stop_id' | 'locked' | 'manually_added' | 'visited_this_week' | 'no_longer_due' | 'activity_type' | 'restriction_broken'>>
 
 type DisplayRoute = {
   week_start: string
@@ -889,12 +889,17 @@ export function WeekPlanView() {
                           <div className="route-stop-city">
                             {stop.city}
                             {due && <span className="plan-stop-due"> · {due}</span>}
+                            {stop.arrival_time && <span className="plan-stop-arrival"> · arrives ~{stop.arrival_time}</span>}
+                            {stop.receiving_hours && <span className="plan-stop-arrival"> · receives {stop.receiving_hours}</span>}
                           </div>
                           <div className="plan-stop-badges">
                             {stop.activity_type && stop.activity_type !== 'sales_visit' && (
                               <span className="plan-badge plan-badge-activity">{ACTIVITY_LABELS[stop.activity_type]}</span>
                             )}
                             {stop.manually_added && <span className="plan-badge">Added</span>}
+                            {stop.restriction_broken && (
+                              <span className="plan-badge plan-badge-warn">{stop.restriction_broken}</span>
+                            )}
                             {stop.visited_this_week && <span className="plan-badge plan-badge-good">Visited ✓</span>}
                             {stop.no_longer_due && <span className="plan-badge plan-badge-warn">No longer due</span>}
                           </div>

@@ -1,7 +1,7 @@
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
@@ -13,6 +13,7 @@ from app.services.account_management import (
     list_accounts,
     set_account_active,
 )
+from app.services.arrival import restrictions_of
 from app.services.grade_history import account_grade_history, record_manager_grade
 from app.services.grading import GRADE_ORDER
 
@@ -129,3 +130,31 @@ def update_account_override(
         "override_weekday_enforced": False,
         "override_grade": account.override_grade,
     }
+
+
+class ReceivingUpdate(BaseModel):
+    """S-3.11. Replaces all three: an empty list and nulls clear them."""
+
+    blocked_weekdays: list[int] = Field(default_factory=list)
+    receiving_start: time | None = None
+    receiving_end: time | None = None
+
+
+@router.patch("/accounts/{account_id}/receiving")
+def update_account_receiving(account_id: int, body: ReceivingUpdate, db: Session = Depends(get_db)) -> dict:
+    """When the store takes visits: the weekdays it can't (0 = Monday) and
+    the hours it receives. New route plans keep every stop inside them;
+    a saved plan flags a stop that no longer is."""
+    if any(not 0 <= d <= 6 for d in body.blocked_weekdays):
+        raise HTTPException(status_code=422, detail="blocked_weekdays must be 0 (Monday) through 6 (Sunday)")
+    if body.receiving_start and body.receiving_end and body.receiving_start >= body.receiving_end:
+        raise HTTPException(status_code=422, detail="Receiving hours must end after they start")
+    account = db.get(Account, account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    account.blocked_weekdays = sorted(set(body.blocked_weekdays)) or None
+    account.receiving_start = body.receiving_start
+    account.receiving_end = body.receiving_end
+    db.commit()
+    return {"account_id": account.id, **restrictions_of(account)}

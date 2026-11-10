@@ -440,6 +440,35 @@ def test_accounts_override_endpoint_updates_and_is_reflected_in_recommendations(
     assert updated["recommended_visit_interval_days"] == 21
 
 
+def test_accounts_receiving_hours_are_set_listed_and_cleared(client):
+    """S-3.11: a manager records when a store takes visits."""
+    account_id = client.get("/api/accounts").json()[0]["id"]
+
+    res = client.patch(
+        f"/api/accounts/{account_id}/receiving",
+        json={"blocked_weekdays": [4, 0, 0], "receiving_start": "09:00", "receiving_end": "14:30"},
+    )
+    assert res.status_code == 200
+    assert res.json() == {
+        "account_id": account_id, "blocked_weekdays": [0, 4], "receiving_start": "09:00", "receiving_end": "14:30",
+    }
+    listed = client.get("/api/accounts").json()[0]
+    assert (listed["blocked_weekdays"], listed["receiving_end"]) == ([0, 4], "14:30")
+
+    cleared = client.patch(f"/api/accounts/{account_id}/receiving", json={}).json()
+    assert (cleared["blocked_weekdays"], cleared["receiving_start"]) == ([], None)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"blocked_weekdays": [7]}, {"receiving_start": "14:00", "receiving_end": "09:00"}, {"receiving_start": "noon"}],
+)
+def test_accounts_receiving_hours_reject_invalid_values(client, body):
+    account_id = client.get("/api/accounts").json()[0]["id"]
+    assert client.patch(f"/api/accounts/{account_id}/receiving", json=body).status_code == 422
+    assert client.patch("/api/accounts/9999/receiving", json={}).status_code == 404
+
+
 def test_accounts_override_endpoint_404s_for_a_missing_account(client):
     res = client.patch("/api/accounts/999/override", json={"override_interval_days": 10})
     assert res.status_code == 404
