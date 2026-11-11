@@ -648,6 +648,48 @@ describe('WeekPlanView', () => {
     })
   })
 
+  describe('road routing unavailable (S-N3.1)', () => {
+    it('says a suggestion uses straight-line distances, and so does its export', async () => {
+      mockedFetchSuggestion.mockResolvedValue(weekSuggestion({ distances: 'straight_line' }))
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan())
+      render(<WeekPlanView />)
+
+      expect(
+        await screen.findByText(/Road routing is unavailable, so miles and stop order use straight-line distances/),
+      ).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /export csv/i }))
+      expect(mockedDownloadCsv).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(Array),
+        expect.arrayContaining([
+          { key: 'distance_from_previous_miles', header: 'Distance from Previous (straight-line mi)' },
+        ]),
+      )
+      await expectNoA11yViolations()
+    })
+
+    it("says when a plan's stop order was worked out without roads, even once roads are back", async () => {
+      await renderPlanFirst({ distances: 'road', stop_order_distances: 'straight_line' })
+
+      expect(screen.getByText(/stop order was worked out with straight-line distances/)).toHaveTextContent(
+        'Re-optimize to use roads.',
+      )
+      expect(screen.queryByText(/Road routing is unavailable/)).not.toBeInTheDocument()
+    })
+
+    it('says nothing when the miles and order are both by road', async () => {
+      await renderPlanFirst({ distances: 'road', stop_order_distances: 'road' })
+      await userEvent.click(screen.getByRole('button', { name: /export csv/i }))
+
+      expect(screen.queryByText(/straight-line distances/)).not.toBeInTheDocument()
+      expect(mockedDownloadCsv).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.any(Array),
+        expect.arrayContaining([{ key: 'distance_from_previous_miles', header: 'Distance from Previous (mi)' }]),
+      )
+    })
+  })
+
   describe('export', () => {
     it('exports the suggested route when that is what is showing', async () => {
       mockedOpenWeekPlan.mockResolvedValue(weekPlan())

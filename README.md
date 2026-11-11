@@ -181,7 +181,9 @@ Route ordering uses real driving distance via a self-hosted
 [OSRM](https://project-osrm.org) instance -- no coordinates sent to a
 third-party mapping API. **Optional**: if you skip this, routing
 automatically falls back to straight-line distance, so nothing breaks;
-you just get a less precise route order.
+you just get a less precise route order. The Routes tab then says the miles
+and stop order are straight-line (S-N3.1), and so does the CSV export; a plan
+made that way keeps saying so until it is re-optimized with OSRM running.
 
 One-time setup (a few minutes, ~1-2GB disk):
 

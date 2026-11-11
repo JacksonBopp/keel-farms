@@ -879,7 +879,9 @@ def plan_week(
             u["account_name"],
         )
     )
-    return {"routes": routes, "unscheduled": unscheduled}
+    # S-N3.1: whether the miles and stop order used roads or, with road
+    # routing unavailable, straight lines.
+    return {"routes": routes, "unscheduled": unscheduled, "road_distances": use_osrm}
 
 
 def generate_routes(

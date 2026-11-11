@@ -276,9 +276,18 @@ export type PlanReview = {
   not_visited: { account_id: number; account_name: string; city: string; rep_name: string; day_label: string | null }[]
 }
 
+// S-N3.1: how distances were measured -- by road, or straight-line when
+// road routing (OSRM) was unavailable.
+export type DistanceMode = 'road' | 'straight_line'
+
 export type WeekPlan = Omit<RoutePlanDetail, 'routes'> & {
   week_start: string
   week_end: string
+  // How the miles shown were measured just now, and how the stop order was
+  // worked out when the plan was made or re-optimized (null: not recorded,
+  // older plan). Optional for older fixtures.
+  distances?: DistanceMode
+  stop_order_distances?: DistanceMode | null
   is_current: boolean
   is_past: boolean
   // Draft and not a past week -- whether edit controls should be offered.
@@ -325,6 +334,7 @@ export type SuggestedStop = Pick<
 export type WeekSuggestion = {
   week_start: string
   week_end: string
+  distances?: DistanceMode
   routes: Record<string, SuggestedStop[]>
   days_by_rep: Record<string, PlanDay[]>
   route_geometry: Record<string, [number, number][] | null>

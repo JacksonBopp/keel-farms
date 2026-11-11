@@ -64,6 +64,7 @@ from app.services.routing import (
 )
 
 DAYS_IN_WEEK = 7
+STRAIGHT_LINE = "straight_line"
 # How far ahead a manager can plan -- further out, a plan leans more and
 # more on earlier planned stops actually happening as planned.
 WEEKS_AHEAD_LIMIT = 2
@@ -266,6 +267,7 @@ def _populate_from_suggestion(db: Session, plan: RoutePlan) -> None:
     if unscheduled_rows:
         db.execute(insert(RoutePlanUnscheduled), unscheduled_rows)
     plan.unscheduled_recorded = True
+    plan.built_with_road_distances = week["road_distances"]
 
 
 def _day_summary(
@@ -450,6 +452,8 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
     return {
         "week_start": week_start.isoformat(),
         "week_end": (week_start + timedelta(days=DAYS_IN_WEEK - 1)).isoformat(),
+        # S-N3.1: how the miles and stop order were measured.
+        "distances": "road" if week["road_distances"] else STRAIGHT_LINE,
         "routes": routes,
         "days_by_rep": days_by_rep,
         "route_geometry": route_geometry,
@@ -716,6 +720,7 @@ def reoptimize_plan(db: Session, plan_id: int) -> RoutePlan:
             _run(client)
     else:
         _run(None)
+    plan.built_with_road_distances = use_osrm
 
     return _save(db, plan)
 
@@ -844,6 +849,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
     totals_by_rep: dict[str, dict] = {}
     days_by_rep: dict[str, list[dict]] = {}
     weeks = rep_weeks(db, plan.week_start, DAYS_IN_WEEK)
+    measured_straight: list = []
     all_reps = db.execute(select(Rep).order_by(Rep.name)).scalars().all()
     rep_name_by_id = {r.id: r.name for r in all_reps}
 
@@ -861,6 +867,8 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                 day_stops = list(day_group)
                 leg_miles, geometry = _route_legs(day_stops, use_osrm, client)
                 if geometry is None:
+                    # No road route for this day: its miles are straight-line.
+                    measured_straight.append(day_date)
                     week_geometry = None
                 elif week_geometry is not None:
                     week_geometry.extend(geometry)
@@ -1048,6 +1056,12 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
         "created_at": plan.created_at.isoformat(),
         "updated_at": plan.updated_at.isoformat(),
         "approved_at": plan.approved_at.isoformat() if plan.approved_at else None,
+        # S-N3.1: how the miles shown were measured just now, and how the stop
+        # order was worked out when the plan was made or re-optimized.
+        "distances": "road" if use_osrm and not measured_straight else STRAIGHT_LINE,
+        "stop_order_distances": (
+            None if plan.built_with_road_distances is None else "road" if plan.built_with_road_distances else STRAIGHT_LINE
+        ),
         "routes": routes,
         "days_by_rep": days_by_rep,
         "route_geometry": route_geometry,
