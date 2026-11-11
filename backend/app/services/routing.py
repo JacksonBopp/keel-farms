@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
-from app.db.models import Account
+from app.db.models import Account, UnscheduledReason
 from app.services.arrival import (
     arrivals,
     blocked_on,
@@ -265,6 +265,12 @@ def _remeasure(stops: list[dict], use_osrm: bool, client: httpx.Client | None) -
         lat, lon = stop["latitude"], stop["longitude"]
 
 
+def _mark_unscheduled(stop: dict, reason: UnscheduledReason, detail: str) -> None:
+    """Record on a due stop why it is not scheduled this week (S-3.2)."""
+    stop["unscheduled_reason"] = reason
+    stop["unscheduled_detail"] = detail
+
+
 def _respect_restrictions(
     days: list[tuple[date, list[dict]]],
     stops_per_day: int,
@@ -322,6 +328,7 @@ def _respect_restrictions(
             window = window_label(stop)
             why = f"receives only {window}" if window else "blocked on every day the rep works"
             stop["reason"] = f"Not scheduled: {why} and no day this week fits. {stop['reason']}"
+            _mark_unscheduled(stop, UnscheduledReason.DELIVERY_RESTRICTIONS, f"It {why}, and no day this week fits.")
             unplaced.append(stop)
             continue
         _, i, position = best
@@ -342,6 +349,11 @@ def _respect_restrictions(
                 break
             stops.remove(late)
             late["reason"] = f"Not scheduled: receives only {window_label(late)}, too early to reach by road. {late['reason']}"
+            _mark_unscheduled(
+                late,
+                UnscheduledReason.DELIVERY_RESTRICTIONS,
+                f"It receives only {window_label(late)}, too early to reach by road.",
+            )
             unplaced.append(late)
             _remeasure(stops, use_osrm, client)
     return unplaced
@@ -369,6 +381,14 @@ def _build_rep_route(
     capacity = len(dates) * schedule.stops_per_day
     by_priority = sorted(stops, key=lambda s: (_PRIORITY.get(s["grade"], 3), s["due_date"]))
     scheduled, overflow = by_priority[:capacity], by_priority[capacity:]
+    # S-3.7: what doesn't fit is listed as Over Capacity, lowest priority first out.
+    full = (
+        "The rep has no work days available this week."
+        if capacity == 0
+        else f"The rep's week is full ({capacity} stops); higher-priority accounts come first."
+    )
+    for stop in overflow:
+        _mark_unscheduled(stop, UnscheduledReason.OVER_CAPACITY, full)
 
     days = [
         (dates[i], _nearest_neighbor_order(day_stops, use_osrm, client, number_stops=False))
@@ -435,15 +455,6 @@ def _due_stop(
     interval_days = resolve_visit_interval_days(account, grade)
     if interval_days is None and account.visits:
         return None
-    # Outside the area reps actually drive -- handled by phone/shipping.
-    # A manager's pinned interval still forces it onto a route.
-    if (
-        account.override_interval_days is None
-        and haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, account.latitude, account.longitude)
-        > SERVICE_RADIUS_MILES
-    ):
-        return None
-
     last_visit_date = max((v.visit_date for v in account.visits), default=None)
     counts_planned_visit = planned_visit is not None and (last_visit_date is None or planned_visit > last_visit_date)
     if counts_planned_visit:
@@ -510,11 +521,15 @@ def due_stops_by_account(
     planned_visits: dict[int, date] | None = None,
     recommendations: list[dict] | None = None,
 ) -> dict[int, dict]:
-    """Due information for every routable account with a standing
+    """Due information for every active account with a standing
     schedule, keyed by account id -- whether or not it falls inside any
     particular window. generate_routes() filters this to a window; a
     saved route plan (manager_control.py) also uses it to label its stops
     and flag accounts that have come due since the plan was made.
+
+    Accounts that can't be routed are included too, with
+    "unscheduled_reason"/"unscheduled_detail" set (see _unroutable): a due
+    account is either a stop or listed with its reason (S-3.2).
 
     A caller that already has recommend_daily_assignments() for the same
     `as_of` can pass it as `recommendations` to avoid computing it twice.
@@ -531,18 +546,15 @@ def due_stops_by_account(
     # Grades cover every account regardless of the 90-day recommendation
     # window, so a long-quiet account still gets a routing decision.
     grades = grade_all_accounts(db, as_of)
-    # Accounts without a resolved address (real imported data pending
-    # geocoding -- see import_mobisoft.py) can't be routed to or plotted;
-    # they still show up in the Accounts/Performance tables, just not here.
     # Visits and reps loaded up front: _due_stop reads both for every
     # account, and one lazy query each is what made the Routes page slow.
-    # Inactive accounts (Manage Accounts tab) are never routed.
+    # Inactive accounts (Manage Accounts tab) are never routed or listed.
     query = (
         select(Account)
         .where(Account.is_active)
         .options(selectinload(Account.visits), selectinload(Account.rep))
     )
-    accounts = [a for a in db.execute(query).scalars().all() if a.latitude is not None and a.longitude is not None]
+    accounts = db.execute(query).scalars().all()
 
     result: dict[int, dict] = {}
     for account in accounts:
@@ -551,24 +563,81 @@ def due_stops_by_account(
             account, rec["recommendation"] if rec else None, grades[account.id], as_of, planned_visits.get(account.id)
         )
         if stop is not None:
+            unroutable = _unroutable(account)
+            if unroutable is not None:
+                _mark_unscheduled(stop, *unroutable)
             result[account.id] = stop
     return result
 
 
-def generate_routes(
+def _unroutable(account: Account) -> tuple[UnscheduledReason, str] | None:
+    """Why `account` can't be put on a route at all, if it can't -- checked
+    in UnscheduledReason's order, so it gets the first that applies (an
+    inactive rep is still mentioned when a location problem comes first)."""
+    rep_note = (
+        "" if account.rep.is_active else f" Its rep, {account.rep.name}, is also marked inactive."
+    )
+    if account.latitude is None or account.longitude is None:
+        # Real imported data whose address couldn't be placed (see
+        # import_mobisoft.py) -- no pin to route to.
+        return (
+            UnscheduledReason.NO_LOCATION,
+            f"No map location -- its address couldn't be placed on the map.{rep_note}",
+        )
+    miles = haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, account.latitude, account.longitude)
+    if miles > SERVICE_RADIUS_MILES:
+        # Outside the area reps drive (S-3.4), pinned interval or not: the
+        # manager decides -- handle it by phone, add it by hand, or deactivate it.
+        return (
+            UnscheduledReason.OUTSIDE_SERVICE_AREA,
+            f"{miles:.0f} mi from Keel Farms (limit {SERVICE_RADIUS_MILES:.0f}).{rep_note}",
+        )
+    if not account.rep.is_active:
+        return (
+            UnscheduledReason.REP_INACTIVE,
+            f"Its rep, {account.rep.name}, is marked inactive -- assign the account to an active rep.",
+        )
+    return None
+
+
+# How each reason is shown (S-3.2, S-3.7 name "No location" and "Over Capacity").
+UNSCHEDULED_LABELS = {
+    UnscheduledReason.NO_LOCATION: "No location",
+    UnscheduledReason.OUTSIDE_SERVICE_AREA: "Outside service area",
+    UnscheduledReason.REP_INACTIVE: "Rep inactive",
+    UnscheduledReason.OVER_CAPACITY: "Over Capacity",
+    UnscheduledReason.DELIVERY_RESTRICTIONS: "Delivery restrictions",
+}
+_REASON_ORDER = {reason: i for i, reason in enumerate(UnscheduledReason)}
+
+
+def _unscheduled_entry(stop: dict, rep_name: str, rep_id: int) -> dict:
+    due = stop["due_date"]
+    return {
+        "account_id": stop["account_id"],
+        "account_name": stop["account_name"],
+        "city": stop["city"],
+        "rep_id": rep_id,
+        "rep_name": rep_name,
+        "grade": stop["grade"],
+        "due_date": due if isinstance(due, str) else due.isoformat(),
+        "reason": stop["unscheduled_reason"].value,
+        "reason_label": UNSCHEDULED_LABELS[stop["unscheduled_reason"]],
+        "detail": stop["unscheduled_detail"],
+    }
+
+
+def plan_week(
     db: Session,
     as_of: date | None = None,
     planning_days: int = 7,
     planned_visits: dict[int, date] | None = None,
     recommendations: list[dict] | None = None,
-) -> dict[str, dict]:
-    """Accounts whose next scheduled visit falls within the upcoming
-    planning window (default 7 days), matching the sponsor's "generate
-    routes for the next 1-2 weeks" workflow -- not just accounts that are
-    already overdue as of today.
-
-    `planned_visits` (account id -> date) counts stops already planned in
-    earlier weeks as visits -- see _due_stop.
+) -> dict:
+    """The routes for the window (see generate_routes) and every due account
+    that isn't on one, with why (S-3.2): no location, outside the service
+    area, an inactive rep, over capacity, or delivery restrictions. Each due
+    account is a stop or one "unscheduled" entry, never both.
     """
     if planning_days <= 0:
         raise ValueError("planning_days must be positive")
@@ -583,32 +652,68 @@ def generate_routes(
     schedule_by_rep: dict[str, RepSchedule] = {}
     off = days_off_by_rep(db, as_of, as_of + timedelta(days=planning_days - 1))
     days_off_by_name: dict[str, frozenset[date]] = {}
+    rep_id_by_name: dict[str, int] = {}
 
-    routes: dict[str, list[dict]] = {}
+    routable: dict[str, list[dict]] = {}
+    unscheduled: list[dict] = []
     for stop in due_stops_by_account(db, as_of, planned_visits, recommendations).values():
         if stop["due_date"] > planning_end:
             continue
         rep_name = stop.pop("rep_name")
         rep_id = stop.pop("rep_id")
+        if "unscheduled_reason" in stop:
+            unscheduled.append(_unscheduled_entry(stop, rep_name, rep_id))
+            continue
         schedule_by_rep[rep_name] = schedules.get(rep_id, DEFAULT_SCHEDULE)
         days_off_by_name[rep_name] = frozenset(off.get(rep_id, ()))
-        routes.setdefault(rep_name, []).append(stop)
+        rep_id_by_name[rep_name] = rep_id
+        routable.setdefault(rep_name, []).append(stop)
 
-    if not use_osrm:
-        return {
-            rep_name: _build_rep_route(
-                stops, use_osrm, None, as_of, planning_days, schedule_by_rep[rep_name], days_off_by_name[rep_name]
-            )
-            for rep_name, stops in routes.items()
-        }
-
-    # One shared connection across every rep's nearest-neighbor
-    # construction (and route-geometry fetch) in this request, not one
-    # per OSRM call -- see get_travel_distances_miles_batch's docstring.
-    with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as client:
+    def build(client: httpx.Client | None) -> dict[str, dict]:
         return {
             rep_name: _build_rep_route(
                 stops, use_osrm, client, as_of, planning_days, schedule_by_rep[rep_name], days_off_by_name[rep_name]
             )
-            for rep_name, stops in routes.items()
+            for rep_name, stops in routable.items()
         }
+
+    if use_osrm:
+        # One shared connection across every rep's nearest-neighbor
+        # construction (and route-geometry fetch) in this request, not one
+        # per OSRM call -- see get_travel_distances_miles_batch's docstring.
+        with httpx.Client(timeout=OSRM_TIMEOUT_SECONDS) as client:
+            routes = build(client)
+    else:
+        routes = build(None)
+
+    for rep_name, route in routes.items():
+        unscheduled += [_unscheduled_entry(stop, rep_name, rep_id_by_name[rep_name]) for stop in route["overflow"]]
+    unscheduled.sort(
+        key=lambda u: (
+            _REASON_ORDER[UnscheduledReason(u["reason"])],
+            u["rep_name"],
+            _PRIORITY.get(u["grade"], 3),
+            u["due_date"],
+            u["account_name"],
+        )
+    )
+    return {"routes": routes, "unscheduled": unscheduled}
+
+
+def generate_routes(
+    db: Session,
+    as_of: date | None = None,
+    planning_days: int = 7,
+    planned_visits: dict[int, date] | None = None,
+    recommendations: list[dict] | None = None,
+) -> dict[str, dict]:
+    """Accounts whose next scheduled visit falls within the upcoming
+    planning window (default 7 days), matching the sponsor's "generate
+    routes for the next 1-2 weeks" workflow -- not just accounts that are
+    already overdue as of today. Routes only, by rep name; plan_week also
+    lists the due accounts that aren't on a route.
+
+    `planned_visits` (account id -> date) counts stops already planned in
+    earlier weeks as visits -- see _due_stop.
+    """
+    return plan_week(db, as_of, planning_days, planned_visits, recommendations)["routes"]

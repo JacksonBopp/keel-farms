@@ -13,6 +13,7 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -37,6 +38,17 @@ class ActivityType(str, enum.Enum):
     SALES_VISIT = "sales_visit"
     DELIVERY = "delivery"
     BRAND_AMBASSADOR = "brand_ambassador"
+
+
+class UnscheduledReason(str, enum.Enum):
+    """Why a due account is not a stop in a week's plan (S-3.2). Listed in
+    this order of precedence: an account gets the first that applies."""
+
+    NO_LOCATION = "no_location"
+    OUTSIDE_SERVICE_AREA = "outside_service_area"
+    REP_INACTIVE = "rep_inactive"
+    OVER_CAPACITY = "over_capacity"
+    DELIVERY_RESTRICTIONS = "delivery_restrictions"
 
 
 class AccountType(str, enum.Enum):
@@ -325,9 +337,17 @@ class RoutePlan(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Whether the plan recorded its unscheduled due accounts when it was
+    # made (False on plans saved before that list existed).
+    unscheduled_recorded: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
 
     stops: Mapped[list["RoutePlanStop"]] = relationship(
         back_populates="plan", cascade="all, delete-orphan", order_by="RoutePlanStop.stop_order"
+    )
+    unscheduled: Mapped[list["RoutePlanUnscheduled"]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan", order_by="RoutePlanUnscheduled.id"
     )
 
 
@@ -372,6 +392,32 @@ class RoutePlanStop(Base):
     plan: Mapped["RoutePlan"] = relationship(back_populates="stops")
     rep: Mapped["Rep"] = relationship()
     account: Mapped["Account"] = relationship()
+
+
+class RoutePlanUnscheduled(Base):
+    """A due account the plan didn't schedule, and why (S-3.2, S-3.7) --
+    recorded when the plan is made, since "over capacity" can't be told
+    apart from "came due later" afterwards. Each due account is a stop or
+    one of these, never both."""
+
+    __tablename__ = "route_plan_unscheduled"
+    __table_args__ = (UniqueConstraint("plan_id", "account_id", name="uq_route_plan_unscheduled_plan_account"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("route_plans.id"), nullable=False, index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    # The account's rep when the plan was made.
+    rep_id: Mapped[int] = mapped_column(ForeignKey("reps.id"), nullable=False)
+    reason: Mapped[UnscheduledReason] = mapped_column(SAEnum(UnscheduledReason, native_enum=False, length=30), nullable=False)
+    # The specifics shown to the manager ("112 mi from Keel Farms (limit 80)").
+    detail: Mapped[str] = mapped_column(Text, nullable=False)
+    # Grade and due date when the plan was made: the order S-3.7 is checked in.
+    grade: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    due_date: Mapped[date] = mapped_column(Date, nullable=False)
+
+    plan: Mapped["RoutePlan"] = relationship(back_populates="unscheduled")
+    account: Mapped["Account"] = relationship()
+    rep: Mapped["Rep"] = relationship()
 
 
 class ImportBatch(Base):
