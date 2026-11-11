@@ -9,6 +9,7 @@ from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import Base
 from app.db.models import Account, AccountType, Rep, RepRole, Visit
 from app.services.distance import haversine_miles
+from app.services.grading import POLICY as GRADING_POLICY
 from app.services.reps import set_day_off
 from app.services.routing import generate_routes
 
@@ -115,6 +116,26 @@ def test_planned_visits_count_as_visits_for_future_weeks(db_session):
     stop = routes["Test Rep"]["stops"][0]
     assert stop["due_date"] == (planned + timedelta(days=14)).isoformat()
     assert "Planned for the week of" in stop["reason"]
+
+
+def test_a_planned_never_visited_account_comes_due_on_the_new_account_interval(db_session):
+    rep = Rep(name="Test Rep", role=RepRole.ROUTE_PEDAL, hire_date=date(2020, 1, 1))
+    db_session.add(rep)
+    db_session.flush()
+    account = _make_account(db_session, rep, "New Account", HOME_BASE_LAT, HOME_BASE_LON)
+    db_session.commit()
+    planned = TODAY - timedelta(days=3)
+    no_order_interval = GRADING_POLICY.new_interval_no_order
+
+    # Planned, but no visit has come in yet: not due again right away...
+    assert generate_routes(db_session, as_of=TODAY, planned_visits={account.id: planned}) == {}
+
+    # ...but once the new-account interval for no order has passed.
+    as_of = planned + timedelta(days=no_order_interval)
+    stop = generate_routes(db_session, as_of=as_of, planned_visits={account.id: planned})["Test Rep"]["stops"][0]
+    assert stop["due_date"] == as_of.isoformat()
+    assert stop["effective_interval_days"] == no_order_interval
+    assert f"due again every {no_order_interval} days" in stop["reason"]
 
 
 def test_suggested_stops_include_their_due_date(db_session):

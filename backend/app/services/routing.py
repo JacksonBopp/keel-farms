@@ -46,6 +46,7 @@ from app.services.distance import (
     haversine_miles,
     is_osrm_available,
 )
+from app.services.grading import POLICY as GRADING_POLICY
 from app.services.grading import AccountGrade, grade_all_accounts, resolve_visit_interval_days
 from app.services.recommendation import recommend_daily_assignments
 from app.services.rep_schedule import DEFAULT_SCHEDULE, WEEKDAY_NAMES, RepSchedule, rep_schedules
@@ -445,6 +446,13 @@ def _due_stop(
     counts_planned_visit = planned_visit is not None and (last_visit_date is None or planned_visit > last_visit_date)
     if counts_planned_visit:
         last_visit_date = planned_visit
+        if interval_days is None:
+            # Never visited and on no schedule yet ("visit now"). Once it is
+            # planned, that planned visit counts as its first visit, with no
+            # order known yet, so it comes due again on the new-account
+            # interval for no order (AGENTS D25) -- not every week, and never
+            # with no interval at all.
+            interval_days = GRADING_POLICY.new_interval_no_order
 
     if last_visit_date is not None:
         days_since = (as_of - last_visit_date).days

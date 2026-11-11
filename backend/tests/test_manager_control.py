@@ -157,6 +157,25 @@ def test_next_week_counts_this_weeks_planned_stops_as_visits(db_session, rep):
     assert {s.account_id for s in _active(next_week)} == {weekly.id}
 
 
+def test_next_week_opens_after_a_never_visited_account_was_planned_this_week(db_session, rep):
+    # A never-visited new account has no visit interval yet ("visit now").
+    # Once this week's plan includes it, the following weeks must still
+    # open -- they used to fail adding no interval to the planned visit.
+    never_visited = _make_account(db_session, rep, "Never visited", days_ago=None)
+
+    this_week = open_week(db_session)
+    assert [s.account_id for s in _active(this_week)] == [never_visited.id]
+
+    next_week = open_week(db_session, NEXT_WEEK)
+    week_after = open_week(db_session, NEXT_WEEK + timedelta(weeks=1))
+    suggest_week(db_session, NEXT_WEEK)
+    serialize_plan(db_session, next_week)
+
+    # Not planned again a week later: it waits for the new-account interval.
+    assert never_visited.id not in {s.account_id for s in _active(next_week)}
+    assert never_visited.id not in {s.account_id for s in _active(week_after)}
+
+
 def test_a_stop_removed_this_week_is_still_due_next_week(db_session, rep):
     biweekly = _make_account(db_session, rep, "Biweekly", days_ago=14)
     this_week = open_week(db_session)
