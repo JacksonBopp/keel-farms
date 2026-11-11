@@ -65,6 +65,7 @@ type DisplayStop = SuggestedStop &
       | 'activity_type'
       | 'restriction_broken'
       | 'outside_service_area_miles'
+      | 'covering_for'
     >
   >
 
@@ -481,6 +482,21 @@ export function WeekPlanView() {
     applyEdit((id) => addWeekPlanStop(id, { rep_id: rep.id, account_id: accountId, day_date: dayDate }))
   }
 
+  // An Over Capacity account given to another rep with room -- the manager's
+  // click is the approval; the account keeps its owner.
+  function acceptCover(account: UnscheduledAccount) {
+    const cover = account.cover_suggestion
+    if (!cover) return
+    applyEdit((id) =>
+      addWeekPlanStop(id, {
+        rep_id: cover.rep_id,
+        account_id: account.account_id,
+        day_date: cover.day_date,
+        day_position: cover.day_position,
+      }),
+    )
+  }
+
   // An account outside the service area, taken off the books by the manager
   // from the unscheduled list: the plan and suggestion reload without it.
   async function deactivateAccount(account: UnscheduledAccount) {
@@ -845,6 +861,7 @@ export function WeekPlanView() {
               canDeactivate={!plan.is_past}
               busy={busy}
               onAdd={(u) => addStop(u.rep_name, u.account_id)}
+              onCover={acceptCover}
               onDeactivate={deactivateAccount}
             />
           ) : null}
@@ -953,6 +970,9 @@ export function WeekPlanView() {
                             {stop.restriction_broken && (
                               <span className="plan-badge plan-badge-warn">{stop.restriction_broken}</span>
                             )}
+                            {stop.covering_for && (
+                              <span className="plan-badge">Covering for {stop.covering_for}</span>
+                            )}
                             {stop.outside_service_area_miles != null && (
                               <span className="plan-badge plan-badge-warn">
                                 Outside service area: {stop.outside_service_area_miles} mi
@@ -1048,6 +1068,7 @@ function UnscheduledList({
   canDeactivate,
   busy,
   onAdd,
+  onCover,
   onDeactivate,
 }: {
   entries: UnscheduledAccount[]
@@ -1055,6 +1076,7 @@ function UnscheduledList({
   canDeactivate: boolean
   busy: boolean
   onAdd: (account: UnscheduledAccount) => void
+  onCover: (account: UnscheduledAccount) => void
   onDeactivate: (account: UnscheduledAccount) => void
 }) {
   const groups = UNSCHEDULED_ORDER.map((reason) => entries.filter((u) => u.reason === reason)).filter((g) => g.length > 0)
@@ -1079,7 +1101,22 @@ function UnscheduledList({
                   {u.over_capacity_last_week && (
                     <span className="plan-badge plan-badge-warn">Also over capacity last week</span>
                   )}
+                  {u.cover_suggestion && (
+                    <span className="plan-unscheduled-cover">
+                      {' '}
+                      Suggested: {u.cover_suggestion.rep_name} · {u.cover_suggestion.day_label} · +
+                      {u.cover_suggestion.extra_miles} mi
+                    </span>
+                  )}
+                  {u.cover_suggestion === null && (
+                    <span className="plan-unscheduled-cover"> No other rep has room nearby this week.</span>
+                  )}
                 </span>
+                {canAdd && u.cover_suggestion && (
+                  <Button variant="secondary" className="btn-compact" onClick={() => onCover(u)} disabled={busy}>
+                    Add to {u.cover_suggestion.rep_name} ({u.cover_suggestion.day_label})
+                  </Button>
+                )}
                 {canAdd && (u.reason === 'over_capacity' || u.reason === 'delivery_restrictions') && (
                   <Button variant="ghost" className="btn-compact" onClick={() => onAdd(u)} disabled={busy}>
                     Add to plan

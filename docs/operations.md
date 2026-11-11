@@ -64,6 +64,10 @@ After that, use the app:
    delivery restrictions (add it by hand if it matters), outside the service
    area (add it anyway, or deactivate it), no map location, or an inactive
    rep. The list is saved with the plan; **Reset to suggested** rebuilds it.
+   An Over Capacity account shows another rep with room nearby that week
+   ("Suggested: Rep B · Tue · +6 mi"); while editing, **Add to Rep B (Tue)**
+   puts it on that day. The account keeps its own rep; the stop shows
+   "Covering for".
 3. On each day, **Copy for rep** and send it by text or email. Reps tap the
    Google Maps link; they never log in.
 4. Before planning, mark any rep's days off on the **Reps** tab, and keep
@@ -117,7 +121,7 @@ else needs changing. `GET /api/policy` shows the values in force.
 | File | Holds |
 |---|---|
 | `grading_policy.json` | Grade window and cutoffs, visit interval per grade (A 7, B 14, C 30 days), new-account period and intervals, Drop rule, watch margin |
-| `routing_policy.json` | Service radius (80 mi), daily loop limit (160 mi), day start, average speed, minutes per stop, default rep week and stops per day, schedule look-back, prospect radius (50 mi) and the "near an A/B account" distance (5 mi) |
+| `routing_policy.json` | Service radius (80 mi), daily loop limit (160 mi), most extra miles for a cover suggestion (30), day start, average speed, minutes per stop, default rep week and stops per day, schedule look-back, prospect radius (50 mi) and the "near an A/B account" distance (5 mi) |
 | `recommendation_policy.json` | $/stop target ($120), "well above target" multiple, status look-back, zero-sale share that flags review, minimum visits for on-demand, Rep Performance look-back |
 
 ## 7. When something looks wrong

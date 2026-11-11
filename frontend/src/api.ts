@@ -329,7 +329,8 @@ export function fetchPlanReview(planId: number): Promise<PlanReview> {
 
 export function addWeekPlanStop(
   planId: number,
-  body: { rep_id: number; account_id: number; position?: number; day_date?: string },
+  // day_position: with day_date, its place in that day (1 = first).
+  body: { rep_id: number; account_id: number; position?: number; day_date?: string; day_position?: number },
 ): Promise<WeekPlan> {
   return planRequest<WeekPlan>(`${plansUrl}/${planId}/stops`, 'POST', body)
 }

@@ -41,6 +41,7 @@ from app.services.arrival import (
     restrictions_of,
     window_label,
 )
+from app.services.cover import cover_suggestions
 from app.services.distance import (
     OSRM_TIMEOUT_SECONDS,
     get_route_with_legs,
@@ -483,11 +484,13 @@ def add_stop(
     position: int | None = None,
     day_date: date | None = None,
     activity_type: ActivityType | None = None,
+    day_position: int | None = None,
 ) -> RoutePlan:
     """Adds a stop to a rep's week. With `day_date` it goes at the end of
-    that day; with `position` (its place in the rep's whole week) it
-    joins the day of the stop it lands next to; with neither it goes on
-    the rep's lightest remaining work day.
+    that day -- or, with `day_position` too, at that place in the day (1 =
+    first), as a cover suggestion places it; with `position` (its place in
+    the rep's whole week) it joins the day of the stop it lands next to;
+    with none of them it goes on the rep's lightest remaining work day.
     """
     plan = _get_plan_or_raise(db, plan_id)
     _require_draft(plan)
@@ -529,6 +532,10 @@ def add_stop(
     insert_at = len(rep_stops)
     if day_date is not None:
         stop.day_date = day_date
+        if day_position is not None:
+            day_stops = [s for s in rep_stops if s.day_date == day_date]
+            if 0 < day_position <= len(day_stops):
+                insert_at = rep_stops.index(day_stops[day_position - 1])
     elif position is not None and rep_stops:
         insert_at = max(0, min(position - 1, len(rep_stops)))
         stop.day_date = rep_stops[min(insert_at, len(rep_stops) - 1)].day_date
@@ -818,6 +825,8 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
     days_by_rep: dict[str, list[dict]] = {}
     schedules = rep_schedules(db)
     days_off = days_off_by_rep(db, plan.week_start, week_end)
+    all_reps = db.execute(select(Rep).order_by(Rep.name)).scalars().all()
+    rep_name_by_id = {r.id: r.name for r in all_reps}
 
     def _build(client: httpx.Client | None) -> None:
         for rep_name in reps:
@@ -877,6 +886,11 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                             "restriction_broken": broken_restriction(restrictions[position - 1], day_date, arrival),
                             # Only a manager's add can put one here (S-3.4).
                             "outside_service_area_miles": _miles_if_outside(account),
+                            # Another rep's account, covered this week (S-3.3:
+                            # the account keeps its owner).
+                            "covering_for": (
+                                rep_name_by_id.get(account.rep_id) if account.rep_id != stop.rep_id else None
+                            ),
                         }
                     )
                 rep_days.append(
@@ -930,6 +944,21 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
         if u.account_id not in in_plan and u.account.is_active
     ]
     listed = {u.account_id for u in plan.unscheduled}
+    # Another rep with room, for each Over Capacity account of a draft the
+    # manager can still edit (cover.py) -- accepted by adding the stop.
+    over_capacity = [
+        u.account
+        for u in plan.unscheduled
+        if u.reason == UnscheduledReason.OVER_CAPACITY and u.account_id not in in_plan and u.account.is_active
+    ]
+    editable = not is_past and plan.status == PlanStatus.DRAFT
+    covers = (
+        cover_suggestions(plan, over_capacity, all_reps, schedules, days_off, _today())
+        if editable and over_capacity
+        else {}
+    )
+    for entry in unscheduled:
+        entry["cover_suggestion"] = covers.get(entry["account_id"])
     # Planned last week but not visited (once the data covers that week):
     # these lead the list, so a skipped stop is carried into this week.
     skipped = (

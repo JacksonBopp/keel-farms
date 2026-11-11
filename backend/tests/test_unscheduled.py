@@ -18,6 +18,7 @@ from app.services.account_management import set_account_active
 from app.services.distance import haversine_miles
 from app.services.manager_control import (
     add_stop,
+    approve_plan,
     open_week,
     reset_plan,
     serialize_plan,
@@ -276,3 +277,97 @@ def test_a_plan_saved_before_the_list_existed_says_it_was_not_recorded(db_sessio
 
     assert serialize_plan(db_session, plan)["unscheduled"] is None
     assert serialize_plan(db_session, reset_plan(db_session, plan.id))["unscheduled"] == []
+
+
+# --- Another rep with room (cover.py) ---------------------------------------
+
+
+def _miles_east(miles: float) -> float:
+    return HOME_BASE_LON + miles / haversine_miles(HOME_BASE_LAT, 0, HOME_BASE_LAT, 1)
+
+
+@pytest.fixture()
+def monday():
+    """Plan on the week's Monday, so every work day is still ahead."""
+    with patch.object(manager_control, "_today", return_value=WEEK_START):
+        yield
+
+
+def _over_capacity(shown):
+    return {u["account_name"]: u for u in shown["unscheduled"] if u["reason"] == "over_capacity"}
+
+
+@pytest.mark.usefixtures("monday")
+def test_over_capacity_accounts_get_the_rep_whose_day_takes_them_for_the_fewest_miles(db_session):
+    _crowded_week(db_session)  # Rep One: 2 C accounts over capacity, 2 and 3 mi north
+    _rep(db_session, "Alpha")  # free all week: an empty day is 2 x the distance
+    bravo = _rep(db_session, "Bravo")  # already driving 20 mi east on Monday
+    _account(db_session, bravo, "Bravo's store", "B", lon=_miles_east(20))
+
+    over = _over_capacity(serialize_plan(db_session, open_week(db_session)))
+
+    suggestion = over["C account 1"]["cover_suggestion"]
+    assert (suggestion["rep_name"], suggestion["day_date"], suggestion["day_label"]) == ("Bravo", "2026-08-31", "Mon Aug 31")
+    assert suggestion["day_position"] == 1
+    assert 0 < suggestion["extra_miles"] < 4  # less than Alpha's empty-day 4 mi round trip
+
+
+@pytest.mark.usefixtures("monday")
+def test_no_cover_from_inactive_reps_reps_off_all_week_or_detours_past_the_limit(db_session):
+    owner = _rep(db_session)
+    for offset in range(5):  # no days at all: everything due is over capacity
+        set_day_off(db_session, owner.id, WEEK_START + timedelta(days=offset), True)
+    _account(db_session, owner, "Near", "B", miles_north=2)
+    _account(db_session, owner, "Too far to detour", "B", miles_north=20)  # an empty day is a 40-mi detour
+    _rep(db_session, "Former", active=False)
+    away = _rep(db_session, "Away")
+    for offset in range(7):
+        set_day_off(db_session, away.id, WEEK_START + timedelta(days=offset), True)
+
+    over = _over_capacity(serialize_plan(db_session, open_week(db_session)))
+    assert over["Near"]["cover_suggestion"] is None
+    assert over["Too far to detour"]["cover_suggestion"] is None
+
+    _rep(db_session, "Helper")
+    over = _over_capacity(serialize_plan(db_session, open_week(db_session)))
+    assert over["Near"]["cover_suggestion"]["rep_name"] == "Helper"
+    assert over["Too far to detour"]["cover_suggestion"] is None
+
+
+@pytest.mark.usefixtures("monday")
+def test_accepting_a_cover_adds_the_stop_to_that_rep_and_day_and_keeps_the_owner(db_session):
+    owner, accounts = _crowded_week(db_session)
+    bravo = _rep(db_session, "Bravo")
+    _account(db_session, bravo, "Bravo's store", "B", lon=_miles_east(20))
+    plan = open_week(db_session)
+    entry = _over_capacity(serialize_plan(db_session, plan))["C account 1"]
+    cover = entry["cover_suggestion"]
+
+    shown = serialize_plan(
+        db_session,
+        add_stop(
+            db_session,
+            plan.id,
+            cover["rep_id"],
+            entry["account_id"],
+            day_date=date.fromisoformat(cover["day_date"]),
+            day_position=cover["day_position"],
+        ),
+    )
+
+    stop = next(s for s in shown["routes"]["Bravo"] if s["account_id"] == entry["account_id"])
+    assert (stop["day_date"], stop["day_stop_order"], stop["covering_for"]) == (cover["day_date"], 1, "Rep One")
+    assert all(s["covering_for"] is None for s in shown["routes"]["Rep One"])
+    assert accounts["C1"].rep_id == owner.id
+    assert entry["account_id"] not in [u["account_id"] for u in shown["unscheduled"]]
+
+
+def test_an_approved_plan_offers_no_cover(db_session):
+    _crowded_week(db_session)
+    _rep(db_session, "Helper")
+    plan = open_week(db_session)
+
+    shown = serialize_plan(db_session, approve_plan(db_session, plan.id))
+
+    assert [u["cover_suggestion"] for u in _over_capacity(shown).values()] == [None, None]
+

@@ -15,6 +15,7 @@ def get_policy() -> dict:
         "recommendation_lookback_days": RECOMMENDATION_POLICY.lookback_days,
         "service_radius_miles": ROUTING_POLICY.service_radius_miles,
         "max_day_loop_miles": ROUTING_POLICY.max_day_loop_miles,
+        "max_cover_detour_miles": ROUTING_POLICY.max_cover_detour_miles,
         "day_start": ROUTING_POLICY.day_start.strftime("%H:%M"),
         "average_speed_mph": ROUTING_POLICY.average_speed_mph,
         "minutes_at_stop": ROUTING_POLICY.minutes_at_stop,
