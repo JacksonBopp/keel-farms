@@ -14,7 +14,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import import_mobisoft
-from app.db.models import Account, AccountType, Call, ImportBatch, Rep, RepRole, SourceRow, Visit
+from app.db.models import (
+    Account,
+    AccountType,
+    Call,
+    ImportBatch,
+    LocationSource,
+    Rep,
+    RepRole,
+    SourceRow,
+    Visit,
+)
 from tests.mobisoft_fixture import FIXTURE, fixture_as_xlsx
 
 MOBISOFT_HEADER = [
@@ -813,6 +823,61 @@ def test_quickbooks_address_places_an_account_on_the_map(import_env, monkeypatch
         assert (account.latitude, account.longitude) == (28.01, -82.12)
     finally:
         db.close()
+
+
+def test_a_location_a_manager_set_is_kept_by_later_imports(import_env, monkeypatch):
+    # S-1.8: once a manager has typed the address or dropped the pin, the
+    # QuickBooks copy doesn't replace it.
+    customer = import_mobisoft.QuickBooksCustomer(
+        name="Bottles Pub", street="123 Main St", city="Plant City", state="FL", zip_code="33563", customer_type=""
+    )
+    _fake_quickbooks(monkeypatch, customer)
+    query = import_mobisoft.address_queries("123 Main St", "Plant City", "FL", "33563")[0]
+    with open(import_env["tmp_path"] / "geocode_cache.csv", "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows([["query", "lat", "lon"], [query, "28.01", "-82.12"]])
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        account = db.query(Account).one()
+        assert account.location_source == LocationSource.GEOCODED
+        account.street_address, account.city, account.zip_code = "9 Back Rd", "Dover", "33527"
+        account.latitude, account.longitude = 27.99, -82.22
+        account.location_source = LocationSource.MANAGER
+        db.commit()
+    finally:
+        db.close()
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        account = db.query(Account).one()
+        assert (account.street_address, account.city, account.zip_code) == ("9 Back Rd", "Dover", "33527")
+        assert (account.latitude, account.longitude) == (27.99, -82.22)
+        assert account.quickbooks_name == "Bottles Pub"  # still linked to its customer
+    finally:
+        db.close()
+
+
+def test_accounts_with_no_pin_are_listed_with_the_reason_no_location(import_env, monkeypatch):
+    customer = import_mobisoft.QuickBooksCustomer(
+        name="Bottles Pub", street="123 Main St", city="Plant City", state="FL", zip_code="33563", customer_type=""
+    )
+    _fake_quickbooks(monkeypatch, customer)
+    # Every geocoder misses (cached as "not found"), so no live call is made.
+    queries = import_mobisoft.address_queries("123 Main St", "Plant City", "FL", "33563")
+    business = import_mobisoft.business_query("Bottles Pub", "123 Main St", "Plant City", "FL", "33563")
+    rows = [[q, "", ""] for q in queries + [business]] + [["census|" + q, "", ""] for q in queries + [business]]
+    rows.append(["osmname|Bottles Pub, Plant City, FL|123 Main St|33563", "", ""])
+    with open(import_env["tmp_path"] / "geocode_cache.csv", "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows([["query", "lat", "lon"], *rows])
+
+    import_mobisoft.import_data()
+
+    with open(import_env["tmp_path"] / "geocoding_review.csv", encoding="utf-8") as f:
+        review = list(csv.DictReader(f))
+    assert [(r["account_name"], r["note"].split(":")[0]) for r in review] == [("Bottles Pub", "No location")]
 
 
 def test_quickbooks_customer_type_overrides_keyword_guess_for_chains(import_env, monkeypatch):

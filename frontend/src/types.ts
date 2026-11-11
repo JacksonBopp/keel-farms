@@ -213,6 +213,9 @@ export type UnscheduledAccount = {
   reason_label: string
   // The specifics: '112 mi from Keel Farms (limit 80).'
   detail: string
+  // Its address, for fixing a 'No location' entry in place (S-1.8).
+  street_address?: string | null
+  zip_code?: string | null
   // Also listed as Over Capacity in last week's plan.
   over_capacity_last_week: boolean
   // On Over Capacity accounts of a draft plan: another rep with room, or
@@ -444,7 +447,31 @@ export type AccountRecord = {
   blocked_weekdays?: number[]
   receiving_start?: string | null
   receiving_end?: string | null
+  // The map pin (null when it has none, S-1.8) and who set it. Optional so
+  // older fixtures type-check.
+  latitude?: number | null
+  longitude?: number | null
+  location_source?: 'geocoded' | 'manager' | null
 }
+
+// An active account with no map pin (S-1.8), and why it couldn't be placed.
+export type AccountNeedingLocation = {
+  account_id: number
+  account_name: string
+  city: string
+  street_address: string | null
+  zip_code: string | null
+  rep_name: string
+  reason: string
+}
+
+// Where a typed address is (POST /api/accounts/{id}/locate) -- nothing saved.
+export type LocationLookup =
+  | { found: false }
+  | { found: true; latitude: number; longitude: number; miles_from_keel_farms: number; outside_service_area: boolean }
+
+// What an account's address and pin are saved as, with its distance.
+export type SavedLocation = AccountRecord & { miles_from_keel_farms: number; outside_service_area: boolean }
 
 export type ProspectTier = 'high_potential' | 'some_potential' | 'low_signal'
 

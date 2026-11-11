@@ -37,8 +37,10 @@ uvicorn app.main:app --reload
 API runs at http://localhost:8000, docs at http://localhost:8000/docs.
 
 `app.db.seed` generates realistic **synthetic** sample data shaped like the
-real business (170 accounts within ~50mi of Plant City FL, 3 reps, seasonal
-patterns) -- it is not real Keel Farms data. See
+real business (170 accounts with made-up street addresses in towns around
+Plant City FL, 3 reps, seasonal patterns; 4 accounts have no map pin, as
+happens with real imports, so the location fixer has something to show) --
+it is not real Keel Farms data. See
 [docs/requirements.md](docs/requirements.md#discovery-findings-kickoff-meeting-2026-09-03)
 for why we're developing against synthetic data.
 

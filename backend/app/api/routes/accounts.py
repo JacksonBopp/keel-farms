@@ -6,6 +6,12 @@ from sqlalchemy.orm import Session
 
 from app.db.base import get_db
 from app.db.models import Account, AccountType
+from app.services.account_location import (
+    LocationOutOfBoundsError,
+    accounts_needing_location,
+    locate_address,
+    set_location,
+)
 from app.services.account_management import (
     AccountNotFoundError,
     InactiveRepError,
@@ -132,6 +138,51 @@ def post_reassign_accounts(body: RepAssignments, db: Session = Depends(get_db)) 
     except AccountNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (RepNotFoundError, InactiveRepError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/accounts/needs-location")
+def get_accounts_needing_location(db: Session = Depends(get_db)) -> list[dict]:
+    """Active accounts with no map pin, and why (S-1.8)."""
+    return accounts_needing_location(db)
+
+
+class AddressLookup(BaseModel):
+    street_address: str = Field(min_length=1)
+    city: str = Field(min_length=1)
+    zip_code: str | None = None
+
+
+@router.post("/accounts/{account_id}/locate")
+def post_locate_account(account_id: int, body: AddressLookup, db: Session = Depends(get_db)) -> dict:
+    """Where a typed address is, for the manager to confirm -- nothing is
+    saved. `found` is false when no geocoder places it (or none answers):
+    the manager drops the pin by hand instead."""
+    account = db.get(Account, account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail=f"No account with id {account_id}")
+    found = locate_address(body.street_address, body.city, body.zip_code, business_name=account.name)
+    return {"found": True, **found} if found else {"found": False}
+
+
+class LocationUpdate(BaseModel):
+    street_address: str | None = None
+    city: str = Field(min_length=1)
+    zip_code: str | None = None
+    latitude: float
+    longitude: float
+
+
+@router.patch("/accounts/{account_id}/location")
+def patch_account_location(account_id: int, body: LocationUpdate, db: Session = Depends(get_db)) -> dict:
+    """Save the address and pin a manager confirmed (S-1.8)."""
+    try:
+        return set_location(
+            db, account_id, body.street_address, body.city, body.zip_code, body.latitude, body.longitude
+        )
+    except AccountNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LocationOutOfBoundsError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

@@ -36,10 +36,13 @@ from app.db.base import Base, SessionLocal, engine
 from app.db.import_mobisoft import IMPORT_SOURCE, MOBISOFT_CSV, import_data
 from app.db.import_prospects import LICENSE_CSV, ZCTA_TXT, import_prospects
 from app.db.import_quickbooks import import_quickbooks
-from app.db.models import Account, AccountGradeHistory, ImportBatch, Rep
+from app.db.models import Account, AccountGradeHistory, ImportBatch, LocationSource, Rep
 from app.services.grade_history import record_grades
 
 _OVERRIDE_FIELDS = ("override_interval_days", "override_weekday", "override_grade")
+# A location a manager typed or dropped on the map (S-1.8) is kept too --
+# the rebuilt import would otherwise put back the QuickBooks address, or none.
+_LOCATION_FIELDS = ("street_address", "city", "zip_code", "latitude", "longitude", "location_source")
 
 
 def _account_ref(account: Account) -> dict:
@@ -67,9 +70,13 @@ def save_overrides() -> list[dict]:
     db = SessionLocal()
     try:
         return [
-            {**_account_ref(a), **{f: getattr(a, f) for f in _OVERRIDE_FIELDS}}
+            {
+                **_account_ref(a),
+                **{f: getattr(a, f) for f in _OVERRIDE_FIELDS},
+                **({f: getattr(a, f) for f in _LOCATION_FIELDS} if a.location_source == LocationSource.MANAGER else {}),
+            }
             for a in db.execute(select(Account)).scalars()
-            if any(getattr(a, f) is not None for f in _OVERRIDE_FIELDS)
+            if any(getattr(a, f) is not None for f in _OVERRIDE_FIELDS) or a.location_source == LocationSource.MANAGER
         ]
     finally:
         db.close()
@@ -89,6 +96,9 @@ def restore_overrides(saved: list[dict]) -> list[str]:
             account = db.get(Account, account_id)
             for f in _OVERRIDE_FIELDS:
                 setattr(account, f, entry[f])
+            for f in _LOCATION_FIELDS:
+                if f in entry:
+                    setattr(account, f, entry[f])
         db.commit()
         return sorted(missing)
     finally:

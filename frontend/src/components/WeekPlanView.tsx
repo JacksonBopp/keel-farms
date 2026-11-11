@@ -44,6 +44,7 @@ import type {
   WeekPlan,
   WeekSuggestion,
 } from '../types'
+import { LocationEditor } from './LocationEditor'
 import { TierBadge } from './ProspectsView'
 import { RouteMap } from './RouteMap'
 import { Button } from './ui/Button'
@@ -1080,6 +1081,9 @@ function UnscheduledList({
   onDeactivate: (account: UnscheduledAccount) => void
 }) {
   const groups = UNSCHEDULED_ORDER.map((reason) => entries.filter((u) => u.reason === reason)).filter((g) => g.length > 0)
+  // A "No location" account being placed right here (S-1.8), and what was saved.
+  const [locating, setLocating] = useState<number | null>(null)
+  const [placed, setPlaced] = useState<Record<number, string>>({})
   return (
     <section className="plan-unscheduled" aria-labelledby="plan-unscheduled-heading">
       <h3 id="plan-unscheduled-heading">
@@ -1121,6 +1125,38 @@ function UnscheduledList({
                   <Button variant="ghost" className="btn-compact" onClick={() => onAdd(u)} disabled={busy}>
                     Add to plan
                   </Button>
+                )}
+                {u.reason === 'no_location' && !placed[u.account_id] && locating !== u.account_id && (
+                  <Button
+                    variant="ghost"
+                    className="btn-compact"
+                    onClick={() => setLocating(u.account_id)}
+                    aria-label={`Set location of ${u.account_name}`}
+                  >
+                    Set location
+                  </Button>
+                )}
+                {placed[u.account_id] && <span className="plan-unscheduled-cover">{placed[u.account_id]}</span>}
+                {locating === u.account_id && (
+                  <LocationEditor
+                    account={{
+                      id: u.account_id,
+                      name: u.account_name,
+                      street_address: u.street_address ?? null,
+                      city: u.city,
+                      zip_code: u.zip_code ?? null,
+                    }}
+                    onSaved={(saved) => {
+                      setLocating(null)
+                      setPlaced({
+                        ...placed,
+                        [u.account_id]: saved.outside_service_area
+                          ? `Location saved: ${saved.miles_from_keel_farms} mi out, outside the service area.`
+                          : 'Location saved -- reset the plan to route it.',
+                      })
+                    }}
+                    onCancel={() => setLocating(null)}
+                  />
                 )}
                 {u.reason === 'outside_service_area' && (
                   <>

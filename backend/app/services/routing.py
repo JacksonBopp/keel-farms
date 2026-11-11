@@ -497,6 +497,7 @@ def _due_stop(
         "account_name": account.name,
         "city": account.city,
         "street_address": account.street_address,
+        "zip_code": account.zip_code,
         "latitude": account.latitude,
         "longitude": account.longitude,
         "rep_name": account.rep.name,
@@ -617,6 +618,9 @@ def _unscheduled_entry(stop: dict, rep_name: str, rep_id: int) -> dict:
         "account_id": stop["account_id"],
         "account_name": stop["account_name"],
         "city": stop["city"],
+        # For fixing a "No location" entry in place (S-1.8).
+        "street_address": stop["street_address"],
+        "zip_code": stop["zip_code"],
         "rep_id": rep_id,
         "rep_name": rep_name,
         "grade": stop["grade"],

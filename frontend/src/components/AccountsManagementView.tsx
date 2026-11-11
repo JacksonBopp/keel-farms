@@ -9,9 +9,20 @@ import {
   updateAccountRep,
   updateAccountReceiving,
   fetchAccountsNeedingRep,
+  fetchAccountsNeedingLocation,
   reassignAccounts,
 } from '../api'
-import type { AccountGrade, AccountNeedingRep, AccountRecord, AccountType, GradeHistoryEntry, RepInfo } from '../types'
+import type {
+  AccountGrade,
+  AccountNeedingLocation,
+  AccountNeedingRep,
+  AccountRecord,
+  AccountType,
+  GradeHistoryEntry,
+  RepInfo,
+  SavedLocation,
+} from '../types'
+import { LocationEditor } from './LocationEditor'
 import { Button } from './ui/Button'
 import { GradeFlagBadge } from './ui/GradeFlagBadge'
 
@@ -200,6 +211,76 @@ function RepSelect({
   )
 }
 
+function savedLocationNote(saved: SavedLocation): string {
+  return saved.outside_service_area
+    ? `Saved ${saved.name}: ${saved.miles_from_keel_farms} mi from Keel Farms, outside the service area -- it won't be routed.`
+    : `Saved ${saved.name}: ${saved.miles_from_keel_farms} mi from Keel Farms. Reset a week's plan to route it.`
+}
+
+// Active accounts with no map pin (S-1.8): kept off routes until a manager
+// types the address or drops the pin.
+function AccountsNeedingLocation({
+  entries,
+  onSaved,
+}: {
+  entries: AccountNeedingLocation[]
+  onSaved: (saved: SavedLocation) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState<number | null>(null)
+  return (
+    <section className="plan-unscheduled accounts-needing-rep" aria-labelledby="accounts-needing-location-heading">
+      <h3 id="accounts-needing-location-heading">
+        Needs a location ({entries.length})
+      </h3>
+      <p className="dashboard-hint">
+        No location: these accounts have no map pin, so they can't be routed. Type the address and find it on the map, or
+        drop the pin by hand.
+      </p>
+      <Button variant="secondary" className="btn-compact" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {open ? 'Hide' : 'Show accounts'}
+      </Button>
+      {open && (
+        <ul className="accounts-needing-rep-list">
+          {entries.map((e) => (
+            <li key={e.account_id}>
+              <span>
+                <strong>{e.account_name}</strong> ({e.city}, {e.rep_name}){' '}
+                <span className="plan-unscheduled-detail">{e.reason}</span>
+              </span>
+              {editing === e.account_id ? (
+                <LocationEditor
+                  account={{
+                    id: e.account_id,
+                    name: e.account_name,
+                    street_address: e.street_address,
+                    city: e.city,
+                    zip_code: e.zip_code,
+                  }}
+                  onSaved={(saved) => {
+                    setEditing(null)
+                    onSaved(saved)
+                  }}
+                  onCancel={() => setEditing(null)}
+                />
+              ) : (
+                <Button
+                  variant="ghost"
+                  className="btn-compact"
+                  onClick={() => setEditing(e.account_id)}
+                  aria-label={`Set location of ${e.account_name}`}
+                >
+                  Set location
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 // Active accounts whose rep has left, each with a suggested new owner
 // pre-selected; the manager assigns them one by one or all at once.
 function AccountsNeedingRep({
@@ -294,11 +375,22 @@ function AccountsNeedingRep({
   )
 }
 
-function AccountRow({ account, reps, onChange }: { account: AccountRecord; reps: RepInfo[]; onChange: () => void }) {
+function AccountRow({
+  account,
+  reps,
+  onChange,
+  onLocationSaved,
+}: {
+  account: AccountRecord
+  reps: RepInfo[]
+  onChange: () => void
+  onLocationSaved: (saved: SavedLocation) => void
+}) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [showReceiving, setShowReceiving] = useState(false)
+  const [showLocation, setShowLocation] = useState(false)
 
   async function handleToggleActive() {
     setBusy(true)
@@ -409,6 +501,15 @@ function AccountRow({ account, reps, onChange }: { account: AccountRecord; reps:
             >
               {showReceiving ? 'Close hours' : 'Edit hours'}
             </Button>
+            <Button
+              variant="secondary"
+              className="btn-compact"
+              onClick={() => setShowLocation(!showLocation)}
+              aria-expanded={showLocation}
+              aria-label={`Location of ${account.name}`}
+            >
+              {showLocation ? 'Close location' : account.latitude == null ? 'Set location' : 'Edit location'}
+            </Button>
           </div>
           {error && <div className="dashboard-hint data-source-error">{error}</div>}
         </td>
@@ -422,6 +523,20 @@ function AccountRow({ account, reps, onChange }: { account: AccountRecord; reps:
                 setShowReceiving(false)
                 onChange()
               }}
+            />
+          </td>
+        </tr>
+      )}
+      {showLocation && (
+        <tr>
+          <td colSpan={COLUMN_COUNT}>
+            <LocationEditor
+              account={account}
+              onSaved={(saved) => {
+                setShowLocation(false)
+                onLocationSaved(saved)
+              }}
+              onCancel={() => setShowLocation(false)}
             />
           </td>
         </tr>
@@ -442,6 +557,8 @@ export function AccountsManagementView() {
   const [accounts, setAccounts] = useState<AccountRecord[] | null>(null)
   const [reps, setReps] = useState<RepInfo[]>([])
   const [needingRep, setNeedingRep] = useState<AccountNeedingRep[]>([])
+  const [needingLocation, setNeedingLocation] = useState<AccountNeedingLocation[]>([])
+  const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const [newName, setNewName] = useState('')
@@ -461,6 +578,14 @@ export function AccountsManagementView() {
       .then(setNeedingRep)
       // Extra information; the table works without it.
       .catch(() => setNeedingRep([]))
+    fetchAccountsNeedingLocation()
+      .then(setNeedingLocation)
+      .catch(() => setNeedingLocation([]))
+  }
+
+  function locationSaved(saved: SavedLocation) {
+    setNotice(savedLocationNote(saved))
+    load()
   }
 
   useEffect(() => {
@@ -538,6 +663,12 @@ export function AccountsManagementView() {
 
       {error && <div className="dashboard-hint data-source-error">{error}</div>}
 
+      {notice && (
+        <div className="plan-notice plan-notice-info" role="status">
+          {notice}
+        </div>
+      )}
+      {needingLocation.length > 0 && <AccountsNeedingLocation entries={needingLocation} onSaved={locationSaved} />}
       {needingRep.length > 0 && <AccountsNeedingRep entries={needingRep} reps={reps} onAssigned={load} />}
 
       {accounts.length === 0 ? (
@@ -561,7 +692,13 @@ export function AccountsManagementView() {
           </thead>
           <tbody>
             {accounts.map((account) => (
-              <AccountRow key={account.id} account={account} reps={reps} onChange={load} />
+              <AccountRow
+                key={account.id}
+                account={account}
+                reps={reps}
+                onChange={load}
+                onLocationSaved={locationSaved}
+              />
             ))}
           </tbody>
         </table>

@@ -51,6 +51,13 @@ class UnscheduledReason(str, enum.Enum):
     DELIVERY_RESTRICTIONS = "delivery_restrictions"
 
 
+class LocationSource(str, enum.Enum):
+    """Where an account's map pin and address came from (S-1.8)."""
+
+    GEOCODED = "geocoded"  # placed by an import's geocoders
+    MANAGER = "manager"  # typed or dropped on the map by a manager -- imports keep it
+
+
 class AccountType(str, enum.Enum):
     LIQUOR_STORE = "liquor_store"
     RESTAURANT = "restaurant"
@@ -145,6 +152,12 @@ class Account(Base):
     # manager: weekdays it can't (0 = Monday), and the hours it receives.
     # Route generation keeps every stop off a blocked day and inside the
     # hours, using planned arrival times (arrival.py).
+    # Who set the pin and address: an import's geocoder, or a manager --
+    # whose fix later imports leave alone. Null on accounts placed before
+    # this was recorded, and on accounts with no pin.
+    location_source: Mapped[LocationSource | None] = mapped_column(
+        SAEnum(LocationSource, native_enum=False, length=10), nullable=True
+    )
     blocked_weekdays: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
     receiving_start: Mapped[time | None] = mapped_column(Time, nullable=True)
     receiving_end: Mapped[time | None] = mapped_column(Time, nullable=True)

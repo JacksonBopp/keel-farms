@@ -931,6 +931,8 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
             "account_id": u.account_id,
             "account_name": u.account.name,
             "city": u.account.city,
+            "street_address": u.account.street_address,
+            "zip_code": u.account.zip_code,
             "rep_id": u.rep_id,
             "rep_name": u.rep.name,
             "grade": u.grade,

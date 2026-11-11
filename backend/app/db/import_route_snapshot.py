@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.db.base import Base, SessionLocal, engine
 from app.db.import_mobisoft import classify_account_type
-from app.db.models import Account, Rep, RepRole, RouteSnapshot
+from app.db.models import Account, LocationSource, Rep, RepRole, RouteSnapshot
 from app.services.account_matching import NameIndex
 from app.services.grading import GRADE_ORDER, TBD, grade_all_accounts
 
@@ -368,7 +368,8 @@ def import_snapshot(path: Path, db: Session, review_path: Path | None = None) ->
 
         matched += 1
         address = _clean(row.get("Address"))
-        if address and account.street_address != address:
+        # A location a manager set (S-1.8) wins over the sheet's address.
+        if address and account.street_address != address and account.location_source != LocationSource.MANAGER:
             account.street_address = address
             zip_match = ZIP_RE.search(address)
             if zip_match:
