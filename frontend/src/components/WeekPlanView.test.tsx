@@ -786,6 +786,29 @@ describe('WeekPlanView', () => {
       expect(screen.getByText('Rep marked unavailable: move these stops or reset')).toBeInTheDocument()
     })
 
+    it("shows the day's hours, and flags a day an edit made run past the rep's end time (S-3.5)", async () => {
+      const routes = { 'Rep A': [stop({})] }
+      await renderPlanFirst({
+        routes,
+        days_by_rep: daysFrom(routes, { start: '8:00 am', end: '1:00 pm', back_at: '1:40 pm', runs_past_end: true }),
+      })
+
+      expect(screen.getByText(/8:00 am - back about 1:40 pm/)).toBeInTheDocument()
+      expect(screen.getByText('Runs past 1:00 pm (back about 1:40 pm): move a stop or reset')).toBeInTheDocument()
+      await expectNoA11yViolations()
+    })
+
+    it('shows no overrun flag on a day that ends in time', async () => {
+      const routes = { 'Rep A': [stop({})] }
+      await renderPlanFirst({
+        routes,
+        days_by_rep: daysFrom(routes, { start: '8:00 am', end: '5:00 pm', back_at: '11:20 am', runs_past_end: false }),
+      })
+
+      expect(screen.getByText(/8:00 am - back about 11:20 am/)).toBeInTheDocument()
+      expect(screen.queryByText(/Runs past/)).not.toBeInTheDocument()
+    })
+
     it("shows each stop's planned arrival, and flags one an edit put outside its store's hours (S-3.11)", async () => {
       await renderPlanFirst({
         routes: {

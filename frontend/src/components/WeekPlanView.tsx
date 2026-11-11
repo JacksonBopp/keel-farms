@@ -929,6 +929,7 @@ export function WeekPlanView() {
                     </span>
                     <span className="route-day-totals">
                       {day.stops} {day.stops === 1 ? 'stop' : 'stops'} · {day.miles} mi · est. {formatMoney(day.est_revenue)}
+                      {day.start && day.back_at && ` · ${day.start} - back about ${day.back_at}`}
                     </span>
                   </h3>
                   {canSendDays && day.day_label && (
@@ -942,7 +943,7 @@ export function WeekPlanView() {
                   {prospectsByDay && day.day_date && (
                     <DayProspects prospects={prospectsByDay[dayKey(repName, day.day_date)] ?? []} stops={stops} />
                   )}
-                  {(day.stops > day.usual_max_stops || !day.is_usual_work_day || day.rep_day_off) && (
+                  {(day.stops > day.usual_max_stops || !day.is_usual_work_day || day.rep_day_off || day.runs_past_end) && (
                     <div className="plan-stop-badges route-day-flags">
                       {day.stops > day.usual_max_stops && (
                         <span className="plan-badge plan-badge-warn">
@@ -954,6 +955,11 @@ export function WeekPlanView() {
                       )}
                       {day.rep_day_off && (
                         <span className="plan-badge plan-badge-warn">Rep marked unavailable: move these stops or reset</span>
+                      )}
+                      {day.runs_past_end && (
+                        <span className="plan-badge plan-badge-warn">
+                          Runs past {day.end} (back about {day.back_at}): move a stop or reset
+                        </span>
                       )}
                     </div>
                   )}

@@ -150,6 +150,13 @@ export type PlanDay = PlanTotals & {
   is_usual_work_day: boolean
   // The rep was marked unavailable this day after the plan was made.
   rep_day_off?: boolean
+  // The rep's hours that day ('8:00 am'), when they're back at Keel Farms,
+  // and whether that's after their end time -- only an edit can make it so.
+  // Optional for older fixtures.
+  start?: string | null
+  end?: string | null
+  back_at?: string | null
+  runs_past_end?: boolean
   // Road path for just this day; null when OSRM wasn't reachable, and
   // always null on the live suggestion.
   route_geometry: [number, number][] | null
@@ -374,6 +381,8 @@ export type RepRoute = {
   schedule?: string
   // True when any of it is estimated from check-ins.
   estimated?: boolean
+  // Each day's hours and when the rep is back, by YYYY-MM-DD.
+  day_hours?: Record<string, { start: string; end: string; back_at: string; runs_past_end: boolean }>
   capacity?: number
 }
 

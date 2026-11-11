@@ -1,6 +1,6 @@
 """S-3.11 Receiving Hours and Blocked Days: planned arrival times
 (arrival.py), and route generation keeping every stop off its account's
-blocked days and inside its receiving hours (routing._respect_restrictions)."""
+blocked days and inside its receiving hours (routing._fit_days)."""
 
 import random
 from datetime import date, time, timedelta

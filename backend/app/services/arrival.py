@@ -1,11 +1,12 @@
 """Planned arrival times for a day's route, and the stores' delivery
 restrictions they are checked against (Specification S-3.11).
 
-A day starts at Keel Farms at DAY_START. Each leg takes its miles at
+A day starts at Keel Farms at the rep's start time (rep_week.py; DAY_START
+when none is set) and must be back there by their end time. Each leg takes its miles at
 AVERAGE_SPEED_MPH, and each stop MINUTES_AT_STOP. A rep who reaches a store
 before it starts receiving waits; one who would reach it after it stops
 receiving can't make that stop -- route generation moves it instead
-(routing._respect_restrictions). Estimates for planning, not a schedule:
+(routing._fit_days). Estimates for planning, not a schedule:
 the three values are set in routing_policy.json (S-N6.3), to tune against
 how the reps actually drive.
 
@@ -21,8 +22,11 @@ AVERAGE_SPEED_MPH = ROUTING_POLICY.average_speed_mph
 MINUTES_AT_STOP = ROUTING_POLICY.minutes_at_stop
 
 
-def _minutes(value: time) -> int:
+def minutes_of(value: time) -> int:
     return value.hour * 60 + value.minute
+
+
+_minutes = minutes_of
 
 
 def receiving_window(stop: dict) -> tuple[int, int] | None:
@@ -53,6 +57,14 @@ def arrivals(stops: list[dict], legs: list[float], start: time = DAY_START) -> l
         times.append(clock)
         clock += MINUTES_AT_STOP
     return times
+
+
+def back_at(stops: list[dict], legs: list[float], back_miles: float, start: time = DAY_START) -> int:
+    """When the rep is back at Keel Farms: the last stop's arrival, its
+    MINUTES_AT_STOP, then `back_miles` home. The start time for no stops."""
+    if not stops:
+        return minutes_of(start)
+    return arrivals(stops, legs, start)[-1] + MINUTES_AT_STOP + round(back_miles / AVERAGE_SPEED_MPH * 60)
 
 
 def too_late(stop: dict, arrival: int) -> bool:

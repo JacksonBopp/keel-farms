@@ -18,7 +18,8 @@ For each day of the window, the first of these that applies:
 Stops per day are the manager's number, else the estimate. Hours are the
 standard ones, else routing_policy.json's day_start to default_day_end.
 A rep's week holds as many stops as their work days times their stops per
-day (S-3.7 decides which due accounts don't fit).
+day (S-3.7 decides which due accounts don't fit), and each day must be
+back at Keel Farms by its end time (routing._fits).
 """
 
 from collections.abc import Iterable
@@ -70,6 +71,9 @@ class RepWeek:
     stops_estimated: bool  # no manager-set stop limit: it comes from check-ins
     estimate: RepSchedule
     days_off: frozenset[date] = field(default_factory=frozenset)
+    # The rep's standard hours (or the policy's), for a day not set this week.
+    start: time = DAY_START
+    end: time = DEFAULT_DAY_END
 
     @property
     def dates(self) -> list[date]:
@@ -80,7 +84,16 @@ class RepWeek:
         return len(self.work_days) * self.stops_per_day
 
     def works_on(self, day: date) -> bool:
-        return any(w.day == day for w in self.work_days)
+        return self.work_day(day) is not None
+
+    def work_day(self, day: date) -> WorkDay | None:
+        return next((w for w in self.work_days if w.day == day), None)
+
+    def hours_for(self, day: date) -> tuple[time, time]:
+        """The day's hours: its own if the rep works it, else the standard
+        ones (a manager can still put a stop on any day)."""
+        work_day = self.work_day(day)
+        return (work_day.start, work_day.end) if work_day else (self.start, self.end)
 
     def describe(self) -> str:
         days = "/".join(WEEKDAY_NAMES[w.day.weekday()] for w in self.work_days) or "no days"
@@ -135,6 +148,8 @@ def build_week(
         stops_estimated=max_stops_per_day is None,
         estimate=estimate,
         days_off=days_off,
+        start=start,
+        end=end,
     )
 
 
