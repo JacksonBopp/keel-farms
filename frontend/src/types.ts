@@ -109,6 +109,9 @@ export type PlanStop = RoutePlanStop & {
   receiving_hours?: string | null
   // Set when a manager's edit put the stop on a blocked day or past closing.
   restriction_broken?: string | null
+  // Miles from Keel Farms when a manager added an account beyond the
+  // service radius (S-3.4); null otherwise.
+  outside_service_area_miles?: number | null
   // Drivers work from a daily route: each stop belongs to one day of the
   // week. `day` numbers the rep's days 1, 2, 3...; `day_stop_order` is the
   // stop's place within its day (`stop_order` is its place in the week).
@@ -169,6 +172,35 @@ export type NewlyDueAccount = {
   // Planned last week but not visited (once the data covers that week).
   // Optional so older responses and fixtures still type-check.
   skipped_last_week?: boolean
+  // Came due since the plan was made but can't be routed (no pin, too far,
+  // inactive rep): why, so adding it isn't offered.
+  cannot_route?: string | null
+}
+
+// Why a due account is not a stop this week (S-3.2), in the backend's order.
+export type UnscheduledReason =
+  | 'no_location'
+  | 'outside_service_area'
+  | 'rep_inactive'
+  | 'over_capacity'
+  | 'delivery_restrictions'
+
+// A due account the plan didn't schedule, as recorded when it was made.
+export type UnscheduledAccount = {
+  account_id: number
+  account_name: string
+  city: string
+  rep_id: number
+  rep_name: string
+  grade: string | null
+  due_date: string
+  reason: UnscheduledReason
+  // 'No location', 'Over Capacity'...
+  reason_label: string
+  // The specifics: '112 mi from Keel Farms (limit 80).'
+  detail: string
+  // Also listed as Over Capacity in last week's plan.
+  over_capacity_last_week: boolean
 }
 
 // How a plan's week went (backend app/services/plan_review.py).
@@ -219,6 +251,9 @@ export type WeekPlan = Omit<RoutePlanDetail, 'routes'> & {
   changes: { added: number; removed: number; moved: number }
   removed_stops: RemovedPlanStop[]
   newly_due: NewlyDueAccount[]
+  // Due accounts not scheduled, and why. null on a plan saved before the
+  // list was recorded (reset to rebuild). Optional for older fixtures.
+  unscheduled?: UnscheduledAccount[] | null
 }
 
 // A stop in the live suggestion -- what a plan stop is before anything is
@@ -251,6 +286,8 @@ export type WeekSuggestion = {
   days_by_rep: Record<string, PlanDay[]>
   route_geometry: Record<string, [number, number][] | null>
   totals: { by_rep: Record<string, PlanTotals>; overall: PlanTotals }
+  // Due accounts this suggestion leaves out, and why (S-3.2).
+  unscheduled?: UnscheduledAccount[]
 }
 
 export type PlanWeek = {

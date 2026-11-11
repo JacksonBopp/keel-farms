@@ -24,7 +24,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
-from app.db.models import Account, ActivityType, PlanStatus, Rep, RoutePlan, RoutePlanStop
+from app.db.models import (
+    Account,
+    ActivityType,
+    PlanStatus,
+    Rep,
+    RoutePlan,
+    RoutePlanStop,
+    RoutePlanUnscheduled,
+    UnscheduledReason,
+)
 from app.services.arrival import (
     arrivals,
     broken_restriction,
@@ -43,10 +52,12 @@ from app.services.recommendation import recommend_daily_assignments
 from app.services.rep_schedule import DEFAULT_SCHEDULE, rep_schedules
 from app.services.reps import days_off_by_rep
 from app.services.routing import (
+    SERVICE_RADIUS_MILES,
+    UNSCHEDULED_LABELS,
     _nearest_neighbor_order,
     day_label,
     due_stops_by_account,
-    generate_routes,
+    plan_week,
 )
 
 DAYS_IN_WEEK = 7
@@ -205,12 +216,13 @@ def planned_visits_before(db: Session, week_start: date) -> dict[int, date]:
 
 def _populate_from_suggestion(db: Session, plan: RoutePlan) -> None:
     # Due on or before the week's Sunday, counted from its Monday.
-    routes = generate_routes(
+    week = plan_week(
         db,
         as_of=plan.as_of,
         planning_days=DAYS_IN_WEEK - 1,
         planned_visits=planned_visits_before(db, plan.week_start),
     )
+    routes = week["routes"]
 
     reps_by_name = {rep.name: rep for rep in db.query(Rep).all()}
     rows = [
@@ -233,6 +245,24 @@ def _populate_from_suggestion(db: Session, plan: RoutePlan) -> None:
     # commit right after, which reloads plan.stops.
     if rows:
         db.execute(insert(RoutePlanStop), rows)
+
+    # Every due account the suggestion left out, and why, as it stood when
+    # the plan was made (S-3.2, S-3.7).
+    unscheduled_rows = [
+        {
+            "plan_id": plan.id,
+            "account_id": u["account_id"],
+            "rep_id": u["rep_id"],
+            "reason": UnscheduledReason(u["reason"]),
+            "detail": u["detail"],
+            "grade": u["grade"],
+            "due_date": date.fromisoformat(u["due_date"]),
+        }
+        for u in week["unscheduled"]
+    ]
+    if unscheduled_rows:
+        db.execute(insert(RoutePlanUnscheduled), unscheduled_rows)
+    plan.unscheduled_recorded = True
 
 
 def _day_summary(
@@ -306,6 +336,17 @@ def open_week(db: Session, day: date | None = None) -> RoutePlan:
     return plan
 
 
+def _over_capacity_last_week(db: Session, week_start: date) -> set[int]:
+    """Accounts the previous week's plan listed as Over Capacity -- shown so
+    an account isn't left out two weeks running without the manager seeing."""
+    previous = db.execute(
+        select(RoutePlan).where(RoutePlan.week_start == week_start - timedelta(days=DAYS_IN_WEEK))
+    ).scalar_one_or_none()
+    if previous is None:
+        return set()
+    return {u.account_id for u in previous.unscheduled if u.reason == UnscheduledReason.OVER_CAPACITY}
+
+
 def suggest_week(db: Session, day: date | None = None) -> dict:
     """The live suggested route for the week containing `day` (default:
     this week) -- recalculated from the latest visits, never saved. Same
@@ -321,13 +362,15 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
         )
 
     recommendations = recommend_daily_assignments(db, as_of=week_start)
-    suggested = generate_routes(
+    week = plan_week(
         db,
         as_of=week_start,
         planning_days=DAYS_IN_WEEK - 1,
         planned_visits=planned_visits_before(db, week_start),
         recommendations=recommendations,
     )
+    suggested = week["routes"]
+    over_last_week = _over_capacity_last_week(db, week_start)
     avg_sale_by_account = {r["account_id"]: r["avg_sale_per_stop"] for r in recommendations}
 
     routes: dict[str, list[dict]] = {}
@@ -397,6 +440,10 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
                 "est_revenue": round(sum(t["est_revenue"] for t in totals_by_rep.values()), 2),
             },
         },
+        # Due accounts this suggestion leaves out, and why (S-3.2).
+        "unscheduled": [
+            {**u, "over_capacity_last_week": u["account_id"] in over_last_week} for u in week["unscheduled"]
+        ],
     }
 
 
@@ -654,6 +701,7 @@ def reset_plan(db: Session, plan_id: int) -> RoutePlan:
     _require_draft(plan)
 
     plan.stops.clear()
+    plan.unscheduled.clear()
     db.flush()
     _populate_from_suggestion(db, plan)
 
@@ -748,6 +796,11 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
         .where(RoutePlanStop.plan_id == plan.id)
         .options(selectinload(RoutePlanStop.account).selectinload(Account.visits), selectinload(RoutePlanStop.rep))
     ).scalars().all()
+    loaded_unscheduled = db.execute(  # noqa: F841
+        select(RoutePlanUnscheduled)
+        .where(RoutePlanUnscheduled.plan_id == plan.id)
+        .options(selectinload(RoutePlanUnscheduled.account), selectinload(RoutePlanUnscheduled.rep))
+    ).scalars().all()
 
     recommendations = recommend_daily_assignments(db, as_of=plan.as_of)
     due_by_account = due_stops_by_account(
@@ -822,6 +875,8 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                             "arrival_time": clock_label(arrival),
                             "receiving_hours": window_label(restrictions[position - 1]),
                             "restriction_broken": broken_restriction(restrictions[position - 1], day_date, arrival),
+                            # Only a manager's add can put one here (S-3.4).
+                            "outside_service_area_miles": _miles_if_outside(account),
                         }
                     )
                 rep_days.append(
@@ -853,6 +908,28 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
         _build(None)
 
     in_plan = {s.account_id for s in plan.stops}
+    # Listed as unscheduled when the plan was made, unless the manager has
+    # since put the account in the plan (each due account shows once) or
+    # deactivated it -- e.g. an account outside the service area.
+    over_last_week = set() if is_past else _over_capacity_last_week(db, plan.week_start)
+    unscheduled = [
+        {
+            "account_id": u.account_id,
+            "account_name": u.account.name,
+            "city": u.account.city,
+            "rep_id": u.rep_id,
+            "rep_name": u.rep.name,
+            "grade": u.grade,
+            "due_date": u.due_date.isoformat(),
+            "reason": u.reason.value,
+            "reason_label": UNSCHEDULED_LABELS[u.reason],
+            "detail": u.detail,
+            "over_capacity_last_week": u.account_id in over_last_week,
+        }
+        for u in plan.unscheduled
+        if u.account_id not in in_plan and u.account.is_active
+    ]
+    listed = {u.account_id for u in plan.unscheduled}
     # Planned last week but not visited (once the data covers that week):
     # these lead the list, so a skipped stop is carried into this week.
     skipped = (
@@ -878,9 +955,16 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                     "due_date": due["due_date"].isoformat(),
                     "reason": due["reason"],
                     "skipped_last_week": account_id in skipped,
+                    # Came due since, but can't be routed (no pin, too far,
+                    # inactive rep) -- so adding it isn't offered.
+                    "cannot_route": (
+                        f"{UNSCHEDULED_LABELS[due['unscheduled_reason']]}: {due['unscheduled_detail']}"
+                        if "unscheduled_reason" in due
+                        else None
+                    ),
                 }
                 for account_id, due in due_by_account.items()
-                if account_id not in in_plan and due["due_date"] <= week_end
+                if account_id not in in_plan and account_id not in listed and due["due_date"] <= week_end
             ),
             key=lambda d: (not d["skipped_last_week"], d["due_date"], d["account_name"]),
         )
@@ -928,4 +1012,14 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
             for s in removed
         ],
         "newly_due": newly_due,
+        # None on a plan saved before the list was recorded: reset it to rebuild.
+        "unscheduled": unscheduled if plan.unscheduled_recorded else None,
     }
+
+
+def _miles_if_outside(account: Account) -> int | None:
+    """How far a stop's account is from Keel Farms, if beyond the service radius."""
+    if account.latitude is None or account.longitude is None:
+        return None
+    miles = haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, account.latitude, account.longitude)
+    return round(miles) if miles > SERVICE_RADIUS_MILES else None

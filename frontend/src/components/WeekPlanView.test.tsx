@@ -16,6 +16,7 @@ import {
   reoptimizeWeekPlan,
   resetWeekPlan,
   restoreWeekPlanStop,
+  setAccountStatus,
   updateWeekPlanStop,
 } from '../api'
 import { downloadCsv } from '../csv'
@@ -27,6 +28,7 @@ import type {
   PlanStop,
   PlanWeek,
   SuggestedStop,
+  UnscheduledAccount,
   WeekPlan,
   WeekSuggestion,
 } from '../types'
@@ -1025,6 +1027,143 @@ describe('WeekPlanView', () => {
       })
 
       expect(screen.getByText('Skipped last week')).toBeInTheDocument()
+    })
+  })
+
+  describe('due accounts not scheduled this week (S-3.2)', () => {
+    function unscheduled(overrides: Partial<UnscheduledAccount>): UnscheduledAccount {
+      return {
+        account_id: 20,
+        account_name: 'Crowded Out',
+        city: 'Lakeland',
+        rep_id: 7,
+        rep_name: 'Rep A',
+        grade: 'C',
+        due_date: '2026-10-01',
+        reason: 'over_capacity',
+        reason_label: 'Over Capacity',
+        detail: "The rep's week is full (28 stops); higher-priority accounts come first.",
+        over_capacity_last_week: false,
+        ...overrides,
+      }
+    }
+
+    const LISTED: UnscheduledAccount[] = [
+      unscheduled({ over_capacity_last_week: true }),
+      unscheduled({
+        account_id: 21,
+        account_name: 'Far Store',
+        city: 'Gainesville',
+        reason: 'outside_service_area',
+        reason_label: 'Outside service area',
+        detail: '111 mi from Keel Farms (limit 80).',
+      }),
+      unscheduled({
+        account_id: 22,
+        account_name: 'Unplaced Store',
+        reason: 'no_location',
+        reason_label: 'No location',
+        detail: "No map location -- its address couldn't be placed on the map.",
+      }),
+      unscheduled({
+        account_id: 23,
+        account_name: 'Orphaned Store',
+        reason: 'rep_inactive',
+        reason_label: 'Rep inactive',
+        rep_name: 'Former Rep',
+        detail: 'Its rep, Former Rep, is marked inactive -- assign the account to an active rep.',
+      }),
+    ]
+
+    function section() {
+      return screen.getByRole('region', { name: /not scheduled this week/i })
+    }
+
+    it('lists them grouped by reason, with the specifics', async () => {
+      await renderPlanFirst({ unscheduled: LISTED })
+
+      expect(within(section()).getByText('(4)')).toBeInTheDocument()
+      for (const label of ['Over Capacity (1)', 'Outside service area (1)', 'No location (1)', 'Rep inactive (1)']) {
+        expect(within(section()).getByText(label)).toBeInTheDocument()
+      }
+      expect(within(section()).getByText('111 mi from Keel Farms (limit 80).')).toBeInTheDocument()
+      expect(within(section()).getByText('Also over capacity last week')).toBeInTheDocument()
+      // Read-only until editing: nothing to add yet, but deactivating is offered.
+      expect(within(section()).queryByRole('button', { name: /add/i })).not.toBeInTheDocument()
+      expect(within(section()).getByRole('button', { name: /deactivate account/i })).toBeInTheDocument()
+      await expectNoA11yViolations()
+    })
+
+    it('shows the suggestion\'s list on an unedited week', async () => {
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan({ unscheduled: [] }))
+      mockedFetchSuggestion.mockResolvedValue(weekSuggestion({ unscheduled: [LISTED[0]] }))
+      render(<WeekPlanView />)
+      await screen.findByText('Suggested Alpha')
+
+      expect(within(section()).getByText('Crowded Out')).toBeInTheDocument()
+    })
+
+    it('adds an over-capacity or far account to the plan when editing, but not one that cannot be routed', async () => {
+      mockedFetchReps.mockResolvedValue([
+        { id: 7, name: 'Rep A', role: 'route_pedal', hire_date: null, tenure_days: null, tenure_label: null },
+      ] as never)
+      await renderPlanFirst({ unscheduled: LISTED })
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedAddStop.mockResolvedValue(weekPlan({ changes: EDITED }))
+
+      const addButtons = within(section()).getAllByRole('button', { name: /^add to plan$|^add anyway$/i })
+      expect(addButtons.map((b) => b.textContent)).toEqual(['Add to plan', 'Add anyway'])
+      await userEvent.click(addButtons[0])
+
+      expect(mockedAddStop).toHaveBeenCalledWith(1, { rep_id: 7, account_id: 20 })
+    })
+
+    it('deactivates a far account after a confirming click, and reloads the week without it', async () => {
+      await renderPlanFirst({ unscheduled: LISTED })
+      vi.mocked(setAccountStatus).mockResolvedValue({} as never)
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan({ changes: EDITED, unscheduled: LISTED.filter((u) => u.account_id !== 21) }))
+
+      await userEvent.click(within(section()).getByRole('button', { name: /deactivate account/i }))
+      expect(setAccountStatus).not.toHaveBeenCalled()
+      await userEvent.click(within(section()).getByRole('button', { name: /confirm deactivate/i }))
+
+      expect(setAccountStatus).toHaveBeenCalledWith(21, false)
+      await waitFor(() => expect(screen.queryByText('Far Store')).not.toBeInTheDocument())
+    })
+
+    it('asks for a reset on a plan saved before the list was recorded', async () => {
+      await renderPlanFirst({ unscheduled: null })
+
+      expect(screen.getByText(/saved before due accounts that don't fit were recorded/i)).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: /not scheduled this week/i })).not.toBeInTheDocument()
+    })
+
+    it('flags a stop a manager added from outside the service area', async () => {
+      await renderPlanFirst({
+        routes: { 'Rep A': [stop({ manually_added: true, outside_service_area_miles: 111 })] },
+      })
+
+      expect(screen.getByText('Outside service area: 111 mi')).toBeInTheDocument()
+    })
+
+    it("doesn't offer to add a newly due account that can't be routed", async () => {
+      await renderPlanFirst({
+        newly_due: [
+          {
+            account_id: 9,
+            account_name: 'Omega Market',
+            city: 'Brandon',
+            rep_name: 'Rep A',
+            due_date: '2026-10-08',
+            reason: 'Never visited -- add to route.',
+            cannot_route: "No location: No map location -- its address couldn't be placed on the map.",
+          },
+        ],
+      })
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+
+      expect(screen.getByText(/can't be routed: no location/i)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^add to plan$/i })).not.toBeInTheDocument()
     })
   })
 

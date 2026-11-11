@@ -14,6 +14,7 @@ import {
   reoptimizeWeekPlan,
   resetWeekPlan,
   restoreWeekPlanStop,
+  setAccountStatus,
   updateWeekPlanStop,
 } from '../api'
 import { downloadCsv } from '../csv'
@@ -39,6 +40,7 @@ import type {
   RepInfo,
   RoutesByRep,
   SuggestedStop,
+  UnscheduledAccount,
   WeekPlan,
   WeekSuggestion,
 } from '../types'
@@ -52,7 +54,19 @@ import { Icon } from './ui/Icon'
 // What the page draws: either the week's saved plan or its live
 // suggestion. Plan-only details (stop ids, locks, flags) are optional.
 type DisplayStop = SuggestedStop &
-  Partial<Pick<PlanStop, 'stop_id' | 'locked' | 'manually_added' | 'visited_this_week' | 'no_longer_due' | 'activity_type' | 'restriction_broken'>>
+  Partial<
+    Pick<
+      PlanStop,
+      | 'stop_id'
+      | 'locked'
+      | 'manually_added'
+      | 'visited_this_week'
+      | 'no_longer_due'
+      | 'activity_type'
+      | 'restriction_broken'
+      | 'outside_service_area_miles'
+    >
+  >
 
 type DisplayRoute = {
   week_start: string
@@ -467,6 +481,27 @@ export function WeekPlanView() {
     applyEdit((id) => addWeekPlanStop(id, { rep_id: rep.id, account_id: accountId, day_date: dayDate }))
   }
 
+  // An account outside the service area, taken off the books by the manager
+  // from the unscheduled list: the plan and suggestion reload without it.
+  async function deactivateAccount(account: UnscheduledAccount) {
+    if (!plan) return
+    setBusy(true)
+    setActionError(null)
+    try {
+      await setAccountStatus(account.account_id, false)
+      const [reloaded, suggested] = await Promise.all([
+        openWeekPlan(plan.week_start),
+        plan.is_past ? Promise.resolve(null) : fetchWeekSuggestion(plan.week_start),
+      ])
+      setPlan(reloaded)
+      setSuggestion(suggested)
+    } catch (err) {
+      setActionError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const currentWeek = weeks.find((w) => w.is_current)
   const selectedIndex = plan ? weeks.findIndex((w) => w.week_start === plan.week_start) : -1
   const selectedWeek = selectedIndex >= 0 ? weeks[selectedIndex] : undefined
@@ -778,7 +813,8 @@ export function WeekPlanView() {
                       <li key={a.account_id}>
                         {a.skipped_last_week && <span className="plan-badge plan-badge-warn">Skipped last week</span>}{' '}
                         <strong>{a.account_name}</strong> ({a.city}, {a.rep_name}) -- {a.reason}
-                        {isEditing && (
+                        {a.cannot_route && <span className="plan-unscheduled-detail"> Can't be routed: {a.cannot_route}</span>}
+                        {isEditing && !a.cannot_route && (
                           <Button
                             variant="ghost"
                             className="btn-compact"
@@ -795,6 +831,23 @@ export function WeekPlanView() {
               )}
             </div>
           )}
+
+          {view === 'plan' && plan.unscheduled === null && !plan.is_past && (
+            <div className="plan-notice plan-notice-warning">
+              <Icon name="warning" /> This plan was saved before due accounts that don't fit were recorded with it.
+              Reset it to suggested to list them.
+            </div>
+          )}
+          {(view === 'plan' ? plan.unscheduled : suggestion?.unscheduled)?.length ? (
+            <UnscheduledList
+              entries={(view === 'plan' ? plan.unscheduled : suggestion?.unscheduled) ?? []}
+              canAdd={isEditing}
+              canDeactivate={!plan.is_past}
+              busy={busy}
+              onAdd={(u) => addStop(u.rep_name, u.account_id)}
+              onDeactivate={deactivateAccount}
+            />
+          ) : null}
 
           {weekReview && <WeekReview review={weekReview} isPast={plan.is_past} />}
 
@@ -900,6 +953,11 @@ export function WeekPlanView() {
                             {stop.restriction_broken && (
                               <span className="plan-badge plan-badge-warn">{stop.restriction_broken}</span>
                             )}
+                            {stop.outside_service_area_miles != null && (
+                              <span className="plan-badge plan-badge-warn">
+                                Outside service area: {stop.outside_service_area_miles} mi
+                              </span>
+                            )}
                             {stop.visited_this_week && <span className="plan-badge plan-badge-good">Visited ✓</span>}
                             {stop.no_longer_due && <span className="plan-badge plan-badge-warn">No longer due</span>}
                           </div>
@@ -969,6 +1027,91 @@ export function WeekPlanView() {
         </>
       )}
     </div>
+  )
+}
+
+// The order the backend lists reasons in (S-3.2).
+const UNSCHEDULED_ORDER: UnscheduledAccount['reason'][] = [
+  'over_capacity',
+  'delivery_restrictions',
+  'outside_service_area',
+  'rep_inactive',
+  'no_location',
+]
+
+// Due accounts that aren't on a route this week, grouped by why (S-3.2,
+// S-3.7). Accounts that only lacked room can be added; one outside the
+// service area can be added anyway or deactivated -- the manager decides.
+function UnscheduledList({
+  entries,
+  canAdd,
+  canDeactivate,
+  busy,
+  onAdd,
+  onDeactivate,
+}: {
+  entries: UnscheduledAccount[]
+  canAdd: boolean
+  canDeactivate: boolean
+  busy: boolean
+  onAdd: (account: UnscheduledAccount) => void
+  onDeactivate: (account: UnscheduledAccount) => void
+}) {
+  const groups = UNSCHEDULED_ORDER.map((reason) => entries.filter((u) => u.reason === reason)).filter((g) => g.length > 0)
+  return (
+    <section className="plan-unscheduled" aria-labelledby="plan-unscheduled-heading">
+      <h3 id="plan-unscheduled-heading">
+        Not scheduled this week <span className="route-count">({entries.length})</span>
+      </h3>
+      <p className="dashboard-hint">Due accounts that aren't on a route, and why.</p>
+      {groups.map((group) => (
+        <details key={group[0].reason} className="plan-unscheduled-group" open={group[0].reason === 'over_capacity'}>
+          <summary>
+            {group[0].reason_label} ({group.length})
+          </summary>
+          <ul>
+            {group.map((u) => (
+              <li key={u.account_id}>
+                <span>
+                  <strong>{u.account_name}</strong> ({u.city}, {u.rep_name}
+                  {u.grade ? `, grade ${u.grade}` : ''}){' '}
+                  <span className="plan-unscheduled-detail">{u.detail}</span>
+                  {u.over_capacity_last_week && (
+                    <span className="plan-badge plan-badge-warn">Also over capacity last week</span>
+                  )}
+                </span>
+                {canAdd && (u.reason === 'over_capacity' || u.reason === 'delivery_restrictions') && (
+                  <Button variant="ghost" className="btn-compact" onClick={() => onAdd(u)} disabled={busy}>
+                    Add to plan
+                  </Button>
+                )}
+                {u.reason === 'outside_service_area' && (
+                  <>
+                    {canAdd && (
+                      <Button variant="ghost" className="btn-compact" onClick={() => onAdd(u)} disabled={busy}>
+                        Add anyway
+                      </Button>
+                    )}
+                    {canDeactivate && (
+                      <ConfirmButton
+                        variant="ghost"
+                        className="btn-compact"
+                        confirmLabel="Confirm deactivate?"
+                        onConfirm={() => onDeactivate(u)}
+                        disabled={busy}
+                        title="Take the account off routes and the dashboard; its history is kept and it can be reactivated in Manage Accounts"
+                      >
+                        Deactivate account
+                      </ConfirmButton>
+                    )}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </section>
   )
 }
 

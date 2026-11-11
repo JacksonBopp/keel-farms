@@ -59,7 +59,11 @@ After that, use the app:
 
 1. Import the week's Mobisoft export (above).
 2. **Routes** tab, next week: review the suggested route, Edit to move, lock,
-   add or label stops, then **Approve**.
+   add or label stops, then **Approve**. **Not scheduled this week** lists
+   every due account that isn't on a route and why: Over Capacity or
+   delivery restrictions (add it by hand if it matters), outside the service
+   area (add it anyway, or deactivate it), no map location, or an inactive
+   rep. The list is saved with the plan; **Reset to suggested** rebuilds it.
 3. On each day, **Copy for rep** and send it by text or email. Reps tap the
    Google Maps link; they never log in.
 4. Before planning, mark any rep's days off on the **Reps** tab, and keep

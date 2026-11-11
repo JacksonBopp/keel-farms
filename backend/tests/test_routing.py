@@ -391,11 +391,12 @@ def test_accounts_outside_service_radius_get_no_route_stop(db_session):
     names = [s["account_name"] for s in generate_routes(db_session, as_of=TODAY)["Test Rep"]["stops"]]
     assert names == ["Nearby"]
 
-    # A manager's pinned interval still puts it on the route.
+    # A manager's pinned interval doesn't put it on the route either (S-3.4):
+    # it's listed for the manager instead (see test_unscheduled.py).
     far.override_interval_days = 30
     db_session.commit()
     names = [s["account_name"] for s in generate_routes(db_session, as_of=TODAY)["Test Rep"]["stops"]]
-    assert sorted(names) == ["Far Away", "Nearby"]
+    assert names == ["Nearby"]
 
 
 def test_a_deactivated_account_gets_no_route_stop(db_session):
