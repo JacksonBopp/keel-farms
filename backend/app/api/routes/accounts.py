@@ -26,6 +26,7 @@ from app.services.account_management import (
 from app.services.arrival import restrictions_of
 from app.services.grade_history import account_grade_history, record_manager_grade
 from app.services.grading import GRADE_ORDER
+from app.services.overdue import overdue_accounts
 
 router = APIRouter()
 
@@ -139,6 +140,13 @@ def post_reassign_accounts(body: RepAssignments, db: Session = Depends(get_db)) 
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (RepNotFoundError, InactiveRepError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/accounts/overdue")
+def get_overdue_accounts(db: Session = Depends(get_db)) -> dict:
+    """Every active account past its visit cadence, most overdue first, and
+    the ones never visited (S-2.4) -- with when visits were last imported."""
+    return overdue_accounts(db)
 
 
 @router.get("/accounts/needs-location")

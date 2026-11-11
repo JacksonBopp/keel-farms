@@ -6,6 +6,7 @@ import type { AccountRecommendation, RecommendationAction } from '../types'
 import { GradeBadge } from './ui/GradeBadge'
 import { Button } from './ui/Button'
 import { EmptyState } from './ui/EmptyState'
+import { OverduePanel } from './OverduePanel'
 import { sortRepNames } from '../repOrder'
 
 const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
@@ -22,7 +23,9 @@ const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
   { key: 'avg_dwell_minutes', header: 'Avg Dwell (min)' },
   { key: 'visits_in_window', header: 'Visits' },
   { key: 'recommendation', header: 'Status' },
+  { key: 'last_visit_date', header: 'Last Visit' },
   { key: 'next_visit_due', header: 'Next Due' },
+  { key: 'days_overdue', header: 'Days Overdue' },
   { key: 'override_interval_days', header: 'Pinned Interval (days)' },
   { key: 'reason', header: 'Why' },
 ]
@@ -153,6 +156,7 @@ const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: 
   { key: 'avg_dwell_minutes', label: 'Avg Dwell Time', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'visits_in_window', label: 'Visits', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'next_visit_due', label: 'Next Due', ascLabel: 'Soonest First', descLabel: 'Latest First' },
+  { key: 'days_overdue', label: 'Days Overdue', ascLabel: 'Least First', descLabel: 'Most First' },
 ]
 
 function sortOptionFor(key: SortKey) {
@@ -411,6 +415,8 @@ export function Dashboard() {
         </div>
       )}
 
+      <OverduePanel repName={repFilter} />
+
       <div className="rep-pills">
         <button
           className={repFilter === 'all' ? 'pill-active' : ''}
@@ -560,6 +566,10 @@ export function Dashboard() {
                 Next Due
                 <SortArrow active={sortKey === 'next_visit_due'} asc={sortAsc} />
               </th>
+              <th className="sortable nowrap" onClick={() => toggleSort('days_overdue')}>
+                Overdue
+                <SortArrow active={sortKey === 'days_overdue'} asc={sortAsc} />
+              </th>
               <th className="nowrap">Pin Cadence</th>
               <th>Why</th>
             </tr>
@@ -584,6 +594,15 @@ export function Dashboard() {
                   <Badge action={row.recommendation} />
                 </td>
                 <td className="nowrap">{formatDate(row.next_visit_due)}</td>
+                <td className="nowrap">
+                  {row.days_overdue ? (
+                    <span className="badge badge-overdue">
+                      {row.days_overdue} {row.days_overdue === 1 ? 'day' : 'days'} overdue
+                    </span>
+                  ) : (
+                    '--'
+                  )}
+                </td>
                 <td className="nowrap">
                   <OverrideCell row={row} onSaved={handleOverrideSaved} />
                 </td>

@@ -17,6 +17,7 @@ export type SortKey =
   | 'rep_name'
   | 'recommendation'
   | 'next_visit_due'
+  | 'days_overdue'
   | 'last_year_sales'
   | 'grade'
 
@@ -45,9 +46,12 @@ export function compareByKey(
   // Accounts with no dwell data (real Mobisoft-imported visits, see
   // backend/app/db/import_mobisoft.py) always sort last regardless of
   // direction, matching RepPerformanceView's same treatment of nulls.
-  if (av === null && bv === null) return 0
-  if (av === null) return 1
-  if (bv === null) return -1
+  // (Missing -- an older row without a field -- is treated the same.)
+  const aMissing = av === null || av === undefined
+  const bMissing = bv === null || bv === undefined
+  if (aMissing && bMissing) return 0
+  if (aMissing) return 1
+  if (bMissing) return -1
   const diff = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : (av as number) - (bv as number)
   return asc ? diff : -diff
 }

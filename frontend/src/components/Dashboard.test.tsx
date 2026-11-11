@@ -1,8 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchAccountRecommendations, fetchPolicy, updateAccountOverride } from '../api'
-import type { AccountRecommendation, Policy } from '../types'
+import { fetchAccountRecommendations, fetchOverdueAccounts, fetchPolicy, updateAccountOverride } from '../api'
+import type { AccountRecommendation, OverdueAccounts, Policy } from '../types'
 import { Dashboard } from './Dashboard'
 import { expectNoA11yViolations } from '../test/axe'
 
@@ -43,8 +43,11 @@ function row(overrides: Partial<AccountRecommendation>): AccountRecommendation {
   }
 }
 
+const NO_OVERDUE: OverdueAccounts = { as_of: '2026-09-30', visits_imported_through: '2026-09-29', import_age_days: 1, stale_import: false, overdue: [], not_visited: [] }
+
 beforeEach(() => {
   vi.mocked(fetchPolicy).mockResolvedValue({ target_sale_per_stop: 120 } as Policy)
+  vi.mocked(fetchOverdueAccounts).mockResolvedValue(NO_OVERDUE)
 })
 
 afterEach(() => {
@@ -52,6 +55,84 @@ afterEach(() => {
 })
 
 describe('Dashboard', () => {
+  describe('overdue accounts (S-2.4)', () => {
+    function overdue(name: string, rep: string, days: number) {
+      return {
+        account_id: days,
+        account_name: name,
+        city: 'Dover',
+        rep_name: rep,
+        grade: 'A',
+        interval_days: 7,
+        last_visit_date: '2026-09-10',
+        due_date: '2026-09-17',
+        days_overdue: days,
+      }
+    }
+
+    it('flags a weekly account ten days on as 3 days overdue and not a monthly one at twenty (TC-2.4.1)', async () => {
+      mockedFetch.mockResolvedValue([
+        row({ account_id: 1, account_name: 'Weekly Store', days_overdue: 3, last_visit_date: '2026-09-20' }),
+        row({ account_id: 2, account_name: 'Monthly Store', days_overdue: 0, last_visit_date: '2026-09-10' }),
+        row({ account_id: 3, account_name: 'On Demand Store', days_overdue: null }),
+      ])
+      render(<Dashboard />)
+
+      const weekly = (await screen.findByText('Weekly Store')).closest('tr') as HTMLElement
+      expect(weekly).toHaveTextContent('3 days overdue')
+      expect(screen.getByText('Monthly Store').closest('tr')).not.toHaveTextContent('overdue')
+      expect(screen.getByText('On Demand Store').closest('tr')).not.toHaveTextContent('overdue')
+
+      // Most overdue first.
+      await userEvent.click(screen.getByRole('columnheader', { name: /Overdue/ }))
+      const names = screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td')?.textContent)
+      expect(names[0]).toBe('Weekly Store')
+      await expectNoA11yViolations()
+    })
+
+    it('lists every overdue account, the ones not visited yet, and says when visits were last imported', async () => {
+      mockedFetch.mockResolvedValue([row({})])
+      vi.mocked(fetchOverdueAccounts).mockResolvedValue({
+        ...NO_OVERDUE,
+        visits_imported_through: '2026-09-09',
+        import_age_days: 21,
+        stale_import: true,
+        overdue: [overdue('Long Forgotten', 'Rep A', 106), overdue('Bit Late', 'Rep B', 2)],
+        not_visited: [{ account_id: 9, account_name: 'Brand New', city: 'Dover', rep_name: 'Rep A', grade: 'TBD', interval_days: null }],
+      })
+      render(<Dashboard />)
+
+      await userEvent.click(await screen.findByText('Overdue (2)'))
+      expect(screen.getByText('106 days overdue')).toBeInTheDocument()
+      expect(screen.getByText('2 days overdue')).toBeInTheDocument()
+      expect(screen.getByText(/Visits imported through Sep 9 \(21 days ago\)/)).toBeInTheDocument()
+      expect(screen.getByText('Brand New')).toBeInTheDocument()
+      await expectNoA11yViolations()
+    })
+
+    it("narrows the list to the rep picked in the rep pills", async () => {
+      mockedFetch.mockResolvedValue([row({ rep_name: 'Rep A' }), row({ account_id: 2, account_name: 'Beta', rep_name: 'Rep B' })])
+      vi.mocked(fetchOverdueAccounts).mockResolvedValue({
+        ...NO_OVERDUE,
+        overdue: [overdue('Long Forgotten', 'Rep A', 106), overdue('Bit Late', 'Rep B', 2)],
+      })
+      render(<Dashboard />)
+      await screen.findByText('Overdue (2)')
+
+      await userEvent.click(screen.getByRole('button', { name: 'Rep B' }))
+
+      expect(screen.getByText('Overdue (1)')).toBeInTheDocument()
+    })
+
+    it('shows nothing when no account is overdue', async () => {
+      mockedFetch.mockResolvedValue([row({})])
+      render(<Dashboard />)
+      await screen.findByText('Alpha Vineyard')
+
+      expect(screen.queryByText(/^Overdue \(/)).not.toBeInTheDocument()
+    })
+  })
+
   it('shows a loading state, then renders fetched accounts', async () => {
     mockedFetch.mockResolvedValue([row({})])
     render(<Dashboard />)

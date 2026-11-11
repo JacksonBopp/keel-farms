@@ -29,6 +29,7 @@ import type {
   SavedLocation,
   SurveyDecision,
   SurveyReviewItem,
+  OverdueAccounts,
   WeekPlan,
   WeekSetup,
   WeekSuggestion,
@@ -43,6 +44,12 @@ export async function fetchHealth(): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** Accounts past their visit cadence, and ones never visited (S-2.4). */
+export async function fetchOverdueAccounts(): Promise<OverdueAccounts> {
+  const res = await fetch(`${API_BASE_URL}/api/accounts/overdue`)
+  return jsonOrError(res, 'Failed to load overdue accounts')
 }
 
 export async function fetchAccountRecommendations(
