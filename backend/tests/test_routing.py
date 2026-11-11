@@ -258,8 +258,9 @@ def test_uses_batched_osrm_distances_when_available(db_session):
     assert mock_geometry.call_count == 1
     # One batched call per nearest-neighbor iteration (2 stops -> 2 calls),
     # not one per pair (which would be 2 as well here, but the point is
-    # it doesn't grow to n^2 -- see the 7-account version below).
-    assert mock_batch.call_count == 2
+    # it doesn't grow to n^2 -- see the 7-account version below) -- plus
+    # one for the day's drive home, checked against the 160-mile limit.
+    assert mock_batch.call_count == 3
 
 
 def test_batched_osrm_calls_dont_grow_quadratically(db_session):
@@ -276,11 +277,13 @@ def test_batched_osrm_calls_dont_grow_quadratically(db_session):
         patch("app.services.routing.get_route_geometry", return_value=None),
     ):
         mock_batch.side_effect = lambda _lat, _lon, destinations, client=None: [1.0] * len(destinations)
-        generate_routes(db_session, as_of=TODAY)
+        routes = generate_routes(db_session, as_of=TODAY)
 
     # 7 stops -> 7 iterations -> 7 calls (O(n)). The bug this guards
     # against would have made this 7*6/2 = 21 individual /route calls.
-    assert mock_batch.call_count == 7
+    # Plus one per day for the drive home (S-3.6).
+    days = len({s["day_date"] for s in routes["Test Rep"]["stops"]})
+    assert mock_batch.call_count == 7 + days
 
 
 def test_attaches_route_geometry_through_ordered_stops_when_osrm_available(db_session):

@@ -157,6 +157,11 @@ export type PlanDay = PlanTotals & {
   end?: string | null
   back_at?: string | null
   runs_past_end?: boolean
+  // Keel Farms and back, and whether that's over the daily limit (S-3.6) --
+  // again only an edit can make it so.
+  loop_miles?: number | null
+  day_limit_miles?: number | null
+  over_day_limit?: boolean
   // Road path for just this day; null when OSRM wasn't reachable, and
   // always null on the live suggestion.
   route_geometry: [number, number][] | null
@@ -382,7 +387,18 @@ export type RepRoute = {
   // True when any of it is estimated from check-ins.
   estimated?: boolean
   // Each day's hours and when the rep is back, by YYYY-MM-DD.
-  day_hours?: Record<string, { start: string; end: string; back_at: string; runs_past_end: boolean }>
+  day_hours?: Record<
+    string,
+    {
+      start: string
+      end: string
+      back_at: string
+      runs_past_end: boolean
+      loop_miles: number
+      day_limit_miles: number
+      over_day_limit: boolean
+    }
+  >
   capacity?: number
 }
 
