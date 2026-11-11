@@ -40,17 +40,17 @@ def test_parse_skips_the_total_row_but_keeps_customers_named_total(tmp_path):
         path,
         2025,
         [
-            ("Total Wine #0901 Tampa", _months(jan=500.0, mar=250.5)),
-            ("Bottles Pub", _months(feb=0)),
+            ("Total Wine #0415 Tampa", _months(jan=500.0, mar=250.5)),
+            ("Anchors Tap", _months(feb=0)),
         ],
     )
 
     records = import_quickbooks.parse_sales_summary(path)
 
     assert sorted(records) == [
-        ("Bottles Pub", 2025, 2, 0.0),
-        ("Total Wine #0901 Tampa", 2025, 1, 500.0),
-        ("Total Wine #0901 Tampa", 2025, 3, 250.5),
+        ("Anchors Tap", 2025, 2, 0.0),
+        ("Total Wine #0415 Tampa", 2025, 1, 500.0),
+        ("Total Wine #0415 Tampa", 2025, 3, 250.5),
     ]
 
 
@@ -71,7 +71,7 @@ def qb_env(tmp_path, monkeypatch):
     session_local = sessionmaker(bind=engine)
 
     db = session_local()
-    rep = Rep(name="Carlos", role=RepRole.SALES_UPSELL, agent_code="0001")
+    rep = Rep(name="Avery", role=RepRole.SALES_UPSELL, agent_code="0001")
     db.add(rep)
     db.flush()
     db.add(
@@ -80,7 +80,7 @@ def qb_env(tmp_path, monkeypatch):
             account_type=AccountType.RESTAURANT,
             city="Tampa",
             rep=rep,
-            quickbooks_name="Beef O'Brady's New Port Richey",
+            quickbooks_name="Fish O'Grady's Port Harbor",
         )
     )
     db.commit()
@@ -91,9 +91,9 @@ def qb_env(tmp_path, monkeypatch):
     _write_summary(
         qb_dir / "2024 Sales Data.xlsx",
         2024,
-        [("Beef O'Brady's New Port Richey", _months(jan=100.0)), ("Old Customer LLC", _months(jun=50.0))],
+        [("Fish O'Grady's Port Harbor", _months(jan=100.0)), ("Old Customer LLC", _months(jun=50.0))],
     )
-    _write_summary(qb_dir / "2025 Sales Data.xlsx", 2025, [("Beef O'Brady's New Port Richey", _months(jan=120.0))])
+    _write_summary(qb_dir / "2025 Sales Data.xlsx", 2025, [("Fish O'Grady's Port Harbor", _months(jan=120.0))])
 
     monkeypatch.setattr(import_quickbooks, "QUICKBOOKS_DIR", qb_dir)
     monkeypatch.setattr(import_quickbooks, "UNLINKED_CSV_OUT", tmp_path / "unlinked.csv")

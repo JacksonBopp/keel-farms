@@ -76,7 +76,7 @@ UNPLACED_ACCOUNTS = {8, 43, 100, 152}  # account numbers (#n in the name)
 NAME_TEMPLATES = {
     AccountType.LIQUOR_STORE: ["{city} Wine & Spirits", "{city} Beverage Co.", "{city} Package Store", "The Bottle Shop of {city}"],
     AccountType.RESTAURANT: ["{city} Family Restaurant", "{city} Grill", "The {city} Table", "{city} Bistro"],
-    AccountType.GROCERY: ["{city} Market", "{city} Corner Grocery", "{city} Fresh Market"],
+    AccountType.GROCERY: ["{city} Market", "{city} Corner Grocery", "{city} Green Grocer"],
     AccountType.BAR: ["{city} Tap House", "{city} Pub", "The {city} Tavern"],
 }
 

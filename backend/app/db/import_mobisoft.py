@@ -49,7 +49,13 @@ import openpyxl
 import xlrd
 
 from app.db.base import Base, SessionLocal, engine
-from app.db.mobisoft_reader import COLUMN_MAP_PATH, ColumnMap, SurveyRow, read_survey_export
+from app.db.mobisoft_reader import (
+    AGENT_CODE_WIDTH,
+    COLUMN_MAP_PATH,
+    ColumnMap,
+    SurveyRow,
+    read_survey_export,
+)
 from app.db.models import (
     Account,
     AccountGradeHistory,
@@ -82,7 +88,7 @@ ROW_PROBLEMS_CSV_OUT = DATA_DIR / "mobisoft_row_problems.csv"
 IMPORT_SOURCE = "mobisoft_surveys"
 
 # Specification 1.1.2 -- candidate near-duplicate account names (e.g.
-# "Publix #1681" vs "Publix1681") are flagged for manual review, not
+# "Publix #4417" vs "Publix4417") are flagged for manual review, not
 # auto-merged (same "don't guess, ask a human" approach as geocoding
 # below). Gated to same account_type (and city, when both are known) to
 # cut false positives among generic single-word names.
@@ -94,32 +100,44 @@ _WHITESPACE_RE = re.compile(r"\s+")
 @dataclass(frozen=True)
 class KnownRep:
     name: str
-    role: RepRole
+    role: RepRole | None
     is_active: bool = True
 
 
-# Reps live in the database (AGENTS D19). These four are only the starting
-# point: each is created the first time its agent code isn't in the
-# database yet, and after that the database wins -- a manager's rename,
-# role change or "has left" is never overwritten by a later import.
+# Reps live in the database (AGENTS D19). The first time an agent code
+# appears, its rep is named from KNOWN_REPS_JSON when that local file lists
+# it -- the sponsor's own rep names and roles, kept with the rest of the real
+# data under data/raw/ and never in the repository (S-N1.1). Any other code
+# gets a placeholder, "Agent 0005", for a manager to name on the Reps screen.
+# Either way the database wins afterwards: a manager's rename, role change
+# or "has left" is never overwritten by a later import.
 #
-# Names come from the sponsor's own "2026 Route Optimization" sheet: for
-# every account it lists, its Rep column agrees with Mobisoft's primary
-# agent code -- 0001 -> Carlos on 152 of 154 shared accounts, 0002 ->
-# Mohamed on 62 of 72, 0003 -> Peter on 47 of 50. 0004 has no consistent
-# name in that sheet, which fits the sponsor describing it as a former rep.
-#
-# Roles: the sponsor described Carlos as the senior sales rep and 0002 as
-# the long-distance route. Peter (0003) was described as "also a sales
-# rep," though his visit pattern (mostly zero-sale stops) looks more like
-# route/pedal work -- kept as stated, worth confirming. No exact hire dates
-# are known, so hire_date stays None rather than showing a made-up tenure.
-KNOWN_REPS: dict[str, KnownRep] = {
-    "0001": KnownRep("Carlos", RepRole.SALES_UPSELL),
-    "0002": KnownRep("Mohamed", RepRole.ROUTE_PEDAL),
-    "0003": KnownRep("Peter", RepRole.SALES_UPSELL),
-    "0004": KnownRep("Former rep (0004)", RepRole.ROUTE_PEDAL, is_active=False),
-}
+# The file maps each code to {"name", "role" ("sales_upsell", "route_pedal"
+# or null), "is_active"}. The codes were matched to names from the
+# sponsor's route sheet, whose Rep column agrees with Mobisoft's primary
+# agent code on nearly every account the two share; one code has no
+# consistent name there, which fits the sponsor describing it as a former
+# rep. No exact hire dates are known, so hire_date stays None rather than
+# showing a made-up tenure.
+KNOWN_REPS_JSON = DATA_DIR / "sponsor" / "known_reps.json"
+
+
+def load_known_reps(path: Path | None = None) -> dict[str, KnownRep]:
+    """Agent code -> the rep to create for it, from KNOWN_REPS_JSON; none
+    when there is no such file (the public repository, the demo)."""
+    path = path or KNOWN_REPS_JSON
+    if not path.exists():
+        return {}
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    return {
+        str(code).zfill(AGENT_CODE_WIDTH): KnownRep(
+            name=entry["name"],
+            role=RepRole(entry["role"]) if entry.get("role") else None,
+            is_active=bool(entry.get("is_active", True)),
+        )
+        for code, entry in entries.items()
+    }
+
 
 # QuickBooks' own customer type is more reliable than name keywords for
 # chain stores. "Independent" and blank fall through to the keyword rules.
@@ -147,7 +165,7 @@ NOT_A_LOCATION = {"highway", "place", "boundary"}
 CENSUS_GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress"
 CENSUS_DELAY_SECONDS = 0.2
 
-# Matches "Publix #1681", "ABC 004", "Total Wine #0934", "Walmart #2740" --
+# Matches "Publix #4417", "ABC 004", "Total Wine #0412", "Walmart #3906" --
 # the chain+store-number accounts that can be cross-referenced against the
 # Piñata address book. Leading zeros are stripped so "#0793" and "793"
 # compare equal.
@@ -158,7 +176,7 @@ STORE_NUMBER_RE = re.compile(r"^(Publix|ABC|Walmart|Total Wine)\s*#?\s*0*(\d+)",
 # forcing a wrong guess (event venues, ambiguous names, etc.).
 ACCOUNT_TYPE_RULES: list[tuple[re.Pattern, AccountType]] = [
     (re.compile(r"liquor|spirits|package store|bottle shop|total wine|\babc\b", re.IGNORECASE), AccountType.LIQUOR_STORE),
-    (re.compile(r"\bpub\b|tavern|\btap\b|brewery|brewing|\bbar\b|saloon|billiards|beerbusters", re.IGNORECASE), AccountType.BAR),
+    (re.compile(r"\bpub\b|tavern|\btap\b|brewery|brewing|\bbar\b|saloon|billiards|^beer\w+\b", re.IGNORECASE), AccountType.BAR),
     (re.compile(r"restaurant|\bgrill\b|bistro|eatery|\bcafe\b|kitchen|pizzeria|diner|oyster bar", re.IGNORECASE), AccountType.RESTAURANT),
     (
         re.compile(r"market|grocery|supermarket|publix|walmart|winn.?dixie|7-eleven|wawa|costco|target", re.IGNORECASE),
@@ -199,7 +217,7 @@ def build_pinata_address_book(path: Path) -> dict[tuple[str, int], str]:
 
 
 def city_from_address(address: str) -> str:
-    # "1090 Spirit Lake Rd, Winter Haven, FL 33880, USA" -> "Winter Haven"
+    # "500 Lakeview Rd, Winter Haven, FL 33880, USA" -> "Winter Haven"
     parts = [p.strip() for p in address.split(",")]
     return parts[-3] if len(parts) >= 3 else "Unknown"
 
@@ -324,13 +342,13 @@ _HOUSE_NUMBER_RE = re.compile(r"^\s*(\d+)")
 
 
 def business_name(name: str) -> str:
-    """'Publix #1245' -> 'Publix'; 'Big Top Brewing Co' -> 'Big Top Brewing'."""
+    """'Publix #4420' -> 'Publix'; 'Sunset Brewing Co' -> 'Sunset Brewing'."""
     plain = _COMPANY_SUFFIX_RE.sub("", _STORE_NUMBER_IN_NAME_RE.sub("", name))
     return _WHITESPACE_RE.sub(" ", plain).strip()
 
 
 def business_query(name: str, street: str, city: str, state: str, zip_code: str) -> str:
-    """'Publix #1245' at '7838 Gall Blvd' -> 'Publix, 7838 Gall Blvd, Zephyrhills, FL 33541'.
+    """'Publix #4420' at '1200 Orange Blvd' -> 'Publix, 1200 Orange Blvd, Zephyrhills, FL 33541'.
     OpenStreetMap often maps the store itself even when it can't place the
     house number; the street keeps it from matching another branch."""
     first_line = street.split(",")[0].strip()
@@ -361,7 +379,7 @@ def address_queries(street: str, city: str, state: str, zip_code: str) -> list[s
     """
     tail = ", ".join(part for part in (city, f"{state} {zip_code}".strip()) if part)
     queries = [f"{street}, {tail}"]
-    # "321 Gulf Blvd, Units B & C" -> "321 Gulf Blvd"
+    # "450 Shore Dr, Units B & C" -> "450 Shore Dr"
     first_line = street.split(",")[0]
     cleaned = _BUILDING_SUFFIX_RE.sub(r"\1", _UNIT_RE.sub("", first_line)).strip()
     if cleaned and cleaned != street:
@@ -428,9 +446,9 @@ def is_new_pod(incentives: tuple[str, ...]) -> bool:
 
 def normalize_account_name(name: str) -> str:
     """Lowercase, strip punctuation, collapse whitespace -- deliberately
-    does NOT strip store numbers (e.g. "Publix #1681"'s "1681"), since
+    does NOT strip store numbers (e.g. "Publix #4417"'s "4417"), since
     that's the one signal that distinguishes it from a different real
-    store like "Publix #1682".
+    store like "Publix #4418".
     """
     normalized = _NAME_PUNCTUATION_RE.sub("", name.lower())
     return _WHITESPACE_RE.sub(" ", normalized).strip()
@@ -454,7 +472,7 @@ def find_fuzzy_duplicate_pairs(
                 continue
 
             if key_a is not None and key_b is not None:
-                # Chain-store names (e.g. "Publix #1681" vs "Publix1681")
+                # Chain-store names (e.g. "Publix #4417" vs "Publix4417")
                 # -- the store number is the one signal that tells two
                 # real locations apart, so a plain text-similarity ratio
                 # isn't reliable here (adjacent store numbers are still
@@ -802,7 +820,7 @@ def load_sponsor_rep_assignments(path: Path) -> tuple[dict[str, str], NameIndex]
 def reassign_inactive_rep_accounts(accounts, reps: list[Rep], sheet_path: Path) -> list[tuple[str, str]]:
     """Move accounts owned by an inactive rep to the active rep the sponsor's
     sheet names. Only an exact single rep name counts -- entries like
-    "Sales Manager/Mohamed" or "Carlos??" aren't guessed at. Returns
+    "Sales Manager/Avery" or "Avery??" aren't guessed at. Returns
     (account, sheet text) for every account that still needs a decision.
     """
     assignments, index = load_sponsor_rep_assignments(sheet_path)
@@ -828,9 +846,9 @@ def placeholder_rep_name(code: str) -> str:
 def ensure_reps(db, codes_in_file: set[str]) -> tuple[dict[str, Rep], list[str]]:
     """Every agent code -> its rep, read from the database (AGENTS D19).
 
-    A KNOWN_REPS code that isn't in the database yet gets its rep -- the
-    existing rep of that name if one has no code yet (e.g. created by the
-    route-sheet import), otherwise a new one. Any other code the file uses
+    A code listed in KNOWN_REPS_JSON that isn't in the database yet gets
+    that rep -- the existing rep of that name if one has no code yet (e.g.
+    added by hand), otherwise a new one. Any other code the file uses
     gets a placeholder rep, "Agent 0005", with role unknown and marked
     needs_review, so its visits are imported now and follow the rep when a
     manager names them. Existing reps are never changed. Returns the map
@@ -839,7 +857,7 @@ def ensure_reps(db, codes_in_file: set[str]) -> tuple[dict[str, Rep], list[str]]
     reps = db.query(Rep).all()
     reps_by_code = {rep.agent_code: rep for rep in reps if rep.agent_code}
     uncoded_by_name = {rep.name: rep for rep in reps if not rep.agent_code}
-    for code, known in KNOWN_REPS.items():
+    for code, known in load_known_reps().items():
         if code in reps_by_code:
             continue
         rep = uncoded_by_name.pop(known.name, None)
@@ -970,7 +988,7 @@ def run_import(
                 )
             # The Piñata address is a fallback even when QuickBooks has
             # one: neither geocoder can place some QuickBooks spellings
-            # ("1920 County Road 581") that Piñata's form does place.
+            # ("2400 County Road 610") that Piñata's form does place.
             store = parse_store_key(account.name)
             if store in pinata_book:
                 queries.append(pinata_book[store])

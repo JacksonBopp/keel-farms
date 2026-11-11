@@ -367,7 +367,9 @@ def test_data_sources_upload_rejects_wrong_kind(client):
 
 
 def test_route_import_upload_previews_and_applies_standard_csv(client):
-    content = "Account Name,Address,Suggested Service Frequency,Rep\nNew Route Store,100 Main St,Weekly,Carlos\n"
+    content = "Account Name,Address,Suggested Service Frequency,Rep\nNew Route Store,1 Example St,Weekly,Avery\n"
+    # The sheet's Rep entry is matched to a rep already on the Reps screen.
+    assert client.post("/api/reps", json={"name": "Avery"}).status_code == 200
 
     preview = client.post(
         "/api/route-import/preview",
@@ -377,7 +379,7 @@ def test_route_import_upload_previews_and_applies_standard_csv(client):
     assert preview.json()["requires_approval"] is False
     assert preview.json()["change_summary"]["new_accounts"] == 1
     assert preview.json()["change_summary"]["new_account_details"] == [
-        "New Route Store: address: 100 Main St; rep: Carlos; frequency: Weekly"
+        "New Route Store: address: 1 Example St; rep: Avery; frequency: Weekly"
     ]
 
     apply = client.post(
@@ -396,7 +398,7 @@ def test_route_import_upload_previews_and_applies_standard_csv(client):
 
 
 def test_route_import_blocks_format_change_until_manager_approves(client):
-    content = "Customer Name,Address,Service Frequency,Representative,New Column\nNew Route Store,100 Main St,Weekly,Carlos,ignored\n"
+    content = "Customer Name,Address,Service Frequency,Representative,New Column\nNew Route Store,1 Example St,Weekly,Avery,ignored\n"
 
     preview = client.post(
         "/api/route-import/preview",

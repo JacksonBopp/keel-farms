@@ -64,8 +64,8 @@ PROSPECT_RADIUS_MILES = ROUTING_POLICY.prospect_radius_miles
 SERVICE_RADIUS_MILES = ROUTING_POLICY.service_radius_miles
 NEAR_ROUTE_MILES = ROUTING_POLICY.near_route_miles
 # A prospect this close to an existing account with the same first word in
-# its name is that account under a different spelling ("Kennys Liquor" vs
-# "Kennys Liquors Lithia"), not a new business next door.
+# its name is that account under a different spelling ("Harbor Liquor" vs
+# "Harbor Liquors Brandon"), not a new business next door.
 SAME_SPOT_MILES = 0.1
 # Slack on the ZIP-centroid pre-filter: a big rural ZIP's centroid can sit
 # several miles from addresses inside it.
@@ -129,7 +129,7 @@ def display_name(raw: str) -> str:
 
 
 def address_key(street: str, zip_code: str) -> str | None:
-    """'4651 Cortez Road W, Ste 3' + '34210-1234' -> '4651 cortez|342'.
+    """'8120 Bayview Road W, Ste 3' + '34210-1234' -> '8120 bayview|342'.
     House number plus the first real street word is enough to tell two
     businesses apart without tripping over Road/Rd, suites, or N/S/E/W.
     Only the ZIP's first three digits count: QuickBooks often holds a

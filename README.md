@@ -99,6 +99,26 @@ To start over instead:
   account's grade history. Route plans are not kept (regenerate them from
   the Routes tab). It refuses to run against anything but a local database.
 
+  Rep names never live in the code (S-N1.1). The first import names agent
+  codes from `backend/data/raw/sponsor/known_reps.json` if you have it
+  (`{"0001": {"name": "...", "role": "sales_upsell", "is_active": true}}`);
+  otherwise each code is "Agent 0001" until you name it on the Reps screen.
+
+### Keeping real data out of the repository (S-N1.1)
+
+Tests, comments and docs use invented names and addresses only. On a
+machine with the real data, check before a push or release:
+
+```
+python -m app.db.privacy_check           # counts only
+python -m app.db.privacy_check --where   # plus file:line (never the names)
+```
+
+It reads the real account names, rep names and street addresses from the
+local database and searches every tracked file; it exits 1 if it finds any.
+It can't run in CI (no real data there). Old commits still hold some real
+names until the history is rewritten -- a team decision.
+
 Imports (the Imports and Data Sources screens, and their API routes) only
 work against a local database. The hosted demo refuses them -- it only
 shows sample data -- unless a deployment sets `ALLOW_DATA_IMPORTS=true`

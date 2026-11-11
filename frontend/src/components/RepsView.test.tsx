@@ -16,7 +16,7 @@ const mockedDayOff = vi.mocked(setRepDayOff)
 function rep(overrides: Partial<RepInfo>): RepInfo {
   return {
     id: 1,
-    name: 'Carlos',
+    name: 'Avery',
     role: 'sales_upsell',
     hire_date: null,
     tenure_days: null,
@@ -104,11 +104,11 @@ describe('RepsView', () => {
     render(<RepsView />)
 
     expect(await screen.findByText(/Tue, Nov 17|Tue Nov 17/)).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText('Day off for Carlos'), '2026-11-20')
+    await userEvent.type(screen.getByLabelText('Day off for Avery'), '2026-11-20')
     await userEvent.click(screen.getByRole('button', { name: 'Add day off' }))
     expect(mockedDayOff).toHaveBeenCalledWith(1, '2026-11-20', true)
 
-    await userEvent.click(screen.getByRole('button', { name: /Carlos is available/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Avery is available/ }))
     expect(mockedDayOff).toHaveBeenCalledWith(1, '2026-11-17', false)
     await expectNoA11yViolations()
   })
@@ -137,7 +137,7 @@ describe('RepsView', () => {
     expect(screen.getAllByText('Needs a name')).toHaveLength(1)
     // Only a rep without a code gets a field to set one.
     expect(screen.getByLabelText('Agent code for Dana')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Agent code for Carlos')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Agent code for Avery')).not.toBeInTheDocument()
     await expectNoA11yViolations()
   })
 
@@ -151,7 +151,7 @@ describe('RepsView', () => {
     await userEvent.type(name, 'Sam')
     await userEvent.selectOptions(screen.getByLabelText('Role of Agent 0009'), 'route_pedal')
     const saveButtons = screen.getAllByRole('button', { name: 'Save' })
-    expect(saveButtons[0]).toBeDisabled() // nothing edited on Carlos's row
+    expect(saveButtons[0]).toBeDisabled() // nothing edited on Avery's row
     await userEvent.click(saveButtons[2])
 
     expect(mockedUpdate).toHaveBeenCalledWith(5, { name: 'Sam', role: 'route_pedal' })
@@ -197,14 +197,14 @@ describe('RepsView', () => {
 
   it('shows why a change was refused', async () => {
     mockedFetch.mockResolvedValue(REPS)
-    mockedUpdate.mockRejectedValue(new Error('Another rep is already called Carlos'))
+    mockedUpdate.mockRejectedValue(new Error('Another rep is already called Avery'))
     render(<RepsView />)
 
     const name = await screen.findByLabelText('Name of Dana')
     await userEvent.clear(name)
-    await userEvent.type(name, 'Carlos')
+    await userEvent.type(name, 'Avery')
     await userEvent.click(screen.getAllByRole('button', { name: 'Save' })[3])
 
-    expect(await screen.findByText('Another rep is already called Carlos')).toBeInTheDocument()
+    expect(await screen.findByText('Another rep is already called Avery')).toBeInTheDocument()
   })
 })

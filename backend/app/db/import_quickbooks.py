@@ -8,7 +8,7 @@ year, as exported by the sponsor -- into MonthlySales rows.
 
 Each export is a title block, a header row of month labels ("Jan 2025" ...
 "Dec 2025", "Total"), one row per customer, a TOTAL row, and an "Accrual
-Basis ..." footer. Customers like "Total Wine #0901" also start with
+Basis ..." footer. Customers like "Total Wine #0415" also start with
 "Total", so only the exact TOTAL row is skipped.
 
 Read-only with respect to QuickBooks itself: this reads files the sponsor

@@ -74,14 +74,14 @@ def import_env(tmp_path, monkeypatch):
         mobisoft_csv,
         [
             {
-                "CustName": "Bottles Pub",
+                "CustName": "Anchors Tap",
                 "ActiveAgent": "0001",
                 "DocDate": "01152026",
                 "InvocieAmount": "100.00",
                 "Incentive": "",
             },
             {
-                "CustName": "Bottles Pub",
+                "CustName": "Anchors Tap",
                 "ActiveAgent": "0001",
                 "DocDate": "01222026",
                 "InvocieAmount": "0.00",
@@ -139,21 +139,21 @@ def test_import_adds_genuinely_new_visits_on_a_later_run_with_more_rows(import_e
         import_mobisoft.MOBISOFT_CSV,
         [
             {
-                "CustName": "Bottles Pub",
+                "CustName": "Anchors Tap",
                 "ActiveAgent": "0001",
                 "DocDate": "01152026",
                 "InvocieAmount": "100.00",
                 "Incentive": "",
             },
             {
-                "CustName": "Bottles Pub",
+                "CustName": "Anchors Tap",
                 "ActiveAgent": "0001",
                 "DocDate": "01222026",
                 "InvocieAmount": "0.00",
                 "Incentive": "New POD",
             },
             {
-                "CustName": "Bottles Pub",
+                "CustName": "Anchors Tap",
                 "ActiveAgent": "0001",
                 "DocDate": "02012026",
                 "InvocieAmount": "75.00",
@@ -239,9 +239,9 @@ def test_a_rerun_is_recorded_as_its_own_batch(import_env):
         db.close()
 
 
-BOTTLES_PUB_ROWS = [
-    {"CustName": "Bottles Pub", "ActiveAgent": "0001", "DocDate": "01152026", "InvocieAmount": "100.00", "Incentive": ""},
-    {"CustName": "Bottles Pub", "ActiveAgent": "0001", "DocDate": "01222026", "InvocieAmount": "0.00", "Incentive": "New POD"},
+ANCHORS_TAP_ROWS = [
+    {"CustName": "Anchors Tap", "ActiveAgent": "0001", "DocDate": "01152026", "InvocieAmount": "100.00", "Incentive": ""},
+    {"CustName": "Anchors Tap", "ActiveAgent": "0001", "DocDate": "01222026", "InvocieAmount": "0.00", "Incentive": "New POD"},
 ]
 
 
@@ -249,7 +249,7 @@ def test_a_corrected_amount_is_held_for_review_instead_of_adding_a_second_visit(
     """Before stored rows, a corrected amount in a re-export had a new
     fingerprint, so it was imported as an extra visit next to the old one."""
     import_mobisoft.import_data()
-    corrected = [{**BOTTLES_PUB_ROWS[0], "InvocieAmount": "110.00"}, BOTTLES_PUB_ROWS[1]]
+    corrected = [{**ANCHORS_TAP_ROWS[0], "InvocieAmount": "110.00"}, ANCHORS_TAP_ROWS[1]]
     _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, corrected)
 
     import_mobisoft.import_data()
@@ -268,7 +268,7 @@ def test_a_corrected_amount_is_held_for_review_instead_of_adding_a_second_visit(
 
 def test_a_row_dropped_from_the_export_is_flagged_and_its_visit_kept(import_env):
     import_mobisoft.import_data()
-    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, BOTTLES_PUB_ROWS[:1])
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, ANCHORS_TAP_ROWS[:1])
 
     import_mobisoft.import_data()
 
@@ -319,9 +319,9 @@ def test_a_survey_with_two_invoices_is_stored_as_one_record(import_env, monkeypa
 def test_an_edited_invoice_number_is_a_change_not_a_new_survey(import_env):
     """Keyed by survey, an edited invoice number is held for review instead
     of looking like one survey deleted and another added."""
-    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [{**BOTTLES_PUB_ROWS[0], "InvoiceDocNum": "9001"}])
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [{**ANCHORS_TAP_ROWS[0], "InvoiceDocNum": "9001"}])
     import_mobisoft.import_data()
-    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [{**BOTTLES_PUB_ROWS[0], "InvoiceDocNum": "9101"}])
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [{**ANCHORS_TAP_ROWS[0], "InvoiceDocNum": "9101"}])
 
     import_mobisoft.import_data()
 
@@ -339,8 +339,8 @@ def test_a_survey_whose_rows_disagree_is_left_out(import_env):
     _write_mobisoft_csv(
         import_mobisoft.MOBISOFT_CSV,
         [
-            {**BOTTLES_PUB_ROWS[0], "DocNum": "7000"},
-            {**BOTTLES_PUB_ROWS[1], "DocNum": "7000"},  # same survey, different date
+            {**ANCHORS_TAP_ROWS[0], "DocNum": "7000"},
+            {**ANCHORS_TAP_ROWS[1], "DocNum": "7000"},  # same survey, different date
         ],
     )
 
@@ -359,7 +359,7 @@ def test_a_survey_whose_rows_disagree_is_left_out(import_env):
 
 def test_a_survey_whose_row_became_unreadable_is_not_flagged_missing(import_env):
     import_mobisoft.import_data()
-    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [BOTTLES_PUB_ROWS[0], {**BOTTLES_PUB_ROWS[1], "DocDate": "13012026"}])
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [ANCHORS_TAP_ROWS[0], {**ANCHORS_TAP_ROWS[1], "DocDate": "13012026"}])
 
     import_mobisoft.import_data()
 
@@ -441,8 +441,8 @@ def test_a_call_is_stored_as_a_call_not_a_visit(import_env, monkeypatch):
 
 def test_a_new_survey_on_a_day_that_already_has_a_visit_updates_that_visit(import_env):
     import_mobisoft.import_data()
-    refiled = {"CustName": "Bottles Pub", "ActiveAgent": "0001", "DocDate": "01152026", "InvocieAmount": "130.00", "Incentive": ""}
-    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [*BOTTLES_PUB_ROWS, refiled])
+    refiled = {"CustName": "Anchors Tap", "ActiveAgent": "0001", "DocDate": "01152026", "InvocieAmount": "130.00", "Incentive": ""}
+    _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, [*ANCHORS_TAP_ROWS, refiled])
 
     import_mobisoft.import_data()
 
@@ -639,19 +639,19 @@ def test_a_customer_re_spelled_in_mobisoft_stays_one_account_named_as_it_is_now(
 
 def test_a_later_spelling_change_keeps_the_accounts_name_and_adds_a_note(import_env):
     import_mobisoft.import_data()
-    renamed = [{**row, "CustCode": str(zlib.crc32(b"Bottles Pub") % 100_000)} for row in BOTTLES_PUB_ROWS]
-    renamed.append({**renamed[0], "CustName": "Bottles Pub & Grill", "DocDate": "02052026"})
+    renamed = [{**row, "CustCode": str(zlib.crc32(b"Anchors Tap") % 100_000)} for row in ANCHORS_TAP_ROWS]
+    renamed.append({**renamed[0], "CustName": "Anchors Tap & Grill", "DocDate": "02052026"})
     _write_mobisoft_csv(import_mobisoft.MOBISOFT_CSV, renamed)
 
     import_mobisoft.import_data()
 
-    assert list(_account_names(import_env).values()) == ["Bottles Pub"]
+    assert list(_account_names(import_env).values()) == ["Anchors Tap"]
     db = import_env["session_local"]()
     try:
         assert db.query(Visit).count() == 3
         (note,) = db.query(ImportBatch).order_by(ImportBatch.id.desc()).first().problems
         assert note.severity == "note"
-        assert "now spelled 'Bottles Pub & Grill'" in note.message
+        assert "now spelled 'Anchors Tap & Grill'" in note.message
     finally:
         db.close()
 
@@ -663,7 +663,7 @@ def test_an_account_added_by_hand_gets_the_code_instead_of_a_duplicate(import_en
     Base.metadata.create_all(session_local.kw["bind"])
     db = session_local()
     rep = Rep(name="Someone", role=RepRole.ROUTE_PEDAL)
-    db.add(Account(name="Bottles Pub", account_type=AccountType.BAR, city="Tampa", rep=rep))
+    db.add(Account(name="Anchors Tap", account_type=AccountType.BAR, city="Tampa", rep=rep))
     db.commit()
     db.close()
 
@@ -672,7 +672,7 @@ def test_an_account_added_by_hand_gets_the_code_instead_of_a_duplicate(import_en
     db = session_local()
     try:
         (account,) = db.query(Account).all()
-        assert account.mobisoft_code == str(zlib.crc32(b"Bottles Pub") % 100_000)
+        assert account.mobisoft_code == str(zlib.crc32(b"Anchors Tap") % 100_000)
         assert account.rep.name == "Someone"  # an existing account keeps its rep
         assert len(account.visits) == 2
     finally:
@@ -702,20 +702,20 @@ def test_two_customer_codes_with_one_name_stay_two_accounts_and_are_noted(import
 
 def test_find_fuzzy_duplicate_pairs_flags_similar_names_of_the_same_type():
     accounts = [
-        Account(name="Publix #1681", account_type=AccountType.GROCERY, city="Lakeland", rep_id=1),
-        Account(name="Publix1681", account_type=AccountType.GROCERY, city="Lakeland", rep_id=1),
-        Account(name="Publix #1682", account_type=AccountType.GROCERY, city="Lakeland", rep_id=1),
+        Account(name="Publix #4417", account_type=AccountType.GROCERY, city="Lakeland", rep_id=1),
+        Account(name="Publix4417", account_type=AccountType.GROCERY, city="Lakeland", rep_id=1),
+        Account(name="Publix #4418", account_type=AccountType.GROCERY, city="Lakeland", rep_id=1),
     ]
 
     pairs = import_mobisoft.find_fuzzy_duplicate_pairs(accounts)
 
     names = {(a, b) for a, b, ratio in pairs}
-    assert ("Publix #1681", "Publix1681") in names
-    assert next(ratio for a, b, ratio in pairs if (a, b) == ("Publix #1681", "Publix1681")) == 1.0
+    assert ("Publix #4417", "Publix4417") in names
+    assert next(ratio for a, b, ratio in pairs if (a, b) == ("Publix #4417", "Publix4417")) == 1.0
     # Different store number -- must NOT be flagged as a likely duplicate
     # of #1681, even though the names are otherwise very similar.
-    assert ("Publix #1681", "Publix #1682") not in names
-    assert ("Publix1681", "Publix #1682") not in names
+    assert ("Publix #4417", "Publix #4418") not in names
+    assert ("Publix4417", "Publix #4418") not in names
 
 
 def test_find_fuzzy_duplicate_pairs_ignores_different_account_types():
@@ -736,7 +736,7 @@ def test_the_known_reps_are_created_keyed_by_agent_code(import_env):
     try:
         reps = {rep.agent_code: rep for rep in db.query(Rep).all()}
         assert {code: rep.name for code, rep in reps.items()} == {
-            "0001": "Carlos", "0002": "Mohamed", "0003": "Peter", "0004": "Former rep (0004)",
+            "0001": "Avery", "0002": "Blake", "0003": "Casey", "0004": "Former rep (0004)",
         }
         assert [code for code, rep in reps.items() if not rep.is_active] == ["0004"]
         assert not any(rep.needs_review for rep in reps.values())
@@ -744,11 +744,39 @@ def test_the_known_reps_are_created_keyed_by_agent_code(import_env):
         db.close()
 
 
+def test_with_no_local_rep_list_each_code_gets_a_placeholder_for_a_manager_to_name(import_env, monkeypatch):
+    """S-N1.1: rep names aren't in the code. Without the local list (the
+    public repository, the demo) a new code is "Agent 0001" until named."""
+    monkeypatch.setattr(import_mobisoft, "KNOWN_REPS_JSON", import_env["tmp_path"] / "no_known_reps.json")
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        (rep,) = db.query(Rep).all()
+        assert (rep.agent_code, rep.name, rep.role, rep.needs_review) == ("0001", "Agent 0001", None, True)
+    finally:
+        db.close()
+
+
+def test_the_local_rep_list_is_read_with_codes_padded_and_roles_optional(tmp_path):
+    path = tmp_path / "known_reps.json"
+    path.write_text('{"7": {"name": "Robin", "role": null}, "0008": {"name": "Sky", "role": "route_pedal", "is_active": false}}')
+
+    known = import_mobisoft.load_known_reps(path)
+
+    assert known == {
+        "0007": import_mobisoft.KnownRep("Robin", None),
+        "0008": import_mobisoft.KnownRep("Sky", RepRole.ROUTE_PEDAL, is_active=False),
+    }
+    assert import_mobisoft.load_known_reps(tmp_path / "missing.json") == {}
+
+
 def test_a_managers_changes_to_a_rep_are_not_overwritten_by_the_next_import(import_env):
     import_mobisoft.import_data()
     db = import_env["session_local"]()
-    carlos = db.query(Rep).filter_by(agent_code="0001").one()
-    carlos.name, carlos.role = "Carlos R.", RepRole.ROUTE_PEDAL
+    avery = db.query(Rep).filter_by(agent_code="0001").one()
+    avery.name, avery.role = "Avery R.", RepRole.ROUTE_PEDAL
     db.commit()
     db.close()
 
@@ -757,7 +785,7 @@ def test_a_managers_changes_to_a_rep_are_not_overwritten_by_the_next_import(impo
     db = import_env["session_local"]()
     try:
         rep = db.query(Rep).filter_by(agent_code="0001").one()
-        assert (rep.name, rep.role) == ("Carlos R.", RepRole.ROUTE_PEDAL)
+        assert (rep.name, rep.role) == ("Avery R.", RepRole.ROUTE_PEDAL)
         assert db.query(Rep).count() == 4
     finally:
         db.close()
@@ -770,7 +798,7 @@ def test_a_rep_already_in_the_database_without_a_code_gets_it_not_a_duplicate(im
     session_local = import_env["session_local"]
     Base.metadata.create_all(session_local.kw["bind"])
     db = session_local()
-    existing = Rep(name="Mohamed", role=RepRole.ROUTE_PEDAL)
+    existing = Rep(name="Blake", role=RepRole.ROUTE_PEDAL)
     db.add(existing)
     db.commit()
     existing_id = existing.id
@@ -798,7 +826,7 @@ def _fake_quickbooks(monkeypatch, customer):
 
 def test_quickbooks_address_places_an_account_on_the_map(import_env, monkeypatch):
     customer = import_mobisoft.QuickBooksCustomer(
-        name="Bottle's Pub",
+        name="Anchor's Tap",
         street="123 Main St",
         city="Plant City",
         state="FL",
@@ -816,7 +844,7 @@ def test_quickbooks_address_places_an_account_on_the_map(import_env, monkeypatch
     db = import_env["session_local"]()
     try:
         account = db.query(Account).one()
-        assert account.quickbooks_name == "Bottle's Pub"  # matched despite the apostrophe
+        assert account.quickbooks_name == "Anchor's Tap"  # matched despite the apostrophe
         assert account.street_address == "123 Main St"
         assert account.zip_code == "33563"
         assert account.city == "Plant City"
@@ -829,7 +857,7 @@ def test_a_location_a_manager_set_is_kept_by_later_imports(import_env, monkeypat
     # S-1.8: once a manager has typed the address or dropped the pin, the
     # QuickBooks copy doesn't replace it.
     customer = import_mobisoft.QuickBooksCustomer(
-        name="Bottles Pub", street="123 Main St", city="Plant City", state="FL", zip_code="33563", customer_type=""
+        name="Anchors Tap", street="123 Main St", city="Plant City", state="FL", zip_code="33563", customer_type=""
     )
     _fake_quickbooks(monkeypatch, customer)
     query = import_mobisoft.address_queries("123 Main St", "Plant City", "FL", "33563")[0]
@@ -855,21 +883,21 @@ def test_a_location_a_manager_set_is_kept_by_later_imports(import_env, monkeypat
         account = db.query(Account).one()
         assert (account.street_address, account.city, account.zip_code) == ("9 Back Rd", "Dover", "33527")
         assert (account.latitude, account.longitude) == (27.99, -82.22)
-        assert account.quickbooks_name == "Bottles Pub"  # still linked to its customer
+        assert account.quickbooks_name == "Anchors Tap"  # still linked to its customer
     finally:
         db.close()
 
 
 def test_accounts_with_no_pin_are_listed_with_the_reason_no_location(import_env, monkeypatch):
     customer = import_mobisoft.QuickBooksCustomer(
-        name="Bottles Pub", street="123 Main St", city="Plant City", state="FL", zip_code="33563", customer_type=""
+        name="Anchors Tap", street="123 Main St", city="Plant City", state="FL", zip_code="33563", customer_type=""
     )
     _fake_quickbooks(monkeypatch, customer)
     # Every geocoder misses (cached as "not found"), so no live call is made.
     queries = import_mobisoft.address_queries("123 Main St", "Plant City", "FL", "33563")
-    business = import_mobisoft.business_query("Bottles Pub", "123 Main St", "Plant City", "FL", "33563")
+    business = import_mobisoft.business_query("Anchors Tap", "123 Main St", "Plant City", "FL", "33563")
     rows = [[q, "", ""] for q in queries + [business]] + [["census|" + q, "", ""] for q in queries + [business]]
-    rows.append(["osmname|Bottles Pub, Plant City, FL|123 Main St|33563", "", ""])
+    rows.append(["osmname|Anchors Tap, Plant City, FL|123 Main St|33563", "", ""])
     with open(import_env["tmp_path"] / "geocode_cache.csv", "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows([["query", "lat", "lon"], *rows])
 
@@ -877,12 +905,12 @@ def test_accounts_with_no_pin_are_listed_with_the_reason_no_location(import_env,
 
     with open(import_env["tmp_path"] / "geocoding_review.csv", encoding="utf-8") as f:
         review = list(csv.DictReader(f))
-    assert [(r["account_name"], r["note"].split(":")[0]) for r in review] == [("Bottles Pub", "No location")]
+    assert [(r["account_name"], r["note"].split(":")[0]) for r in review] == [("Anchors Tap", "No location")]
 
 
 def test_quickbooks_customer_type_overrides_keyword_guess_for_chains(import_env, monkeypatch):
     customer = import_mobisoft.QuickBooksCustomer(
-        name="Bottles Pub", street="", city="", state="", zip_code="", customer_type="Total Wine DSD"
+        name="Anchors Tap", street="", city="", state="", zip_code="", customer_type="Total Wine DSD"
     )
     _fake_quickbooks(monkeypatch, customer)
 
@@ -900,23 +928,23 @@ def test_unmatched_accounts_are_listed_for_review(import_env):
 
     with open(import_env["tmp_path"] / "account_matching_review.csv", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    assert [r["account_name"] for r in rows] == ["Bottles Pub"]
+    assert [r["account_name"] for r in rows] == ["Anchors Tap"]
     assert rows[0]["match_type"] == "none"
 
 
 def test_address_queries_try_a_cleaned_variant_without_unit_numbers():
-    queries = import_mobisoft.address_queries("9832-1 Little Rd Suite 4", "New Port Richey", "FL", "34654")
+    queries = import_mobisoft.address_queries("5120-1 Ridge Rd Suite 4", "New Port Richey", "FL", "34654")
 
     assert queries == [
-        "9832-1 Little Rd Suite 4, New Port Richey, FL 34654",
-        "9832 Little Rd, New Port Richey, FL 34654",
+        "5120-1 Ridge Rd Suite 4, New Port Richey, FL 34654",
+        "5120 Ridge Rd, New Port Richey, FL 34654",
     ]
 
 
 def test_address_queries_drop_a_second_address_line():
-    queries = import_mobisoft.address_queries("321 Gulf Blvd, Units B & C", "Indian Rocks Beach", "FL", "33785")
+    queries = import_mobisoft.address_queries("450 Shore Dr, Units B & C", "Indian Rocks Beach", "FL", "33785")
 
-    assert queries[-1] == "321 Gulf Blvd, Indian Rocks Beach, FL 33785"
+    assert queries[-1] == "450 Shore Dr, Indian Rocks Beach, FL 33785"
 
 
 def _fake_geocoders(nominatim_results, census_matches):
@@ -938,13 +966,13 @@ def test_geocoder_falls_back_to_census_when_openstreetmap_misses(tmp_path, monke
     client, calls = _fake_geocoders([], [{"coordinates": {"x": -82.17, "y": 28.05}}])
     cache = import_mobisoft.GeocodeCache(tmp_path / "cache.csv")
 
-    assert cache.geocode("3216 N Cork Rd, Plant City, FL 33566", client) == (28.05, -82.17)
+    assert cache.geocode("4100 N Pine Rd, Plant City, FL 33566", client) == (28.05, -82.17)
     assert len(calls) == 2
 
     # Both answers are cached: a second run asks neither service again.
     cache.save()
     reloaded = import_mobisoft.GeocodeCache(tmp_path / "cache.csv")
-    assert reloaded.geocode("3216 N Cork Rd, Plant City, FL 33566", client) == (28.05, -82.17)
+    assert reloaded.geocode("4100 N Pine Rd, Plant City, FL 33566", client) == (28.05, -82.17)
     assert len(calls) == 2
 
 
@@ -978,7 +1006,7 @@ def test_inactive_rep_accounts_move_to_the_rep_the_sponsor_sheet_names(import_en
         ],
     )
     sheet = import_env["tmp_path"] / "sponsor.xlsx"
-    _write_sponsor_sheet(sheet, [["Old Route Bar", "", "D", "Peter", ""], ["Unsure Bar", "", "D", "Carlos??", ""]])
+    _write_sponsor_sheet(sheet, [["Old Route Bar", "", "D", "Casey", ""], ["Unsure Bar", "", "D", "Avery??", ""]])
     monkeypatch.setattr(import_mobisoft, "SPONSOR_ROUTE_SHEET", sheet)
 
     import_mobisoft.import_data()
@@ -986,8 +1014,8 @@ def test_inactive_rep_accounts_move_to_the_rep_the_sponsor_sheet_names(import_en
     db = import_env["session_local"]()
     try:
         owners = {a.name: a.rep.name for a in db.query(Account).all()}
-        assert owners["Old Route Bar"] == "Peter"
-        assert owners["Unsure Bar"] == "Former rep (0004)"  # "Carlos??" isn't guessed at
+        assert owners["Old Route Bar"] == "Casey"
+        assert owners["Unsure Bar"] == "Former rep (0004)"  # "Avery??" isn't guessed at
         # History keeps its real rep -- only ownership moves.
         assert {v.rep.name for v in db.query(Visit).all()} == {"Former rep (0004)"}
     finally:
@@ -995,7 +1023,7 @@ def test_inactive_rep_accounts_move_to_the_rep_the_sponsor_sheet_names(import_en
 
     with open(import_env["tmp_path"] / "rep_assignment_review.csv", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    assert [(r["account_name"], r["sponsor_sheet_rep"]) for r in rows] == [("Unsure Bar", "Carlos??")]
+    assert [(r["account_name"], r["sponsor_sheet_rep"]) for r in rows] == [("Unsure Bar", "Avery??")]
 
 
 def test_accounts_of_a_rep_marked_as_left_move_on_the_next_import(import_env, monkeypatch):
@@ -1004,11 +1032,11 @@ def test_accounts_of_a_rep_marked_as_left_move_on_the_next_import(import_env, mo
         [{"CustName": "Moved Bar", "ActiveAgent": "0003", "DocDate": "01152026", "InvocieAmount": "50", "Incentive": ""}],
     )
     sheet = import_env["tmp_path"] / "sponsor.xlsx"
-    _write_sponsor_sheet(sheet, [["Moved Bar", "", "C", "Carlos", ""]])
+    _write_sponsor_sheet(sheet, [["Moved Bar", "", "C", "Avery", ""]])
     monkeypatch.setattr(import_mobisoft, "SPONSOR_ROUTE_SHEET", sheet)
     import_mobisoft.import_data()
     db = import_env["session_local"]()
-    assert db.query(Account).one().rep.name == "Peter"
+    assert db.query(Account).one().rep.name == "Casey"
     db.query(Rep).filter_by(agent_code="0003").one().is_active = False
     db.commit()
     db.close()
@@ -1017,8 +1045,8 @@ def test_accounts_of_a_rep_marked_as_left_move_on_the_next_import(import_env, mo
 
     db = import_env["session_local"]()
     try:
-        assert db.query(Account).one().rep.name == "Carlos"
-        assert db.query(Visit).one().rep.name == "Peter"  # history keeps its real rep
+        assert db.query(Account).one().rep.name == "Avery"
+        assert db.query(Visit).one().rep.name == "Casey"  # history keeps its real rep
     finally:
         db.close()
 
@@ -1028,7 +1056,7 @@ def test_pinata_address_is_tried_when_the_quickbooks_address_cannot_be_placed(im
         import_mobisoft.MOBISOFT_CSV,
         [
             {
-                "CustName": "Publix #0006",
+                "CustName": "Publix #0057",
                 "ActiveAgent": "0001",
                 "DocDate": "01152026",
                 "InvocieAmount": "100.00",
@@ -1038,10 +1066,10 @@ def test_pinata_address_is_tried_when_the_quickbooks_address_cannot_be_placed(im
     )
     pinata_query = "1920 SR 581, Wesley Chapel, FL 33544, USA"
     with open(import_mobisoft.PINATA_CSV, "w", newline="", encoding="utf-8") as f:
-        csv.writer(f).writerows([["LOCATION_NAME", "ADDRESS"], ["Publix #0006", pinata_query]])
+        csv.writer(f).writerows([["LOCATION_NAME", "ADDRESS"], ["Publix #0057", pinata_query]])
     customer = import_mobisoft.QuickBooksCustomer(
-        name="Publix #0006",
-        street="1920 County Road 581",
+        name="Publix #0057",
+        street="2400 County Road 610",
         city="Wesley Chapel",
         state="FL",
         zip_code="33544",
@@ -1050,7 +1078,7 @@ def test_pinata_address_is_tried_when_the_quickbooks_address_cannot_be_placed(im
     _fake_quickbooks(monkeypatch, customer)
     # Both geocoders already know the QuickBooks spelling is a miss; the
     # Piñata spelling is a hit. Nothing reaches a real geocoder.
-    qb_query = import_mobisoft.address_queries("1920 County Road 581", "Wesley Chapel", "FL", "33544")[0]
+    qb_query = import_mobisoft.address_queries("2400 County Road 610", "Wesley Chapel", "FL", "33544")[0]
     with open(import_env["tmp_path"] / "geocode_cache.csv", "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerows(
             [
@@ -1067,7 +1095,7 @@ def test_pinata_address_is_tried_when_the_quickbooks_address_cannot_be_placed(im
     try:
         account = db.query(Account).one()
         assert (account.latitude, account.longitude) == (28.19, -82.35)
-        assert account.street_address == "1920 County Road 581"  # QuickBooks address still shown
+        assert account.street_address == "2400 County Road 610"  # QuickBooks address still shown
     finally:
         db.close()
 
@@ -1078,7 +1106,7 @@ def test_openstreetmap_road_or_town_results_are_not_used_as_pins(tmp_path):
     client, calls = _fake_geocoders(road, census)
     cache = import_mobisoft.GeocodeCache(tmp_path / "cache.csv")
 
-    coords = cache.geocode("7333 Park Blvd N, Pinellas Park, FL 33781", client)
+    coords = cache.geocode("6100 Park Blvd N, Pinellas Park, FL 33781", client)
 
     assert coords == (27.84, -82.70)  # Census's house-level answer, not the road
     assert len(calls) == 2
@@ -1087,35 +1115,35 @@ def test_openstreetmap_road_or_town_results_are_not_used_as_pins(tmp_path):
 def test_accounts_stacked_on_the_same_point_are_flagged():
     point = {"latitude": 27.8392956, "longitude": -82.7631141}
     accounts = [
-        Account(name="Publix #0111", account_type=AccountType.GROCERY, city="X", rep_id=1, **point),
-        Account(name="Publix #1344", account_type=AccountType.GROCERY, city="X", rep_id=1, **point),
+        Account(name="Publix #0127", account_type=AccountType.GROCERY, city="X", rep_id=1, **point),
+        Account(name="Publix #1388", account_type=AccountType.GROCERY, city="X", rep_id=1, **point),
         Account(name="Elsewhere", account_type=AccountType.BAR, city="X", rep_id=1, latitude=28.0, longitude=-82.0),
         Account(name="Unplaced", account_type=AccountType.BAR, city="X", rep_id=1),
     ]
-    assert import_mobisoft.shared_map_points(accounts) == [["Publix #0111", "Publix #1344"]]
+    assert import_mobisoft.shared_map_points(accounts) == [["Publix #0127", "Publix #1388"]]
 
 
 def test_business_query_drops_store_numbers_and_keeps_the_street():
-    query = import_mobisoft.business_query("Publix #1245", "7838 Gall Blvd, Suite 2", "Zephyrhills", "FL", "33541")
-    assert query == "Publix, 7838 Gall Blvd, Zephyrhills, FL 33541"
+    query = import_mobisoft.business_query("Publix #4420", "1200 Orange Blvd, Suite 2", "Zephyrhills", "FL", "33541")
+    assert query == "Publix, 1200 Orange Blvd, Zephyrhills, FL 33541"
 
 
 def test_business_name_drops_store_numbers_and_company_suffixes():
-    assert import_mobisoft.business_name("Publix #1245") == "Publix"
-    assert import_mobisoft.business_name("Big Top Brewing Co") == "Big Top Brewing"
-    assert import_mobisoft.business_name("Abe Liquor Store LLC") == "Abe Liquor Store"
+    assert import_mobisoft.business_name("Publix #4420") == "Publix"
+    assert import_mobisoft.business_name("Sunset Brewing Co") == "Sunset Brewing"
+    assert import_mobisoft.business_name("Bay Liquor Store LLC") == "Bay Liquor Store"
 
 
 def test_business_search_result_must_be_tied_to_this_exact_store():
     pick = import_mobisoft.pick_business_result
     other_branch = {"lat": "1", "lon": "1", "category": "shop", "display_name": "Publix, 500, Main St, Dade City, 33525"}
-    this_store = {"lat": "2", "lon": "2", "category": "shop", "display_name": "Publix, 11830, Clinton Ave, Dade City, 33525"}
-    road = {"lat": "3", "lon": "3", "category": "highway", "display_name": "11830, US 301, Dade City, 33525"}
+    this_store = {"lat": "2", "lon": "2", "category": "shop", "display_name": "Publix, 12900, Clinton Ave, Dade City, 33525"}
+    road = {"lat": "3", "lon": "3", "category": "highway", "display_name": "12900, US 301, Dade City, 33525"}
 
     # Same house number wins even when OpenStreetMap files it on a side street.
-    assert pick([road, other_branch, this_store], "11830 US 301", "33525") is this_store
+    assert pick([road, other_branch, this_store], "12900 US 301", "33525") is this_store
     # Several branches and no house-number match: don't guess.
-    assert pick([other_branch, {**other_branch, "display_name": "Publix, 9, Elm St, 33525"}], "11830 US 301", "33525") is None
+    assert pick([other_branch, {**other_branch, "display_name": "Publix, 9, Elm St, 33525"}], "12900 US 301", "33525") is None
     # A single place in our ZIP is accepted; one elsewhere is not.
     assert pick([other_branch], "1 Nowhere Rd", "33525") is other_branch
     assert pick([other_branch], "1 Nowhere Rd", "34240") is None

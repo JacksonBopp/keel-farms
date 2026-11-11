@@ -3,10 +3,10 @@ import { sortRepNames } from './repOrder'
 
 describe('sortRepNames', () => {
   it('sorts alphabetically with former reps last', () => {
-    expect(sortRepNames(['Peter', 'Former rep (0004)', 'Carlos', 'Mohamed'])).toEqual([
-      'Carlos',
-      'Mohamed',
-      'Peter',
+    expect(sortRepNames(['Casey', 'Former rep (0004)', 'Avery', 'Blake'])).toEqual([
+      'Avery',
+      'Blake',
+      'Casey',
       'Former rep (0004)',
     ])
   })
