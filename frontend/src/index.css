@@ -679,6 +679,11 @@
   color: var(--text);
 }
 
+.plan-unscheduled-cover {
+  color: var(--text-h);
+  font-style: italic;
+}
+
 /* Edit mode: stops removed from the plan, restorable. */
 .plan-removed {
   margin-top: var(--space-5);

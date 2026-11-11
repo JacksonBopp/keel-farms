@@ -1131,6 +1131,45 @@ describe('WeekPlanView', () => {
       await waitFor(() => expect(screen.queryByText('Far Store')).not.toBeInTheDocument())
     })
 
+    it('suggests another rep with room for an over-capacity account, added on the manager\'s click', async () => {
+      const cover = {
+        rep_id: 8,
+        rep_name: 'Rep B',
+        day_date: '2026-10-06',
+        day_label: 'Tue Oct 6',
+        day_position: 2,
+        extra_miles: 6.4,
+      }
+      await renderPlanFirst({
+        unscheduled: [
+          unscheduled({ cover_suggestion: cover }),
+          unscheduled({ account_id: 24, account_name: 'Nobody Free', cover_suggestion: null }),
+        ],
+      })
+
+      expect(within(section()).getByText(/Suggested: Rep B · Tue Oct 6 · \+\s*6.4 mi/)).toBeInTheDocument()
+      expect(within(section()).getByText(/no other rep has room nearby this week/i)).toBeInTheDocument()
+      expect(within(section()).queryByRole('button', { name: /add to rep b/i })).not.toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: /^edit$/i }))
+      mockedAddStop.mockResolvedValue(weekPlan({ changes: EDITED }))
+      await userEvent.click(within(section()).getByRole('button', { name: 'Add to Rep B (Tue Oct 6)' }))
+
+      expect(mockedAddStop).toHaveBeenCalledWith(1, {
+        rep_id: 8,
+        account_id: 20,
+        day_date: '2026-10-06',
+        day_position: 2,
+      })
+      await expectNoA11yViolations()
+    })
+
+    it('marks a stop another rep covers this week', async () => {
+      await renderPlanFirst({ routes: { 'Rep B': [stop({ manually_added: true, covering_for: 'Rep A' })] } })
+
+      expect(screen.getByText('Covering for Rep A')).toBeInTheDocument()
+    })
+
     it('asks for a reset on a plan saved before the list was recorded', async () => {
       await renderPlanFirst({ unscheduled: null })
 

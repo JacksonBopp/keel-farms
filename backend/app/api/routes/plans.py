@@ -1,7 +1,7 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db.base import get_db
@@ -41,6 +41,8 @@ class AddStopRequest(BaseModel):
     position: int | None = None
     # The day to drive it; omitted means the rep's lightest work day.
     day_date: date | None = None
+    # With day_date: its place in that day, 1 = first (default: last).
+    day_position: int | None = Field(default=None, ge=1)
     # Omitted means a sales visit.
     activity_type: ActivityType | None = None
 
@@ -123,7 +125,7 @@ def add_plan_stop(plan_id: int, body: AddStopRequest, db: Session = Depends(get_
         db,
         lambda: add_stop(
             db, plan_id, body.rep_id, body.account_id, position=body.position, day_date=body.day_date,
-            activity_type=body.activity_type,
+            activity_type=body.activity_type, day_position=body.day_position,
         ),
     )
 

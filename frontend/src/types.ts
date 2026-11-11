@@ -112,6 +112,8 @@ export type PlanStop = RoutePlanStop & {
   // Miles from Keel Farms when a manager added an account beyond the
   // service radius (S-3.4); null otherwise.
   outside_service_area_miles?: number | null
+  // The owning rep's name when another rep covers the stop this week.
+  covering_for?: string | null
   // Drivers work from a daily route: each stop belongs to one day of the
   // week. `day` numbers the rep's days 1, 2, 3...; `day_stop_order` is the
   // stop's place within its day (`stop_order` is its place in the week).
@@ -185,6 +187,18 @@ export type UnscheduledReason =
   | 'over_capacity'
   | 'delivery_restrictions'
 
+// Another rep with room for an Over Capacity account: the day and place in
+// it that adds the fewest straight-line miles. The manager accepts it by
+// adding the stop; the account keeps its owner.
+export type CoverSuggestion = {
+  rep_id: number
+  rep_name: string
+  day_date: string
+  day_label: string
+  day_position: number
+  extra_miles: number
+}
+
 // A due account the plan didn't schedule, as recorded when it was made.
 export type UnscheduledAccount = {
   account_id: number
@@ -201,6 +215,9 @@ export type UnscheduledAccount = {
   detail: string
   // Also listed as Over Capacity in last week's plan.
   over_capacity_last_week: boolean
+  // On Over Capacity accounts of a draft plan: another rep with room, or
+  // null if none has room nearby. Absent on the live suggestion.
+  cover_suggestion?: CoverSuggestion | null
 }
 
 // How a plan's week went (backend app/services/plan_review.py).

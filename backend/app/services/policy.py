@@ -24,6 +24,9 @@ class RoutingPolicy:
     service_radius_miles: float
     # A day's loop out from Keel Farms and back (S-3.6).
     max_day_loop_miles: float
+    # The most extra miles another rep's day may take on to cover an
+    # account its own rep has no room for (a suggestion the manager accepts).
+    max_cover_detour_miles: float
     # Planned arrival times (S-3.11): the day starts at day_start, each leg
     # is driven at average_speed_mph, each stop takes minutes_at_stop.
     day_start: time
@@ -48,6 +51,7 @@ class RoutingPolicy:
         return cls(
             service_radius_miles=float(config["service_radius_miles"]),
             max_day_loop_miles=float(config["max_day_loop_miles"]),
+            max_cover_detour_miles=float(config["max_cover_detour_miles"]),
             day_start=time.fromisoformat(arrival["day_start"]),
             average_speed_mph=float(arrival["average_speed_mph"]),
             minutes_at_stop=int(arrival["minutes_at_stop"]),

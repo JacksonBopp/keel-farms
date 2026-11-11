@@ -9,7 +9,15 @@ from fastapi.testclient import TestClient
 
 from app.db import import_prospects, seed
 from app.main import app
-from app.services import arrival, grading, recommendation, rep_performance, rep_schedule, routing
+from app.services import (
+    arrival,
+    cover,
+    grading,
+    recommendation,
+    rep_performance,
+    rep_schedule,
+    routing,
+)
 from app.services.grading import GRADE_PLAYBOOK, GradingPolicy
 from app.services.policy import (
     RECOMMENDATION_POLICY_PATH,
@@ -27,6 +35,7 @@ def test_planning_values_come_from_routing_policy_json():
     config = _json(ROUTING_POLICY_PATH)
     assert routing.SERVICE_RADIUS_MILES == config["service_radius_miles"] == 80
     assert routing.MAX_DAY_LOOP_MILES == config["max_day_loop_miles"] == 160
+    assert cover.MAX_COVER_DETOUR_MILES == config["max_cover_detour_miles"] == 30
     assert arrival.DAY_START == time.fromisoformat(config["arrival"]["day_start"])
     assert arrival.AVERAGE_SPEED_MPH == config["arrival"]["average_speed_mph"]
     assert arrival.MINUTES_AT_STOP == config["arrival"]["minutes_at_stop"]
