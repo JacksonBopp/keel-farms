@@ -131,6 +131,9 @@ def recommend_daily_assignments(
         grade = grade_account(account, data_as_of, last_year_sales.get(account.id), grade_states.get(account.id))
         interval_days = resolve_visit_interval_days(account, grade)
         next_visit_due = None if interval_days is None else last_visit_date + timedelta(days=interval_days)
+        # S-2.4: days past the cadence, against the real calendar (as route
+        # planning's due dates are); 0 = not overdue, None = no cadence (D).
+        days_overdue = None if next_visit_due is None else max(0, (as_of - next_visit_due).days)
 
         results.append(
             {
@@ -158,6 +161,8 @@ def recommend_daily_assignments(
                 "reason": reason,
                 "recommended_visit_interval_days": interval_days,
                 "next_visit_due": next_visit_due.isoformat() if next_visit_due else None,
+                "last_visit_date": last_visit_date.isoformat(),
+                "days_overdue": days_overdue,
                 # Specification 3.2.2 -- raw override fields plus the
                 # resolved value actually used, so a manager/frontend can't
                 # mistake "stored" for "acted on" (override_weekday isn't

@@ -58,6 +58,10 @@ After that, use the app:
 ## 3. The weekly routine
 
 1. Import the week's Mobisoft export (above).
+   The **Dashboard**'s **Overdue (N)** lists every account past its visit
+   cadence, most overdue first, and the ones not visited yet. It counts to
+   today, so it says when visits were last imported: accounts visited
+   since then stay overdue until the next import.
 2. **Routes** tab, next week: review the suggested route, Edit to move, lock,
    add or label stops, then **Approve**. **Not scheduled this week** lists
    every due account that isn't on a route and why: Over Capacity or

@@ -43,6 +43,10 @@ export type AccountRecommendation = {
   // the customer specifically asks.
   recommended_visit_interval_days: number | null
   next_visit_due: string | null
+  // S-2.4: the latest visit, and days past the cadence as of today -- 0 when
+  // not overdue, null with no cadence (On-Demand). Optional for older fixtures.
+  last_visit_date?: string
+  days_overdue?: number | null
   // Specification 3.2.2 -- a manager's pinned override, if any.
   // effective_interval_days is what actually determined
   // recommended_visit_interval_days/next_visit_due above; override_weekday
@@ -751,3 +755,26 @@ export type SurveyDecision = {
   effects: string[]
 }
 
+// Every active account past its visit cadence (S-2.4), most overdue first,
+// and the ones never visited -- with when visits were last imported, since
+// visits made after that aren't known yet.
+export type OverdueAccount = {
+  account_id: number
+  account_name: string
+  city: string
+  rep_name: string
+  grade: string
+  interval_days: number | null
+  last_visit_date: string
+  due_date: string
+  days_overdue: number
+}
+
+export type OverdueAccounts = {
+  as_of: string
+  visits_imported_through: string | null
+  import_age_days: number | null
+  stale_import: boolean
+  overdue: OverdueAccount[]
+  not_visited: Pick<OverdueAccount, 'account_id' | 'account_name' | 'city' | 'rep_name' | 'grade' | 'interval_days'>[]
+}
