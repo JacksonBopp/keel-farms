@@ -369,8 +369,11 @@ export type RepRoute = {
   // Due stops beyond what the rep's usual work days can hold, lowest
   // priority first out (see backend/app/services/routing.py).
   overflow?: RouteStop[]
-  // The rep's schedule as inferred from their check-ins, in plain words.
+  // The rep's week in plain words (set by a manager, or estimated from
+  // check-ins -- see backend/app/services/rep_week.py).
   schedule?: string
+  // True when any of it is estimated from check-ins.
+  estimated?: boolean
   capacity?: number
 }
 
@@ -399,7 +402,53 @@ export type RepInfo = {
   // Active accounts the rep owns -- once the rep has left, these need a new
   // owner on Manage Accounts. Optional for older fixtures.
   active_accounts?: number
+  // The week a manager set (S-3.5); null in a field = not set. Optional for
+  // older fixtures.
+  standard_week?: StandardWeek
+  // What the rep's check-ins suggest, used for anything not set.
+  estimated_week?: EstimatedWeek
 }
+
+export type StandardWeek = {
+  weekdays: number[] | null // 0 = Monday
+  start: string | null // 'HH:MM'
+  end: string | null
+  max_stops_per_day: number | null
+  // The hours a day has when none are set.
+  default_start: string
+  default_end: string
+}
+
+export type EstimatedWeek = {
+  weekdays: number[]
+  stops_per_day: number
+  typical_stops_per_day: number
+  // False = too little history: a standard Mon-Fri week is assumed.
+  from_check_ins: boolean
+  description: string
+}
+
+// One rep's row in the Routes page's "Who's working this week" grid.
+export type RepWeekSetup = {
+  rep_id: number
+  rep_name: string
+  stops_per_day: number
+  capacity: number
+  days_estimated: boolean
+  stops_estimated: boolean
+  description: string
+  days: {
+    day_date: string
+    working: boolean
+    start: string
+    end: string
+    // Why: a day off, set for this week, the standard week, the check-in
+    // estimate -- or null, not one of the rep's days.
+    source: 'day_off' | 'this_week' | 'standard' | 'estimated' | null
+  }[]
+}
+
+export type WeekSetup = { week_start: string; reps: RepWeekSetup[] }
 
 // An active account whose rep has left, with a suggested new owner (S-3.3):
 // the active rep who visited it most, else the one with most accounts in its

@@ -1935,3 +1935,124 @@ button.map-legend-item[aria-pressed='false'] {
   flex: 0 0 auto;
   width: auto;
 }
+
+/* A rep's standard week on the Reps tab (S-3.5): a one-line summary that
+   opens to the days, hours and most stops a day. */
+.rep-standard-week summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-h);
+}
+
+.rep-standard-week-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+
+.rep-standard-week-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.rep-weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.rep-weekdays legend {
+  font-size: 12px;
+  padding: 0 var(--space-1);
+}
+
+.rep-weekdays label {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+
+/* "Who's working this week" on the Routes tab: reps by day, set before
+   the plan is generated. */
+.week-setup {
+  margin: var(--space-3) 0;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+
+.week-setup > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.week-setup-total {
+  font-weight: normal;
+  color: var(--text);
+}
+
+.week-setup-table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.week-setup-table th,
+.week-setup-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.week-setup-off {
+  color: var(--text);
+  background: var(--social-bg);
+}
+
+.week-setup-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.week-setup-hours {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.week-setup-hours input {
+  font-size: 12px;
+}
+
+.week-setup-source {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.week-setup-source-this_week,
+.week-setup-source-day_off {
+  color: var(--text-h);
+  font-weight: 600;
+}
+
+.week-setup-reset {
+  margin-left: 4px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--text);
+}

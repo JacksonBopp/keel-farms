@@ -70,7 +70,13 @@ After that, use the app:
    "Covering for".
 3. On each day, **Copy for rep** and send it by text or email. Reps tap the
    Google Maps link; they never log in.
-4. Before planning, mark any rep's days off on the **Reps** tab, and keep
+4. Before planning, set who is working. Each rep's **Standard week** on the
+   **Reps** tab is their usual days, hours and most stops in a day.
+   **Use suggestion** fills it in from their check-ins. On the **Routes**
+   tab, **Who's working this week** changes one week: a day off, an extra
+   day, or different hours. The suggested route follows at once, and a
+   saved plan follows on **Reset to suggested**. Anything left unset is
+   estimated from check-ins and labelled "estimated". Keep
    stores' delivery hours current on **Manage Accounts**. When a rep leaves,
    mark them as left on **Reps**, then give their accounts new reps on
    **Manage Accounts** (each is listed with a suggested rep). An account's

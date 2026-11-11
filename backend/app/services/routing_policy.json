@@ -2,7 +2,7 @@
   "service_radius_miles": 80,
   "max_day_loop_miles": 160,
   "max_cover_detour_miles": 30,
-  "arrival": {"day_start": "08:00", "average_speed_mph": 35, "minutes_at_stop": 20},
+  "arrival": {"day_start": "08:00", "default_day_end": "17:00", "average_speed_mph": 35, "minutes_at_stop": 20},
   "rep_schedule": {
     "default_weekdays": [0, 1, 2, 3, 4],
     "default_stops_per_day": 10,

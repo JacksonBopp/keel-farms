@@ -104,10 +104,19 @@ class Rep(Base):
     # True for a rep the importer created from an unknown agent code, until
     # a manager names them.
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The rep's standard week, set by a manager (S-3.5): the weekdays they
+    # work (0 = Monday), their hours, and the most stops in a day. None =
+    # not set: the days and the stop count are then estimated from the
+    # rep's check-ins (rep_schedule.py), and the hours are routing_policy.json's.
+    standard_weekdays: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    standard_start: Mapped[time | None] = mapped_column(Time, nullable=True)
+    standard_end: Mapped[time | None] = mapped_column(Time, nullable=True)
+    max_stops_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     accounts: Mapped[list["Account"]] = relationship(back_populates="rep")
     visits: Mapped[list["Visit"]] = relationship(back_populates="rep")
     days_off: Mapped[list["RepDayOff"]] = relationship(back_populates="rep", cascade="all, delete-orphan")
+    work_days: Mapped[list["RepWorkDay"]] = relationship(back_populates="rep", cascade="all, delete-orphan")
 
 
 class RepDayOff(Base):
@@ -122,6 +131,24 @@ class RepDayOff(Base):
     day: Mapped[date] = mapped_column(Date, nullable=False)
 
     rep: Mapped["Rep"] = relationship(back_populates="days_off")
+
+
+class RepWorkDay(Base):
+    """A day a manager has set a rep to work in one particular week (S-3.5),
+    with that day's hours -- a day outside their standard week, or one with
+    different hours. None = the rep's standard hours. A day off (RepDayOff)
+    on the same day wins."""
+
+    __tablename__ = "rep_work_days"
+    __table_args__ = (UniqueConstraint("rep_id", "day", name="uq_rep_work_days_rep_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    rep_id: Mapped[int] = mapped_column(ForeignKey("reps.id"), nullable=False, index=True)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    start: Mapped[time | None] = mapped_column(Time, nullable=True)
+    end: Mapped[time | None] = mapped_column(Time, nullable=True)
+
+    rep: Mapped["Rep"] = relationship(back_populates="work_days")
 
 
 class Account(Base):

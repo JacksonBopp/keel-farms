@@ -7,7 +7,8 @@ tables and run the imports again instead of hand-writing ALTER TABLEs.
 
 What lives only in the database is what a manager typed in -- overrides
 (visit interval, weekday, pinned grade) and the reps (names, roles, who has
-left, and each one's Mobisoft agent code -- AGENTS D19) -- and each
+left, each one's Mobisoft agent code -- AGENTS D19 -- and their standard
+week, days off and this week's hours) -- and each
 account's grade history, which the grade rules compare against (a drop is
 watched before it's made). All are saved first and put back afterward;
 the reps go back before the re-import, so it finds every agent code
@@ -36,7 +37,15 @@ from app.db.base import Base, SessionLocal, engine
 from app.db.import_mobisoft import IMPORT_SOURCE, MOBISOFT_CSV, import_data
 from app.db.import_prospects import LICENSE_CSV, ZCTA_TXT, import_prospects
 from app.db.import_quickbooks import import_quickbooks
-from app.db.models import Account, AccountGradeHistory, ImportBatch, LocationSource, Rep
+from app.db.models import (
+    Account,
+    AccountGradeHistory,
+    ImportBatch,
+    LocationSource,
+    Rep,
+    RepDayOff,
+    RepWorkDay,
+)
 from app.services.grade_history import record_grades
 
 _OVERRIDE_FIELDS = ("override_interval_days", "override_weekday", "override_grade")
@@ -116,6 +125,13 @@ def save_reps() -> list[dict]:
                 "is_active": rep.is_active,
                 "needs_review": rep.needs_review,
                 "agent_code": rep.agent_code,
+                # The week a manager set (S-3.5, S-3.10).
+                "standard_weekdays": rep.standard_weekdays,
+                "standard_start": rep.standard_start,
+                "standard_end": rep.standard_end,
+                "max_stops_per_day": rep.max_stops_per_day,
+                "days_off": [d.day for d in rep.days_off],
+                "work_days": [(w.day, w.start, w.end) for w in rep.work_days],
             }
             for rep in db.execute(select(Rep).order_by(Rep.id)).scalars()
         ]
@@ -126,7 +142,11 @@ def save_reps() -> list[dict]:
 def restore_reps(saved: list[dict]) -> None:
     db = SessionLocal()
     try:
-        db.add_all(Rep(**fields) for fields in saved)
+        for fields in saved:
+            fields = dict(fields)
+            days_off = [RepDayOff(day=d) for d in fields.pop("days_off", [])]
+            work_days = [RepWorkDay(day=d, start=s, end=e) for d, s, e in fields.pop("work_days", [])]
+            db.add(Rep(**fields, days_off=days_off, work_days=work_days))
         db.commit()
     finally:
         db.close()

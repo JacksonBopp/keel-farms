@@ -50,8 +50,8 @@ from app.services.grading import POLICY as GRADING_POLICY
 from app.services.grading import AccountGrade, grade_all_accounts, resolve_visit_interval_days
 from app.services.policy import ROUTING_POLICY
 from app.services.recommendation import recommend_daily_assignments
-from app.services.rep_schedule import DEFAULT_SCHEDULE, WEEKDAY_NAMES, RepSchedule, rep_schedules
-from app.services.reps import days_off_by_rep
+from app.services.rep_schedule import WEEKDAY_NAMES
+from app.services.rep_week import RepWeek, build_week, rep_weeks
 
 # Both values are set in routing_policy.json (S-N6.3).
 # Real Mobisoft history: reps regularly run day trips out to ~75 miles
@@ -222,17 +222,6 @@ def day_label(work_date: date) -> str:
     return f"{WEEKDAY_NAMES[work_date.weekday()]} {work_date.strftime('%b')} {work_date.day}"
 
 
-def _work_dates(
-    as_of: date, planning_days: int, schedule: RepSchedule, days_off: frozenset[date] = frozenset()
-) -> list[date]:
-    """The rep's usual work days in the window, less the days a manager has
-    marked them unavailable (S-3.10). Every day off can leave none: the rep
-    then gets no stops, and their due accounts are listed as over capacity."""
-    window = [as_of + timedelta(days=i) for i in range(planning_days)]
-    dates = [d for d in window if d.weekday() in schedule.weekdays] or window[:1]
-    return [d for d in dates if d not in days_off]
-
-
 def _legs(stops: list[dict]) -> list[float]:
     """Each stop's leg miles, as already measured on the stop."""
     return [s["distance_from_previous_miles"] for s in stops]
@@ -363,12 +352,11 @@ def _build_rep_route(
     stops: list[dict],
     use_osrm: bool,
     client: httpx.Client | None,
-    as_of: date,
-    planning_days: int = 7,
-    schedule: RepSchedule = DEFAULT_SCHEDULE,
-    days_off: frozenset[date] = frozenset(),
+    week: RepWeek,
 ) -> dict:
-    """Fit a rep's due stops to their own work days (see rep_schedule.py),
+    """Fit a rep's due stops to their work days this week (rep_week.py: set
+    by a manager, or estimated from check-ins, less days off -- every day
+    off can leave none, and their due accounts are then Over Capacity),
     split them into geographic days (see _split_into_days), order each
     day from the home base, then (when OSRM is available) fetch the actual
     road-following path for the map -- see get_route_geometry's docstring
@@ -377,8 +365,8 @@ def _build_rep_route(
     Stops beyond what the rep's days can hold come back as `overflow`
     rather than being crammed into 20-stop days.
     """
-    dates = _work_dates(as_of, planning_days, schedule, days_off)
-    capacity = len(dates) * schedule.stops_per_day
+    dates = week.dates
+    capacity = week.capacity
     by_priority = sorted(stops, key=lambda s: (_PRIORITY.get(s["grade"], 3), s["due_date"]))
     scheduled, overflow = by_priority[:capacity], by_priority[capacity:]
     # S-3.7: what doesn't fit is listed as Over Capacity, lowest priority first out.
@@ -392,14 +380,14 @@ def _build_rep_route(
 
     days = [
         (dates[i], _nearest_neighbor_order(day_stops, use_osrm, client, number_stops=False))
-        for i, day_stops in enumerate(_plan_days(scheduled, len(dates), schedule.stops_per_day))
+        for i, day_stops in enumerate(_plan_days(scheduled, len(dates), week.stops_per_day))
     ]
     # The geographic split can leave an empty work date unused; a stop
     # moved off its blocked day can go there.
     used = {work_date for work_date, _ in days}
     days += [(d, []) for d in dates if d not in used]
     days.sort(key=lambda day: day[0])
-    overflow += _respect_restrictions(days, schedule.stops_per_day, use_osrm, client)
+    overflow += _respect_restrictions(days, week.stops_per_day, use_osrm, client)
 
     ordered: list[dict] = []
     waypoints = [(HOME_BASE_LAT, HOME_BASE_LON)]
@@ -426,10 +414,12 @@ def _build_rep_route(
         "stops": ordered,
         "route_geometry": route_geometry,
         "overflow": overflow,
-        "schedule": schedule.describe(),
+        "schedule": week.describe(),
+        # True when any of it is estimated from check-ins, not set by a manager.
+        "estimated": week.days_estimated or week.stops_estimated,
         "capacity": capacity,
-        "stops_per_day": schedule.stops_per_day,
-        "weekdays": list(schedule.weekdays),
+        "stops_per_day": week.stops_per_day,
+        "weekdays": list(week.weekdays),
     }
 
 
@@ -652,10 +642,9 @@ def plan_week(
     # Checked once per request, not once per pairwise comparison -- see
     # is_osrm_available's docstring.
     use_osrm = is_osrm_available()
-    schedules = rep_schedules(db)
-    schedule_by_rep: dict[str, RepSchedule] = {}
-    off = days_off_by_rep(db, as_of, as_of + timedelta(days=planning_days - 1))
-    days_off_by_name: dict[str, frozenset[date]] = {}
+    weeks = rep_weeks(db, as_of, planning_days)
+    window = [as_of + timedelta(days=i) for i in range(planning_days)]
+    week_by_rep: dict[str, RepWeek] = {}
     rep_id_by_name: dict[str, int] = {}
 
     routable: dict[str, list[dict]] = {}
@@ -668,16 +657,13 @@ def plan_week(
         if "unscheduled_reason" in stop:
             unscheduled.append(_unscheduled_entry(stop, rep_name, rep_id))
             continue
-        schedule_by_rep[rep_name] = schedules.get(rep_id, DEFAULT_SCHEDULE)
-        days_off_by_name[rep_name] = frozenset(off.get(rep_id, ()))
+        week_by_rep[rep_name] = weeks.get(rep_id) or build_week(window)
         rep_id_by_name[rep_name] = rep_id
         routable.setdefault(rep_name, []).append(stop)
 
     def build(client: httpx.Client | None) -> dict[str, dict]:
         return {
-            rep_name: _build_rep_route(
-                stops, use_osrm, client, as_of, planning_days, schedule_by_rep[rep_name], days_off_by_name[rep_name]
-            )
+            rep_name: _build_rep_route(stops, use_osrm, client, week_by_rep[rep_name])
             for rep_name, stops in routable.items()
         }
 

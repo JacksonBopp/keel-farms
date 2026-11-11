@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { createRep, fetchReps, setRepDayOff, updateRep } from '../api'
+import { createRep, fetchReps, setRepDayOff, setRepStandardWeek, updateRep } from '../api'
 import type { RepInfo } from '../types'
 import { Button } from './ui/Button'
 
@@ -71,6 +71,136 @@ function DaysOff({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
   )
 }
 
+// Route plans run Monday to Saturday (0 = Monday).
+const WORK_DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+function dayList(weekdays: number[]): string {
+  return weekdays.length ? weekdays.map((d) => WORK_DAY_NAMES[d] ?? '?').join('/') : 'no days'
+}
+
+/** The rep's standard week, in a few words. */
+function standardWeekSummary(rep: RepInfo): string {
+  const standard = rep.standard_week
+  const estimate = rep.estimated_week
+  if (!standard || !estimate) return ''
+  const days = standard.weekdays ? dayList(standard.weekdays) : `${dayList(estimate.weekdays)} (estimated)`
+  const hours = `${standard.start ?? standard.default_start}-${standard.end ?? standard.default_end}`
+  const stops =
+    standard.max_stops_per_day !== null
+      ? `up to ${standard.max_stops_per_day} stops`
+      : `up to ${estimate.stops_per_day} stops (estimated)`
+  return `${days} · ${hours} · ${stops}`
+}
+
+// The rep's usual week (S-3.5): route plans use it for every week unless
+// this week's setup on the Routes page changes a day. Anything left unset
+// is estimated from the rep's check-ins.
+function StandardWeekEditor({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
+  const standard = rep.standard_week
+  const estimate = rep.estimated_week
+  const [weekdays, setWeekdays] = useState<number[] | null>(standard?.weekdays ?? null)
+  const [start, setStart] = useState(standard?.start ?? '')
+  const [end, setEnd] = useState(standard?.end ?? '')
+  const [maxStops, setMaxStops] = useState(standard?.max_stops_per_day != null ? String(standard.max_stops_per_day) : '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!standard || !estimate) return null
+
+  const shownDays = weekdays ?? estimate.weekdays
+
+  function toggle(day: number) {
+    setWeekdays(shownDays.includes(day) ? shownDays.filter((d) => d !== day) : [...shownDays, day].sort())
+  }
+
+  function useSuggestion() {
+    if (!estimate) return
+    setWeekdays(estimate.weekdays)
+    setMaxStops(String(estimate.stops_per_day))
+  }
+
+  async function save(week: Parameters<typeof setRepStandardWeek>[1]) {
+    setBusy(true)
+    setError(null)
+    try {
+      await setRepStandardWeek(rep.id, week)
+      onChange()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <details className="rep-standard-week">
+      <summary>{standardWeekSummary(rep)}</summary>
+      <div className="rep-standard-week-form">
+        <fieldset className="rep-weekdays">
+          <legend>Work days{weekdays === null && ' (estimated -- not set)'}</legend>
+          {WORK_DAY_NAMES.map((name, day) => (
+            <label key={name}>
+              <input type="checkbox" checked={shownDays.includes(day)} onChange={() => toggle(day)} />
+              {name}
+            </label>
+          ))}
+        </fieldset>
+        <label>
+          Start
+          <input type="time" value={start} placeholder={standard.default_start} onChange={(e) => setStart(e.target.value)} />
+        </label>
+        <label>
+          End
+          <input type="time" value={end} placeholder={standard.default_end} onChange={(e) => setEnd(e.target.value)} />
+        </label>
+        <label>
+          Most stops a day
+          <input
+            type="number"
+            min={1}
+            max={40}
+            value={maxStops}
+            placeholder={String(estimate.stops_per_day)}
+            onChange={(e) => setMaxStops(e.target.value)}
+          />
+        </label>
+      </div>
+      <p className="dashboard-hint">
+        {estimate.from_check_ins ? 'Suggested from check-ins: ' : ''}
+        {estimate.description} Hours left blank are {standard.default_start}-{standard.default_end}.
+      </p>
+      <div className="account-actions">
+        <Button
+          variant="primary"
+          className="btn-compact"
+          disabled={busy}
+          onClick={() =>
+            save({
+              weekdays,
+              start: start || null,
+              end: end || null,
+              max_stops_per_day: maxStops.trim() ? Number(maxStops) : null,
+            })
+          }
+        >
+          Save week
+        </Button>
+        <Button variant="secondary" className="btn-compact" onClick={useSuggestion} disabled={busy}>
+          Use suggestion
+        </Button>
+        <Button
+          variant="ghost"
+          className="btn-compact"
+          disabled={busy}
+          onClick={() => save({ weekdays: null, start: null, end: null, max_stops_per_day: null })}
+        >
+          Clear
+        </Button>
+      </div>
+      {error && <div className="dashboard-hint data-source-error">{error}</div>}
+    </details>
+  )
+}
+
 function RepRow({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
   const [name, setName] = useState(rep.name)
   const [role, setRole] = useState(rep.role ?? '')
@@ -129,6 +259,9 @@ function RepRow({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
       </td>
       <td>
         <input type="date" value={hireDate} onChange={(e) => setHireDate(e.target.value)} aria-label={`Hire date of ${rep.name}`} />
+      </td>
+      <td>
+        <StandardWeekEditor key={JSON.stringify(rep.standard_week)} rep={rep} onChange={onChange} />
       </td>
       <td>
         <DaysOff rep={rep} onChange={onChange} />
@@ -233,7 +366,8 @@ export function RepsView() {
         Reps are matched to Mobisoft surveys by agent code. A new code in an import is added as "Agent NNNN" for you to
         name here -- its visits are already counted. You can add a new hire before their first survey, but you don't
         have to. An agent code can be set once and not changed. A rep marked as left keeps their visit history; their
-        accounts move to the rep the sponsor's route sheet names on the next import.
+        accounts move to the rep the sponsor's route sheet names on the next import. A rep's standard week (days,
+        hours, most stops in a day) is what route plans use; change one week on the Routes tab.
       </p>
 
       <div className="filters data-source-add-form">
@@ -265,6 +399,7 @@ export function RepsView() {
                 <th>Role</th>
                 <th>Agent code</th>
                 <th>Hire date</th>
+                <th>Standard week</th>
                 <th>Days off</th>
                 <th>Status</th>
                 <th>Actions</th>

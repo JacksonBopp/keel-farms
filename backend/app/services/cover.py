@@ -3,8 +3,8 @@ BO-1): a suggestion on each Over Capacity account of a draft plan, which a
 manager accepts by adding the stop -- nothing moves on its own.
 
 The account keeps its owner (S-3.3): the other rep covers that one visit.
-A day can take it if the rep normally works that weekday, isn't marked
-off, has fewer stops than a normal day (rep_schedule.py), and the account
+A day can take it if the rep works it this week and has fewer stops
+than their stops a day (rep_week.py), and the account
 fits its receiving hours and blocked days there; the day's loop must stay
 within MAX_DAY_LOOP_MILES and the detour within MAX_COVER_DETOUR_MILES
 (routing_policy.json). Of the days that can, the one adding the fewest
@@ -20,7 +20,7 @@ from app.db.models import Account, Rep, RoutePlan
 from app.services.arrival import restrictions_of
 from app.services.distance import haversine_miles
 from app.services.policy import ROUTING_POLICY
-from app.services.rep_schedule import DEFAULT_SCHEDULE, RepSchedule
+from app.services.rep_week import RepWeek
 from app.services.routing import MAX_DAY_LOOP_MILES, _fits, _straight_legs, day_label
 
 MAX_COVER_DETOUR_MILES = ROUTING_POLICY.max_cover_detour_miles
@@ -43,8 +43,7 @@ def cover_suggestions(
     plan: RoutePlan,
     accounts: list[Account],
     reps: list[Rep],
-    schedules: dict[int, RepSchedule],
-    days_off: dict[int, set[date]],
+    weeks: dict[int, RepWeek],
     today: date,
 ) -> dict[int, dict | None]:
     """For each of `accounts` (by id): the rep, day and place in that day
@@ -63,12 +62,14 @@ def cover_suggestions(
         for rep in reps:
             if not rep.is_active or rep.id == account.rep_id:
                 continue
-            schedule = schedules.get(rep.id, DEFAULT_SCHEDULE)
+            rep_week = weeks.get(rep.id)
+            if rep_week is None:
+                continue
             for day in week:
-                if day < today or day.weekday() not in schedule.weekdays or day in days_off.get(rep.id, ()):
+                if day < today or not rep_week.works_on(day):
                     continue
                 stops = by_day.get((rep.id, day), [])
-                if len(stops) >= schedule.stops_per_day:
+                if len(stops) >= rep_week.stops_per_day:
                     continue
                 base = _loop_miles(stops)
                 for position in range(len(stops) + 1):
