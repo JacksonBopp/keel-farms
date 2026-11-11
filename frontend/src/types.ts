@@ -393,6 +393,23 @@ export type RepInfo = {
   // Upcoming days a manager marked the rep unavailable (S-3.10), YYYY-MM-DD.
   // Optional so older responses and test fixtures still type-check.
   days_off?: string[]
+  // Active accounts the rep owns -- once the rep has left, these need a new
+  // owner on Manage Accounts. Optional for older fixtures.
+  active_accounts?: number
+}
+
+// An active account whose rep has left, with a suggested new owner (S-3.3):
+// the active rep who visited it most, else the one with most accounts in its
+// city, else the one with the nearest account -- or none.
+export type AccountNeedingRep = {
+  account_id: number
+  account_name: string
+  city: string
+  rep_id: number
+  rep_name: string
+  suggested_rep_id: number | null
+  suggested_rep_name: string | null
+  suggestion_reason: string | null
 }
 
 export type AccountType = 'liquor_store' | 'restaurant' | 'grocery' | 'bar' | 'other'

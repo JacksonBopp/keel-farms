@@ -1,4 +1,5 @@
 import type {
+  AccountNeedingRep,
   AccountRecommendation,
   AccountRecord,
   AccountType,
@@ -258,6 +259,37 @@ export async function createAccount(body: {
   if (!res.ok) {
     const errorBody = await res.json().catch(() => null)
     throw new Error(errorBody?.detail ?? `Failed to create account (${res.status})`)
+  }
+  return res.json()
+}
+
+async function accountRequest<T>(url: string, method: string, body: unknown, failure: string): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => null)
+    throw new Error(errorBody?.detail ?? `${failure} (${res.status})`)
+  }
+  return res.json()
+}
+
+// Give an account to another active rep (S-3.3).
+export function updateAccountRep(accountId: number, repId: number): Promise<AccountRecord> {
+  return accountRequest(`${API_BASE_URL}/api/accounts/${accountId}/rep`, 'PATCH', { rep_id: repId }, 'Failed to change rep')
+}
+
+// Several accounts to new reps at once: all saved, or none.
+export function reassignAccounts(assignments: { account_id: number; rep_id: number }[]): Promise<AccountRecord[]> {
+  return accountRequest(`${API_BASE_URL}/api/accounts/reassign`, 'POST', { assignments }, 'Failed to assign reps')
+}
+
+export async function fetchAccountsNeedingRep(): Promise<AccountNeedingRep[]> {
+  const res = await fetch(`${API_BASE_URL}/api/accounts/needs-rep`)
+  if (!res.ok) {
+    throw new Error(`Failed to load accounts needing a rep (${res.status})`)
   }
   return res.json()
 }

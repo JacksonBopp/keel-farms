@@ -937,7 +937,12 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
             "due_date": u.due_date.isoformat(),
             "reason": u.reason.value,
             "reason_label": UNSCHEDULED_LABELS[u.reason],
-            "detail": u.detail,
+            "detail": u.detail
+            + (
+                f" Now assigned to {rep_name_by_id.get(u.account.rep_id)} -- reset the plan to route it."
+                if u.reason == UnscheduledReason.REP_INACTIVE and u.account.rep_id != u.rep_id
+                else ""
+            ),
             "over_capacity_last_week": u.account_id in over_last_week,
         }
         for u in plan.unscheduled

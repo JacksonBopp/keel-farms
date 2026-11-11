@@ -6,9 +6,12 @@ import {
   fetchReps,
   setAccountStatus,
   updateAccountOverride,
+  updateAccountRep,
   updateAccountReceiving,
+  fetchAccountsNeedingRep,
+  reassignAccounts,
 } from '../api'
-import type { AccountGrade, AccountRecord, AccountType, GradeHistoryEntry, RepInfo } from '../types'
+import type { AccountGrade, AccountNeedingRep, AccountRecord, AccountType, GradeHistoryEntry, RepInfo } from '../types'
 import { Button } from './ui/Button'
 import { GradeFlagBadge } from './ui/GradeFlagBadge'
 
@@ -159,7 +162,139 @@ function GradeHistory({ accountId }: { accountId: number }) {
   )
 }
 
-function AccountRow({ account, onChange }: { account: AccountRecord; onChange: () => void }) {
+// Who owns the account (S-3.3): any active rep. A rep who has left is still
+// shown while they own it, but can't be picked.
+function RepSelect({
+  account,
+  reps,
+  disabled,
+  onPick,
+}: {
+  account: AccountRecord
+  reps: RepInfo[]
+  disabled: boolean
+  onPick: (repId: number) => void
+}) {
+  const active = reps.filter((r) => r.is_active)
+  const current = reps.find((r) => r.id === account.rep_id)
+  return (
+    <select
+      className="grade-select"
+      value={account.rep_id}
+      onChange={(e) => onPick(Number(e.target.value))}
+      disabled={disabled || active.length === 0}
+      aria-label={`Rep for ${account.name}`}
+    >
+      {(!current || !current.is_active) && (
+        <option value={account.rep_id} disabled>
+          {account.rep_name}
+          {current ? ' (left)' : ''}
+        </option>
+      )}
+      {active.map((r) => (
+        <option key={r.id} value={r.id}>
+          {r.name}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+// Active accounts whose rep has left, each with a suggested new owner
+// pre-selected; the manager assigns them one by one or all at once.
+function AccountsNeedingRep({
+  entries,
+  reps,
+  onAssigned,
+}: {
+  entries: AccountNeedingRep[]
+  reps: RepInfo[]
+  onAssigned: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [picked, setPicked] = useState<Record<number, number | ''>>({})
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const active = reps.filter((r) => r.is_active)
+  const choice = (e: AccountNeedingRep): number | '' => picked[e.account_id] ?? e.suggested_rep_id ?? ''
+  const ready = entries.filter((e) => choice(e) !== '')
+
+  async function assign(assignments: { account_id: number; rep_id: number }[]) {
+    setBusy(true)
+    setError(null)
+    try {
+      await reassignAccounts(assignments)
+      onAssigned()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="plan-unscheduled accounts-needing-rep" aria-labelledby="accounts-needing-rep-heading">
+      <h3 id="accounts-needing-rep-heading">
+        {entries.length} active {entries.length === 1 ? 'account belongs' : 'accounts belong'} to a rep who has left
+      </h3>
+      <p className="dashboard-hint">
+        They aren't routed until they have an active rep. Each has a suggested owner: the rep who visited it most, else
+        the one with most accounts in its city, else the one with the nearest account.
+      </p>
+      <Button variant="secondary" className="btn-compact" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {open ? 'Hide' : 'Assign reps'}
+      </Button>
+      {open && (
+        <>
+          <ul className="accounts-needing-rep-list">
+            {entries.map((e) => (
+              <li key={e.account_id}>
+                <span>
+                  <strong>{e.account_name}</strong> ({e.city}, was {e.rep_name}){' '}
+                  <span className="plan-unscheduled-detail">{e.suggestion_reason ?? 'No suggestion -- pick a rep.'}</span>
+                </span>
+                <select
+                  className="grade-select"
+                  value={choice(e)}
+                  onChange={(ev) => setPicked({ ...picked, [e.account_id]: ev.target.value ? Number(ev.target.value) : '' })}
+                  disabled={busy}
+                  aria-label={`New rep for ${e.account_name}`}
+                >
+                  <option value="">Pick a rep...</option>
+                  {active.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  variant="ghost"
+                  className="btn-compact"
+                  onClick={() => assign([{ account_id: e.account_id, rep_id: choice(e) as number }])}
+                  disabled={busy || choice(e) === ''}
+                  aria-label={`Assign ${e.account_name}`}
+                >
+                  Assign
+                </Button>
+              </li>
+            ))}
+          </ul>
+          <Button
+            variant="primary"
+            className="btn-compact"
+            onClick={() => assign(ready.map((e) => ({ account_id: e.account_id, rep_id: choice(e) as number })))}
+            disabled={busy || ready.length === 0}
+          >
+            Assign all selected ({ready.length})
+          </Button>
+          {error && <div className="dashboard-hint data-source-error">{error}</div>}
+        </>
+      )}
+    </section>
+  )
+}
+
+function AccountRow({ account, reps, onChange }: { account: AccountRecord; reps: RepInfo[]; onChange: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showHistory, setShowHistory] = useState(false)
@@ -170,6 +305,19 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
     setError(null)
     try {
       await setAccountStatus(account.id, !account.is_active)
+      onChange()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleRepChange(repId: number) {
+    setBusy(true)
+    setError(null)
+    try {
+      await updateAccountRep(account.id, repId)
       onChange()
     } catch (err) {
       setError((err as Error).message)
@@ -201,7 +349,9 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
         <td>{account.name}</td>
         <td>{TYPE_LABELS[account.account_type]}</td>
         <td>{account.city}</td>
-        <td>{account.rep_name}</td>
+        <td>
+          <RepSelect account={account} reps={reps} disabled={busy} onPick={handleRepChange} />
+        </td>
         <td>
           <span className={`badge ${account.is_active ? 'badge-increase_frequency' : 'badge-review'}`}>
             {account.is_active ? 'Active' : 'Inactive'}
@@ -291,6 +441,7 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
 export function AccountsManagementView() {
   const [accounts, setAccounts] = useState<AccountRecord[] | null>(null)
   const [reps, setReps] = useState<RepInfo[]>([])
+  const [needingRep, setNeedingRep] = useState<AccountNeedingRep[]>([])
   const [error, setError] = useState<string | null>(null)
 
   const [newName, setNewName] = useState('')
@@ -306,6 +457,10 @@ export function AccountsManagementView() {
         setError(null)
       })
       .catch((err: Error) => setError(err.message))
+    fetchAccountsNeedingRep()
+      .then(setNeedingRep)
+      // Extra information; the table works without it.
+      .catch(() => setNeedingRep([]))
   }
 
   useEffect(() => {
@@ -363,11 +518,13 @@ export function AccountsManagementView() {
         <input type="text" placeholder="City" value={newCity} onChange={(e) => setNewCity(e.target.value)} />
         <select value={newRepId} onChange={(e) => setNewRepId(e.target.value ? Number(e.target.value) : '')} aria-label="Rep for the new account">
           <option value="">Assign to rep...</option>
-          {reps.map((rep) => (
-            <option key={rep.id} value={rep.id}>
-              {rep.name}
-            </option>
-          ))}
+          {reps
+            .filter((rep) => rep.is_active)
+            .map((rep) => (
+              <option key={rep.id} value={rep.id}>
+                {rep.name}
+              </option>
+            ))}
         </select>
         <Button
           variant="primary"
@@ -380,6 +537,8 @@ export function AccountsManagementView() {
       </div>
 
       {error && <div className="dashboard-hint data-source-error">{error}</div>}
+
+      {needingRep.length > 0 && <AccountsNeedingRep entries={needingRep} reps={reps} onAssigned={load} />}
 
       {accounts.length === 0 ? (
         <p className="dashboard-hint">No accounts yet.</p>
@@ -402,7 +561,7 @@ export function AccountsManagementView() {
           </thead>
           <tbody>
             {accounts.map((account) => (
-              <AccountRow key={account.id} account={account} onChange={load} />
+              <AccountRow key={account.id} account={account} reps={reps} onChange={load} />
             ))}
           </tbody>
         </table>

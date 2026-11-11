@@ -55,6 +55,18 @@ describe('RepsView', () => {
     await expectNoA11yViolations()
   })
 
+  it('says when a rep who has left still owns active accounts (S-3.3)', async () => {
+    mockedFetch.mockResolvedValue([
+      rep({ id: 1, name: 'Gone With Accounts', is_active: false, active_accounts: 7 }),
+      rep({ id: 2, name: 'Gone Clean', is_active: false, active_accounts: 0 }),
+      rep({ id: 3, name: 'Still Here', is_active: true, active_accounts: 40 }),
+    ])
+    render(<RepsView />)
+
+    expect(await screen.findByText(/7 accounts need a new rep -- assign them on Manage Accounts/)).toBeInTheDocument()
+    expect(screen.getAllByText(/need(s)? a new rep/)).toHaveLength(1)
+  })
+
   it('lists every rep with their code and status, flagging the ones to name', async () => {
     mockedFetch.mockResolvedValue(REPS)
 
