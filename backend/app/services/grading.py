@@ -64,6 +64,8 @@ class GradingPolicy:
     window_days: int
     # Minimum average monthly sales for each grade, best first; below C is D.
     thresholds: tuple[tuple[str, float], ...]
+    # Days between visits for each graded letter; D has no standing stop.
+    grade_intervals: tuple[tuple[str, int], ...]
     # A D account with at least this much last-year (QuickBooks) revenue
     # has fallen off rather than always being small -- the sponsor's "Drop".
     drop_last_year_sales: float
@@ -80,11 +82,13 @@ class GradingPolicy:
     def load(cls, path: Path = POLICY_PATH) -> "GradingPolicy":
         config = json.loads(path.read_text(encoding="utf-8"))
         floors = config["monthly_sales_floors"]
+        grade_intervals = config["grade_visit_interval_days"]
         intervals = config["new_account_visit_interval_days"]
         demotion = config["demotion"]
         return cls(
             window_days=int(config["window_days"]),
             thresholds=tuple((letter, float(floors[letter])) for letter in ("A", "B", "C")),
+            grade_intervals=tuple((letter, int(grade_intervals[letter])) for letter in ("A", "B", "C")),
             drop_last_year_sales=float(config["drop_if_last_year_sales_at_least"]),
             new_account_days=int(config["new_account_days"]),
             new_interval_ordered=int(intervals["ordered_on_first_visit"]),
@@ -102,15 +106,22 @@ DROP_LAST_YEAR_SALES = POLICY.drop_last_year_sales
 # A new account's grade until it has NEW_ACCOUNT_DAYS of history.
 TBD = "TBD"
 
-# grade -> (action, service frequency, visit interval in days)
+FREQUENCY_LABELS = {7: "Weekly", 14: "Bi-Weekly", 30: "Monthly"}
+
+
+def frequency_label(interval_days: int) -> str:
+    """'Weekly' for 7 days, 'Every 10 days' for an interval without a name."""
+    return FREQUENCY_LABELS.get(interval_days, f"Every {interval_days} days")
+
+
+# grade -> (action, service frequency, visit interval in days). The
+# intervals come from grading_policy.json (S-N6.3).
+_ACTIONS = {"A": "Grow", "B": "Maintain", "C": "Monitor"}
 GRADE_PLAYBOOK: dict[str, tuple[str, str, int | None]] = {
-    "A": ("Grow", "Weekly", 7),
-    "B": ("Maintain", "Bi-Weekly", 14),
-    "C": ("Monitor", "Monthly", 30),
+    letter: (_ACTIONS[letter], frequency_label(days), days) for letter, days in POLICY.grade_intervals
 }
 # The letters a grade can be measured as (and a manager can pin) -- TBD isn't one.
 GRADE_ORDER = ["A", "B", "C", "D"]
-FREQUENCY_LABELS = {7: "Weekly", 14: "Bi-Weekly", 30: "Monthly"}
 
 # Flags on a grade (see the module docstring).
 WATCHING = "watching"
@@ -206,7 +217,7 @@ def _monthly_sales(account: Account, as_of: date, days: int = GRADE_LOOKBACK_DAY
 def _new_account_grade(account: Account, first: date, age: int, as_of: date, last_year_sales: float | None) -> AccountGrade:
     ordered = any(v.sale_amount > 0 for v in account.visits if v.visit_date == first)
     interval = POLICY.new_interval_ordered if ordered else POLICY.new_interval_no_order
-    frequency = FREQUENCY_LABELS.get(interval, f"Every {interval} days")
+    frequency = frequency_label(interval)
     # At least a month in the denominator, so one opening order isn't shown
     # as a huge monthly rate. For context only -- it doesn't set the grade.
     monthly = _monthly_sales(account, as_of, max(age + 1, 30))

@@ -1,0 +1,13 @@
+{
+  "service_radius_miles": 80,
+  "max_day_loop_miles": 160,
+  "arrival": {"day_start": "08:00", "average_speed_mph": 35, "minutes_at_stop": 20},
+  "rep_schedule": {
+    "default_weekdays": [0, 1, 2, 3, 4],
+    "default_stops_per_day": 10,
+    "lookback_days": 120,
+    "usual_weekday_share": 0.4,
+    "min_worked_days": 8
+  },
+  "prospects": {"prospect_radius_miles": 50, "near_route_miles": 5}
+}

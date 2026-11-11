@@ -21,7 +21,8 @@ Pipeline:
    the Census batch geocoder. A centroid is never used as a pin.
 5. Keep prospects within 50 miles of Keel Farms, plus ones out to the
    80-mile service radius that sit within 5 miles of an existing A/B
-   account -- a rep already drives past them.
+   account -- a rep already drives past them. (All three distances are
+   set in routing_policy.json.)
 
 Re-runnable: geocoding results are cached under data/raw/prospects/, and
 the prospects table is replaced on each run.
@@ -47,6 +48,7 @@ from app.db.models import Account, AccountType, Prospect
 from app.services.account_matching import chain_of, chain_store, match_key, store_key
 from app.services.distance import haversine_miles
 from app.services.grading import grade_all_accounts
+from app.services.policy import ROUTING_POLICY
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "raw" / "prospects"
 LICENSE_CSV = DATA_DIR / "bd4006lic.csv"
@@ -57,9 +59,10 @@ REVIEW_CSV_OUT = DATA_DIR / "prospect_import_review.csv"
 CENSUS_BATCH_URL = "https://geocoding.geo.census.gov/geocoder/locations/addressbatch"
 CENSUS_BATCH_SIZE = 1000
 
-PROSPECT_RADIUS_MILES = 50.0
-SERVICE_RADIUS_MILES = 80.0  # matches routing.SERVICE_RADIUS_MILES
-NEAR_ROUTE_MILES = 5.0
+# All three are set in routing_policy.json (S-N6.3).
+PROSPECT_RADIUS_MILES = ROUTING_POLICY.prospect_radius_miles
+SERVICE_RADIUS_MILES = ROUTING_POLICY.service_radius_miles
+NEAR_ROUTE_MILES = ROUTING_POLICY.near_route_miles
 # A prospect this close to an existing account with the same first word in
 # its name is that account under a different spelling ("Kennys Liquor" vs
 # "Kennys Liquors Lithia"), not a new business next door.
@@ -144,6 +147,19 @@ def address_key(street: str, zip_code: str) -> str | None:
 def first_word(name: str) -> str:
     key = match_key(name)
     return key.split()[0] if key else ""
+
+
+def within_reach(coords: tuple[float, float], strong_accounts: list[tuple[float, float]]) -> bool:
+    """Whether a prospect at `coords` is kept: within PROSPECT_RADIUS_MILES
+    of Keel Farms, or out to SERVICE_RADIUS_MILES and within
+    NEAR_ROUTE_MILES of an A or B account (`strong_accounts`, as
+    coordinates) -- a rep already drives past it."""
+    miles = haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, *coords)
+    if miles <= PROSPECT_RADIUS_MILES:
+        return True
+    return miles <= SERVICE_RADIUS_MILES and any(
+        haversine_miles(*coords, lat, lon) <= NEAR_ROUTE_MILES for lat, lon in strong_accounts
+    )
 
 
 def same_spot_account(name: str, coords: tuple[float, float], placed_independents: list[tuple]) -> str | None:
@@ -371,6 +387,7 @@ def import_prospects() -> None:
             for a in accounts
             if a.latitude is not None and chain_of(a.name) is None
         ]
+        strong_points = [(a.latitude, a.longitude) for a in strong_accounts]
         prospects = []
         unplaced = beyond = same_spot = 0
         for lic, account_type in candidates:
@@ -384,14 +401,9 @@ def import_prospects() -> None:
                 same_spot += 1
                 review.append((lic.number, lic.name, lic.city, f"already a customer (same spot as {twin})"))
                 continue
-            miles = haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, *coords)
-            if miles > PROSPECT_RADIUS_MILES:
-                near_route = miles <= SERVICE_RADIUS_MILES and any(
-                    haversine_miles(*coords, a.latitude, a.longitude) <= NEAR_ROUTE_MILES for a in strong_accounts
-                )
-                if not near_route:
-                    beyond += 1
-                    continue
+            if not within_reach(coords, strong_points):
+                beyond += 1
+                continue
             prospects.append(
                 Prospect(
                     name=display_name(lic.name),

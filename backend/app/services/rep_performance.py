@@ -18,8 +18,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import Rep
+from app.services.policy import RECOMMENDATION_POLICY
 
-LOOKBACK_DAYS = 90
+LOOKBACK_DAYS = RECOMMENDATION_POLICY.rep_performance_lookback_days  # recommendation_policy.json
 
 
 def rep_performance(db: Session, as_of: date | None = None, lookback_days: int = LOOKBACK_DAYS) -> list[dict]:

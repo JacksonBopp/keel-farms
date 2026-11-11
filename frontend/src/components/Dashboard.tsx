@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchAccountRecommendations, updateAccountOverride } from '../api'
+import { fetchAccountRecommendations, fetchPolicy, updateAccountOverride } from '../api'
 import { downloadCsv } from '../csv'
 import { ACTION_ORDER, compareByKey, type SortKey } from '../sortUtils'
 import type { AccountRecommendation, RecommendationAction } from '../types'
@@ -266,6 +266,21 @@ export function Dashboard() {
     }
   }, [lookbackDays])
 
+  // The $/stop target, from the backend's policy file (S-N6.3). The label
+  // leaves the number out until it has loaded, rather than guessing it.
+  const [targetSalePerStop, setTargetSalePerStop] = useState<number | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    fetchPolicy()
+      .then((policy) => {
+        if (!cancelled) setTargetSalePerStop(policy.target_sale_per_stop)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const reps = useMemo(() => {
     if (!data) return []
     return sortRepNames(Array.from(new Set(data.map((r) => r.rep_name))))
@@ -377,7 +392,9 @@ export function Dashboard() {
           </div>
           <div className="card">
             <span className="card-value">${summary.avgSale.toFixed(0)}</span>
-            <span className="card-label">Avg $ / Stop (target $120)</span>
+            <span className="card-label">
+              Avg $ / Stop{targetSalePerStop !== null && ` (target $${targetSalePerStop.toFixed(0)})`}
+            </span>
           </div>
           <div className="card card-good">
             <span className="card-value">{summary.onRoutes}</span>

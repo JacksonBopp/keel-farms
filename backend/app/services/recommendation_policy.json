@@ -1,0 +1,8 @@
+{
+  "target_sale_per_stop": 120,
+  "well_above_target_multiplier": 1.25,
+  "lookback_days": 90,
+  "review_zero_sale_rate": 0.4,
+  "on_demand_min_visits": 2,
+  "rep_performance_lookback_days": 90
+}

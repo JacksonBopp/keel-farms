@@ -26,19 +26,23 @@ from app.services.grading import (
     resolve_visit_interval_days,
     sales_by_account_for_year,
 )
+from app.services.policy import RECOMMENDATION_POLICY
 
-# Confirmed with the sponsor at the 2026-09-17 meeting: this is a baseline
-# goal, not necessarily what every current rep already averages -- a
-# long-tenured rep like Carlos naturally runs well above it, and it's
-# meant to matter most as a bar for any new reps the company brings on.
-TARGET_SALE_PER_STOP = 120.0
-LOOKBACK_DAYS = 90
-CHRONIC_ZERO_RATE = 0.4
+# All set in recommendation_policy.json (S-N6.3).
+# The target was confirmed with the sponsor at the 2026-09-17 meeting: a
+# baseline goal, not necessarily what every current rep already averages --
+# a long-tenured rep naturally runs well above it, and it's meant to matter
+# most as a bar for any new reps the company brings on.
+TARGET_SALE_PER_STOP = RECOMMENDATION_POLICY.target_sale_per_stop
+# Averaging this multiple of the target is "well above" it.
+WELL_ABOVE_TARGET_MULTIPLIER = RECOMMENDATION_POLICY.well_above_target_multiplier
+LOOKBACK_DAYS = RECOMMENDATION_POLICY.lookback_days
+CHRONIC_ZERO_RATE = RECOMMENDATION_POLICY.review_zero_sale_rate
 # Stricter than CHRONIC_ZERO_RATE -- every single recent visit sold zero,
 # not just most of them. Matches Specification 3.2.1's "on-demand" cadence:
 # these accounts aren't worth a standing schedule at all, only a visit if
 # the customer specifically asks for one.
-ON_DEMAND_MIN_VISITS = 2
+ON_DEMAND_MIN_VISITS = RECOMMENDATION_POLICY.on_demand_min_visits
 
 
 def recommend_daily_assignments(
@@ -95,7 +99,7 @@ def recommend_daily_assignments(
                 f"({zero_rate:.0%}) -- consider reducing visit frequency, "
                 "reassigning, or dropping this account from the route."
             )
-        elif avg_sale >= TARGET_SALE_PER_STOP * 1.25:
+        elif avg_sale >= TARGET_SALE_PER_STOP * WELL_ABOVE_TARGET_MULTIPLIER:
             recommendation = "increase_frequency"
             reason = (
                 f"Averaging ${avg_sale:.0f}/stop, well above the "

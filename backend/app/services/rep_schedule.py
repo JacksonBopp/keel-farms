@@ -20,15 +20,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import Rep, Visit
+from app.services.policy import ROUTING_POLICY
 
-SCHEDULE_LOOKBACK_DAYS = 120
+# All set in routing_policy.json ("rep_schedule"), S-N6.3.
+SCHEDULE_LOOKBACK_DAYS = ROUTING_POLICY.schedule_lookback_days
 # A weekday counts as a "usual" work day if the rep worked it in at least
 # this share of the weeks they worked at all.
-USUAL_WEEKDAY_SHARE = 0.4
-MIN_WORKED_DAYS = 8  # less history than this -> default schedule
+USUAL_WEEKDAY_SHARE = ROUTING_POLICY.usual_weekday_share
+MIN_WORKED_DAYS = ROUTING_POLICY.min_worked_days  # less history than this -> default schedule
 
-DEFAULT_WEEKDAYS = (0, 1, 2, 3, 4)  # Monday-Friday
-DEFAULT_STOPS_PER_DAY = 10
+DEFAULT_WEEKDAYS = ROUTING_POLICY.default_weekdays  # Monday-Friday
+DEFAULT_STOPS_PER_DAY = ROUTING_POLICY.default_stops_per_day
 WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 

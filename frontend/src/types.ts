@@ -54,6 +54,22 @@ export type AccountRecommendation = {
   override_weekday_enforced: boolean
 }
 
+/** The business values in force (GET /api/policy), read from the backend's
+ * policy files so the screens show the numbers the backend uses. */
+export type Policy = {
+  target_sale_per_stop: number
+  recommendation_lookback_days: number
+  service_radius_miles: number
+  max_day_loop_miles: number
+  day_start: string
+  average_speed_mph: number
+  minutes_at_stop: number
+  prospect_radius_miles: number
+  near_route_miles: number
+  monthly_sales_floors: Record<'A' | 'B' | 'C', number>
+  grade_visit_interval_days: Record<'A' | 'B' | 'C', number>
+}
+
 export type PlanStatus = 'draft' | 'approved'
 
 export type RoutePlanStop = {
