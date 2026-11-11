@@ -365,8 +365,9 @@ export function RepsView() {
       <p className="dashboard-hint">
         Reps are matched to Mobisoft surveys by agent code. A new code in an import is added as "Agent NNNN" for you to
         name here -- its visits are already counted. You can add a new hire before their first survey, but you don't
-        have to. An agent code can be set once and not changed. A rep marked as left keeps their visit history; their
-        accounts move to the rep the sponsor's route sheet names on the next import. A rep's standard week (days,
+        have to. An agent code can be set once and not changed. A rep marked as left keeps their visit history; give
+        their accounts new reps on Manage Accounts (the next import also moves any the sponsor's route sheet assigns
+        to an active rep). A rep's standard week (days,
         hours, most stops in a day) is what route plans use; change one week on the Routes tab.
       </p>
 

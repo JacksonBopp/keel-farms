@@ -169,25 +169,28 @@ def _city_from_address(address: str) -> str:
 
 
 def _rep_by_exact_name(reps: list[Rep], value: str) -> Rep | None:
-    """Accept only a single, clean rep name; never guess on mixed entries."""
+    """The one active rep whose name is exactly this entry, ignoring case and
+    spacing -- the names a manager keeps on the Reps screen. Mixed or unsure
+    entries ("Sales Manager/Avery", "Avery??") match nobody: never a guess."""
     normalized = _clean(value).lower()
-    if normalized not in {"carlos", "mohamed", "peter"}:
+    if not normalized:
         return None
-    return next((rep for rep in reps if rep.name.strip().lower() == normalized), None)
+    matches = [rep for rep in reps if rep.is_active and _clean(rep.name).lower() == normalized]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _ensure_reps(db: Session) -> tuple[list[Rep], Rep]:
-    roles = {"Carlos": RepRole.SALES_UPSELL, "Mohamed": RepRole.ROUTE_PEDAL, "Peter": RepRole.SALES_UPSELL}
-    by_name = {rep.name.strip().lower(): rep for rep in db.query(Rep).all()}
-    for name, role in roles.items():
-        if name.lower() not in by_name:
-            by_name[name.lower()] = Rep(name=name, role=role, hire_date=None)
-            db.add(by_name[name.lower()])
-    if "unassigned" not in by_name:
-        by_name["unassigned"] = Rep(name="Unassigned", role=RepRole.ROUTE_PEDAL, hire_date=None)
-        db.add(by_name["unassigned"])
-    db.flush()
-    return list(by_name.values()), by_name["unassigned"]
+    """Every rep, plus the "Unassigned" rep that accounts the sheet adds go
+    to when its Rep entry names nobody. Reps aren't created from the sheet:
+    they come from the Mobisoft import and the Reps screen."""
+    reps = db.query(Rep).all()
+    unassigned = next((rep for rep in reps if rep.name.strip().lower() == "unassigned"), None)
+    if unassigned is None:
+        unassigned = Rep(name="Unassigned", role=RepRole.ROUTE_PEDAL, hire_date=None)
+        db.add(unassigned)
+        db.flush()
+        reps.append(unassigned)
+    return reps, unassigned
 
 
 def _review_path(source: Path) -> Path:

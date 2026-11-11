@@ -2,15 +2,15 @@
 differently (Specification 1.2.1).
 
 Mobisoft, QuickBooks, and the sponsor's own route sheet all name the same
-store slightly differently: "Beef O Bradys" vs "Beef O'Brady's", "Barks
-Brews" vs "Barks & Brews", "Publix #0793" vs "Publix #0793 Plant City
+store slightly differently: "Fish O Gradys" vs "Fish O'Grady's", "Paws
+Pints" vs "Paws & Pints", "Publix #0386" vs "Publix #0386 Harbor
 Crossing". Matching runs in order of confidence:
 
 1. exact, after normalizing punctuation, apostrophes, "&", and leading
    zeros in store numbers
-2. chain + store number ("Publix #0793" ignores the location suffix)
+2. chain + store number ("Publix #0386" ignores the location suffix)
 3. fuzzy text similarity, only between names whose store numbers agree, so
-   "Publix #1681" can never fuzzy-match "Publix #1682"
+   "Publix #4417" can never fuzzy-match "Publix #4418"
 
 A name that points at more than one candidate (QuickBooks lists three
 different stores whose company name is just "7-Eleven") is reported as
@@ -48,9 +48,9 @@ def _exact_key(key: str) -> str:
 
 
 def store_key(name: str) -> str | None:
-    """"Walmart Liquor #0547A Plant City" -> "walmart liquor#547a". Keeps
-    every word before the number, so Walmart #1245 and Walmart Liquor
-    #1245 (two different accounts) stay distinct.
+    """"Walmart Liquor #0629A Plant City" -> "walmart liquor#629a". Keeps
+    every word before the number, so Walmart #3911 and Walmart Liquor
+    #3911 (two different accounts) stay distinct.
     """
     found = _STORE_RE.match((name or "").lower())
     if not found:
@@ -60,7 +60,7 @@ def store_key(name: str) -> str | None:
 
 # Chains whose stores are told apart by number. Keys are matched against
 # the start of a name with spaces/punctuation removed, so "Wal-Mart
-# Supercenter #1245", "WAL MART #1245" and "Walmart #1245" agree.
+# Supercenter #3911", "WAL MART #3911" and "Walmart #3911" agree.
 CHAINS: dict[str, str] = {
     "publix": "Publix",
     "walmart": "Walmart",

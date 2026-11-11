@@ -194,7 +194,7 @@ describe('DataSourcesView', () => {
         matched_accounts: 3,
         review_items: [],
         grade_differences: ['Existing Store: sheet says A, the app has D -- $20/month'],
-        new_account_details: ['New Store: address: 100 Main St; rep: Carlos; frequency: Weekly'],
+        new_account_details: ['New Store: address: 1 Example St; rep: Avery; frequency: Weekly'],
         changed_account_details: ['Existing Store: route metrics: grade A, action Maintain'],
         summary_lines: [],
       },
@@ -207,7 +207,7 @@ describe('DataSourcesView', () => {
     await screen.findByText('Florida ABT Feed')
 
     const file = new File(
-      ['Account Name,Address,Suggested Service Frequency,Rep\nNew Store,100 Main St,Weekly,Carlos\n'],
+      ['Account Name,Address,Suggested Service Frequency,Rep\nNew Store,1 Example St,Weekly,Avery\n'],
       'routes.csv',
       { type: 'text/csv' },
     )

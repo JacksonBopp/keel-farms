@@ -2,8 +2,8 @@
 
 Nobody has written down which days each rep works or how many stops they
 can fit in a day -- but Mobisoft records every visit, so it's visible:
-Carlos works Monday-Friday at about 10-12 stops a day, Mohamed three days
-a week. Routing uses this so a plan matches how each rep actually works,
+one rep works Monday-Friday at about 10-12 stops a day, another three
+days a week. Routing uses this so a plan matches how each rep actually works,
 instead of assuming everyone runs a full five-day week.
 
 These are estimates to confirm with the sponsor, not rules: the recent

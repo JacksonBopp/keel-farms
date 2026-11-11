@@ -205,9 +205,9 @@ def test_store_of_a_chain_keel_farms_is_already_in_is_high_potential(db_session)
 def test_next_step_hands_off_to_the_rep_already_nearby():
     from app.services.prospecting import next_step
 
-    nearby = (28.0, -82.0, AccountType.BAR, "Bottles Pub", "Carlos")
+    nearby = (28.0, -82.0, AccountType.BAR, "Anchors Tap", "Avery")
     step = next_step(AccountType.BAR, None, 0, 0.4, nearby)
-    assert step.startswith("Carlos already stops at Bottles Pub, 0.4 mi away")
+    assert step.startswith("Avery already stops at Anchors Tap, 0.4 mi away")
     assert "bar manager" in step
 
     far = next_step(AccountType.RESTAURANT, None, 0, 12.0, nearby)

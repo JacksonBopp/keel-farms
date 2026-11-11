@@ -29,7 +29,7 @@ def _east_of(point: tuple[float, float], miles: float) -> tuple[float, float]:
     return (lat, lon + miles / haversine_miles(lat, 0, lat, 1))
 
 
-def _license(name, series="2APS", modifier="", street="100 Main St", zip_code="33563"):
+def _license(name, series="2APS", modifier="", street="1 Example St", zip_code="33563"):
     return License(
         number="BEV0000001",
         series=series,
@@ -43,7 +43,7 @@ def _license(name, series="2APS", modifier="", street="100 Main St", zip_code="3
 
 def test_classify_package_licenses():
     assert classify(_license("PUBLIX SUPER MARKETS, INC. #2107")) == AccountType.GROCERY
-    assert classify(_license("WAL MART SUPERCENTER #1245")) == AccountType.GROCERY
+    assert classify(_license("WAL MART SUPERCENTER #3911")) == AccountType.GROCERY
     assert classify(_license("HAPPY LIQUOR", series="3PS")) == AccountType.LIQUOR_STORE
     assert classify(_license("NEIGHBORHOOD WINE SHOP")) == AccountType.LIQUOR_STORE
 
@@ -65,40 +65,40 @@ def test_classify_on_premises_licenses():
 
 
 def test_address_key_ignores_suffixes_suites_and_directions():
-    assert address_key("4651 Cortez Road W, Ste 3", "34210-1234") == "4651 cortez|342"
+    assert address_key("8120 Bayview Road W, Ste 3", "34210-1234") == "8120 bayview|342"
     # QuickBooks sometimes has the mailing ZIP instead of the store's.
-    assert address_key("4651 W CORTEZ RD", "34201") == "4651 cortez|342"
+    assert address_key("8120 W BAYVIEW RD", "34201") == "8120 bayview|342"
     assert address_key("P O Box 12", "34210") is None
 
 
 def test_customer_index_matches_by_address_or_name_in_same_zip():
     customers = CustomerIndex(
         [
-            ("Total Wine #0901", "4625 Millenia Plaza Way", "Orlando", "32839"),
-            ("Beef O'Brady's", "", "Plant City", "33563"),
-            ("Publix #0834", "", "", "33601"),
+            ("Total Wine #0415", "900 Grand Plaza Way", "Orlando", "32839"),
+            ("Fish O'Grady's", "", "Plant City", "33563"),
+            ("Publix #0421", "", "", "33601"),
         ]
     )
     # Same chain store number, whatever the ZIP or spelling.
-    assert customers.is_customer(_license("PUBLIX SUPER MARKETS INC #834", street="16560 N NEBRASKA AVE", zip_code="33549"))
-    assert not customers.is_customer(_license("PUBLIX SUPER MARKETS INC #835", street="1 Elsewhere", zip_code="33549"))
+    assert customers.is_customer(_license("PUBLIX SUPER MARKETS INC #421", street="300 N HARBOR AVE", zip_code="33549"))
+    assert not customers.is_customer(_license("PUBLIX SUPER MARKETS INC #422", street="1 Elsewhere", zip_code="33549"))
     # Same address, different spelling of the name.
-    assert customers.is_customer(_license("TOTAL WINE & MORE #901", street="4625 MILLENIA PLAZA WAY", zip_code="32839"))
+    assert customers.is_customer(_license("TOTAL WINE & MORE #415", street="900 GRAND PLAZA WAY", zip_code="32839"))
     # Same name in the same ZIP.
-    assert customers.is_customer(_license("BEEF O BRADYS", street="9 Other Rd", zip_code="33563"))
+    assert customers.is_customer(_license("FISH O GRADYS", street="9 Other Rd", zip_code="33563"))
     # Same chain somewhere else is still a prospect.
-    lic = _license("BEEF O BRADYS", street="9 Other Rd", zip_code="33510")
+    lic = _license("FISH O GRADYS", street="9 Other Rd", zip_code="33510")
     lic.city = "BRANDON"
     assert not customers.is_customer(lic)
 
 
 def test_display_name_title_cases_without_breaking_apostrophes():
-    assert display_name("BEEF O'BRADY'S #123") == "Beef O'Brady's #123"
+    assert display_name("FISH O'GRADY'S #123") == "Fish O'Grady's #123"
 
 
 def test_census_batch_parses_matches_and_skips_misses():
     body = (
-        '"0","100 MAIN ST, PLANT CITY, FL, 33563","Match","Exact","100 MAIN ST, PLANT CITY, FL, 33563",'
+        '"0","1 EXAMPLE ST, PLANT CITY, FL, 33563","Match","Exact","1 EXAMPLE ST, PLANT CITY, FL, 33563",'
         '"-82.1,28.0","1","L"\n'
         '"1","9 NOWHERE, PLANT CITY, FL, 33563","No_Match"\n'
     )
@@ -112,13 +112,13 @@ def test_census_batch_parses_matches_and_skips_misses():
 def test_same_spot_same_name_is_an_existing_customer_but_a_chain_next_door_is_not():
     from app.db.import_prospects import same_spot_account
 
-    accounts = [(27.8600, -82.2100, "kennys", "Kennys Liquors Lithia")]
+    accounts = [(27.8600, -82.2100, "harbor", "Harbor Liquors Brandon")]
 
-    assert same_spot_account("KENNYS LIQUOR", (27.8601, -82.2100), accounts) == "Kennys Liquors Lithia"
+    assert same_spot_account("HARBOR LIQUOR", (27.8601, -82.2100), accounts) == "Harbor Liquors Brandon"
     # Same spot, different business.
-    assert same_spot_account("LITHIA TAVERN", (27.8601, -82.2100), accounts) is None
+    assert same_spot_account("BRANDON TAVERN", (27.8601, -82.2100), accounts) is None
     # Same name, but a mile away: a different location.
-    assert same_spot_account("KENNYS LIQUOR", (27.8750, -82.2100), accounts) is None
+    assert same_spot_account("HARBOR LIQUOR", (27.8750, -82.2100), accounts) is None
     # Chains are matched by store number instead.
     assert same_spot_account("WINN DIXIE LIQUOR 2476", (27.8601, -82.2100), [(27.86, -82.21, "winn", "Winn Dixie")]) is None
 

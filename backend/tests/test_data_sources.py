@@ -213,7 +213,7 @@ class TestCsvUploadImporter:
     def test_imports_a_route_sheet_through_the_existing_csv_source(self, db_session, csv_source):
         csv_source.uploaded_content = (
             "Account Name,Address,Suggested Service Frequency,Rep\n"
-            "Route Store,100 Main St,Weekly,Carlos\n"
+            "Route Store,1 Example St,Weekly,Avery\n"
         )
 
         stats = refresh_data_source(db_session, csv_source)

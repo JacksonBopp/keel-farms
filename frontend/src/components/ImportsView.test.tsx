@@ -70,7 +70,7 @@ function batch(overrides: Partial<ImportBatchRecord> = {}): ImportBatchRecord {
 function rep(overrides: Partial<RepInfo>): RepInfo {
   return {
     id: 1,
-    name: 'Carlos',
+    name: 'Avery',
     role: 'sales_upsell',
     hire_date: null,
     tenure_days: null,
