@@ -29,7 +29,10 @@ class RoutingPolicy:
     max_cover_detour_miles: float
     # Planned arrival times (S-3.11): the day starts at day_start, each leg
     # is driven at average_speed_mph, each stop takes minutes_at_stop.
+    # A rep's day runs day_start to default_day_end unless a manager sets
+    # their hours (S-3.5).
     day_start: time
+    default_day_end: time
     average_speed_mph: float
     minutes_at_stop: int
     # A rep's working pattern, inferred from their check-ins (rep_schedule.py).
@@ -53,6 +56,7 @@ class RoutingPolicy:
             max_day_loop_miles=float(config["max_day_loop_miles"]),
             max_cover_detour_miles=float(config["max_cover_detour_miles"]),
             day_start=time.fromisoformat(arrival["day_start"]),
+            default_day_end=time.fromisoformat(arrival["default_day_end"]),
             average_speed_mph=float(arrival["average_speed_mph"]),
             minutes_at_stop=int(arrival["minutes_at_stop"]),
             default_weekdays=tuple(int(d) for d in schedule["default_weekdays"]),

@@ -16,6 +16,7 @@ from app.services import (
     recommendation,
     rep_performance,
     rep_schedule,
+    rep_week,
     routing,
 )
 from app.services.grading import GRADE_PLAYBOOK, GradingPolicy
@@ -39,6 +40,8 @@ def test_planning_values_come_from_routing_policy_json():
     assert arrival.DAY_START == time.fromisoformat(config["arrival"]["day_start"])
     assert arrival.AVERAGE_SPEED_MPH == config["arrival"]["average_speed_mph"]
     assert arrival.MINUTES_AT_STOP == config["arrival"]["minutes_at_stop"]
+    assert rep_week.DAY_START == arrival.DAY_START
+    assert rep_week.DEFAULT_DAY_END == time.fromisoformat(config["arrival"]["default_day_end"])
     schedule = config["rep_schedule"]
     assert rep_schedule.DEFAULT_WEEKDAYS == tuple(schedule["default_weekdays"])
     assert rep_schedule.DEFAULT_STOPS_PER_DAY == schedule["default_stops_per_day"]

@@ -9,6 +9,7 @@ import {
   fetchPlanWeeks,
   fetchProspectsOnTheWay,
   fetchReps,
+  fetchWeekSetup,
   fetchWeekSuggestion,
   openWeekPlan,
   removeWeekPlanStop,
@@ -18,6 +19,7 @@ import {
   restoreWeekPlanStop,
   saveAccountLocation,
   setAccountStatus,
+  setRepWorkDay,
   updateWeekPlanStop,
 } from '../api'
 import { downloadCsv } from '../csv'
@@ -31,6 +33,7 @@ import type {
   SuggestedStop,
   UnscheduledAccount,
   WeekPlan,
+  WeekSetup,
   WeekSuggestion,
 } from '../types'
 import { WeekPlanView } from './WeekPlanView'
@@ -208,8 +211,35 @@ const WEEKS: PlanWeek[] = [
   { week_start: '2026-10-19', week_end: '2026-10-25', plan_id: null, status: null, is_current: false, is_past: false },
 ]
 
+const WEEK_DAYS = ['2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09', '2026-10-10']
+
+function weekSetup(overrides: { tuesdayOff?: boolean } = {}): WeekSetup {
+  return {
+    week_start: '2026-10-05',
+    reps: [
+      {
+        rep_id: 7,
+        rep_name: 'Grid Rep',
+        stops_per_day: 10,
+        capacity: overrides.tuesdayOff ? 40 : 50,
+        days_estimated: true,
+        stops_estimated: true,
+        description: 'Works Mon/Tue/Wed/Thu/Fri this week, up to 10 stops a day.',
+        days: WEEK_DAYS.map((day, i) => ({
+          day_date: day,
+          working: i < 5 && !(overrides.tuesdayOff && i === 1),
+          start: '08:00',
+          end: '17:00',
+          source: overrides.tuesdayOff && i === 1 ? 'day_off' : i < 5 ? 'estimated' : null,
+        })),
+      },
+    ],
+  }
+}
+
 beforeEach(() => {
   mockedFetchReps.mockResolvedValue([])
+  vi.mocked(fetchWeekSetup).mockResolvedValue({ week_start: '2026-10-05', reps: [] })
   mockedFetchPlanWeeks.mockResolvedValue(WEEKS)
   mockedFetchAccounts.mockResolvedValue([])
   mockedFetchSuggestion.mockResolvedValue(weekSuggestion())
@@ -746,7 +776,7 @@ describe('WeekPlanView', () => {
       })
 
       expect(screen.getByText('Heavy day: usually up to 10 stops')).toBeInTheDocument()
-      expect(screen.getByText('Not a usual work day')).toBeInTheDocument()
+      expect(screen.getByText("Not one of the rep's work days this week")).toBeInTheDocument()
     })
 
     it('flags a day the rep was marked unavailable after the plan was made', async () => {
@@ -1028,6 +1058,56 @@ describe('WeekPlanView', () => {
       })
 
       expect(screen.getByText('Skipped last week')).toBeInTheDocument()
+    })
+  })
+
+  describe("who's working this week (S-3.5, S-3.10)", () => {
+    it("shows each rep's days and room, and a change reloads the suggestion", async () => {
+      vi.mocked(fetchWeekSetup).mockResolvedValue(weekSetup())
+      vi.mocked(setRepWorkDay).mockResolvedValue(weekSetup({ tuesdayOff: true }))
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan())
+      render(<WeekPlanView />)
+
+      await userEvent.click(await screen.findByText("Who's working this week"))
+      expect(await screen.findByText(/room for 50 stops, partly estimated from check-ins/)).toBeInTheDocument()
+      expect(screen.getByText('Estimated from check-ins')).toBeInTheDocument()
+      expect(vi.mocked(fetchWeekSetup)).toHaveBeenCalledWith('2026-10-05')
+
+      const tuesday = screen.getAllByRole('checkbox', { name: /Grid Rep .*: working/ })[1]
+      expect(tuesday).toBeChecked()
+      const suggestionsBefore = mockedFetchSuggestion.mock.calls.length
+      await userEvent.click(tuesday)
+
+      expect(vi.mocked(setRepWorkDay)).toHaveBeenCalledWith(7, '2026-10-06', { working: false })
+      expect(await screen.findByText(/room for 40 stops/)).toBeInTheDocument()
+      expect(screen.getByText('Day off')).toBeInTheDocument()
+      await waitFor(() => expect(mockedFetchSuggestion.mock.calls.length).toBeGreaterThan(suggestionsBefore))
+      await expectNoA11yViolations()
+    })
+
+    it('saves changed hours when the field is left, and a set day goes back to standard', async () => {
+      vi.mocked(fetchWeekSetup).mockResolvedValue(weekSetup({ tuesdayOff: true }))
+      vi.mocked(setRepWorkDay).mockResolvedValue(weekSetup({ tuesdayOff: true }))
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan())
+      render(<WeekPlanView />)
+      await userEvent.click(await screen.findByText("Who's working this week"))
+
+      const [mondayEnd] = await screen.findAllByLabelText(/Grid Rep .*: end/)
+      await userEvent.clear(mondayEnd)
+      await userEvent.type(mondayEnd, '13:00')
+      await userEvent.tab()
+      expect(vi.mocked(setRepWorkDay)).toHaveBeenCalledWith(7, '2026-10-05', { working: true, start: '08:00', end: '13:00' })
+
+      await userEvent.click(screen.getByRole('button', { name: /back to the standard week/ }))
+      expect(vi.mocked(setRepWorkDay)).toHaveBeenLastCalledWith(7, '2026-10-06', null)
+    })
+
+    it('is not shown for a week that is over', async () => {
+      mockedOpenWeekPlan.mockResolvedValue(weekPlan({ is_past: true, is_current: false, changes: EDITED }))
+      render(<WeekPlanView />)
+      await screen.findByText('Alpha Vineyard')
+
+      expect(screen.queryByText("Who's working this week")).not.toBeInTheDocument()
     })
   })
 

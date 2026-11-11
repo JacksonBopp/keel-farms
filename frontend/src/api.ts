@@ -30,6 +30,7 @@ import type {
   SurveyDecision,
   SurveyReviewItem,
   WeekPlan,
+  WeekSetup,
   WeekSuggestion,
 } from './types'
 
@@ -465,6 +466,40 @@ export async function updateRep(
     body: JSON.stringify(changes),
   })
   return jsonOrError(res, 'Failed to update rep')
+}
+
+/** A rep's standard week (S-3.5); null in a field = use the estimate or default. */
+export async function setRepStandardWeek(
+  repId: number,
+  week: { weekdays: number[] | null; start: string | null; end: string | null; max_stops_per_day: number | null },
+): Promise<RepInfo> {
+  const res = await fetch(`${API_BASE_URL}/api/reps/${repId}/standard-week`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(week),
+  })
+  return jsonOrError(res, "Failed to save the rep's standard week")
+}
+
+/** Who works which day of the week containing `day` (default: this week). */
+export async function fetchWeekSetup(day?: string): Promise<WeekSetup> {
+  const query = day ? `?day=${day}` : ''
+  const res = await fetch(`${API_BASE_URL}/api/reps/week${query}`)
+  return jsonOrError(res, "Failed to load who's working this week")
+}
+
+/** One rep's day this week: off, or working with these hours (null = their
+ * standard hours) -- or, with `null`, back to their standard week. */
+export async function setRepWorkDay(
+  repId: number,
+  day: string,
+  change: { working: boolean; start?: string | null; end?: string | null } | null,
+): Promise<WeekSetup> {
+  const res = await fetch(`${API_BASE_URL}/api/reps/${repId}/week/${day}`, {
+    method: change ? 'PUT' : 'DELETE',
+    ...(change ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) } : {}),
+  })
+  return jsonOrError(res, "Failed to change the rep's day")
 }
 
 /** Mark a rep unavailable on a day, or available again (S-3.10). */

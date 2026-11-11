@@ -45,6 +45,7 @@ import type {
   WeekSuggestion,
 } from '../types'
 import { LocationEditor } from './LocationEditor'
+import { RepWeekSetup } from './RepWeekSetup'
 import { TierBadge } from './ProspectsView'
 import { RouteMap } from './RouteMap'
 import { Button } from './ui/Button'
@@ -519,6 +520,19 @@ export function WeekPlanView() {
     }
   }
 
+  // Who's working changed: the suggestion follows, and the plan's day flags
+  // (a day the rep is now off) refresh with it.
+  async function reloadAfterWeekSetup() {
+    if (!plan) return
+    try {
+      const [reloaded, suggested] = await Promise.all([openWeekPlan(plan.week_start), fetchWeekSuggestion(plan.week_start)])
+      setPlan(reloaded)
+      setSuggestion(suggested)
+    } catch (err) {
+      setActionError((err as Error).message)
+    }
+  }
+
   const currentWeek = weeks.find((w) => w.is_current)
   const selectedIndex = plan ? weeks.findIndex((w) => w.week_start === plan.week_start) : -1
   const selectedWeek = selectedIndex >= 0 ? weeks[selectedIndex] : undefined
@@ -756,6 +770,10 @@ export function WeekPlanView() {
             <p className="dashboard-hint">Editing -- every change saves immediately. Click Done when finished.</p>
           )}
 
+          {!plan.is_past && (
+            <RepWeekSetup weekStart={plan.week_start} readOnly={busy} onChanged={reloadAfterWeekSetup} />
+          )}
+
           <div className="rep-pills">
             <button className={repFilter === 'all' ? 'pill-active' : ''} onClick={() => setRepFilter('all')}>
               All Reps
@@ -931,7 +949,9 @@ export function WeekPlanView() {
                           Heavy day: usually up to {day.usual_max_stops} stops
                         </span>
                       )}
-                      {!day.is_usual_work_day && <span className="plan-badge plan-badge-warn">Not a usual work day</span>}
+                      {!day.is_usual_work_day && (
+                        <span className="plan-badge plan-badge-warn">Not one of the rep's work days this week</span>
+                      )}
                       {day.rep_day_off && (
                         <span className="plan-badge plan-badge-warn">Rep marked unavailable: move these stops or reset</span>
                       )}

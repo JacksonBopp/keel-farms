@@ -7,16 +7,22 @@ it here. Visits, accounts and plan stops point at the rep by id, so a new
 name or role shows everywhere at once, and later imports never change it.
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.mobisoft_reader import AGENT_CODE_WIDTH
 from app.db.models import Rep, RepDayOff, RepRole
+from app.services.policy import ROUTING_POLICY
+from app.services.rep_schedule import RepSchedule, infer_schedule, rep_schedules
 
 DAYS_PER_YEAR = 365
 DAYS_PER_MONTH = 30
+# Route plans cover Monday to Saturday (manager_control plans six days from
+# each Monday), so a rep can be set to work any of those days.
+WORKABLE_WEEKDAYS = range(6)
+MAX_STOPS_PER_DAY = 40
 
 
 class RepNotFoundError(Exception):
@@ -49,7 +55,12 @@ def tenure_label(hire_date: date, as_of: date) -> str:
     return f"{days}d"
 
 
-def _serialize(rep: Rep, as_of: date) -> dict:
+def _clock(value: time | None) -> str | None:
+    return value.strftime("%H:%M") if value else None
+
+
+def _serialize(rep: Rep, as_of: date, estimate: RepSchedule | None = None) -> dict:
+    estimate = estimate or infer_schedule([v.visit_date for v in rep.visits])
     return {
         "id": rep.id,
         "name": rep.name,
@@ -65,13 +76,32 @@ def _serialize(rep: Rep, as_of: date) -> dict:
         # Active accounts the rep owns -- once the rep has left, these need
         # a new owner (Manage Accounts).
         "active_accounts": sum(1 for a in rep.accounts if a.is_active),
+        # The week a manager set (S-3.5); None in a field = not set.
+        "standard_week": {
+            "weekdays": sorted(rep.standard_weekdays) if rep.standard_weekdays is not None else None,
+            "start": _clock(rep.standard_start),
+            "end": _clock(rep.standard_end),
+            "max_stops_per_day": rep.max_stops_per_day,
+            # The hours a day has when none are set (routing_policy.json).
+            "default_start": _clock(ROUTING_POLICY.day_start),
+            "default_end": _clock(ROUTING_POLICY.default_day_end),
+        },
+        # What the check-ins suggest -- used for anything not set above.
+        "estimated_week": {
+            "weekdays": list(estimate.weekdays),
+            "stops_per_day": estimate.stops_per_day,
+            "typical_stops_per_day": estimate.typical_stops_per_day,
+            "from_check_ins": estimate.inferred,
+            "description": estimate.describe(),
+        },
     }
 
 
 def list_reps(db: Session, as_of: date | None = None) -> list[dict]:
     as_of = as_of or datetime.now(tz=timezone.utc).date()
     reps = db.execute(select(Rep).options(selectinload(Rep.days_off), selectinload(Rep.accounts))).scalars().all()
-    return [_serialize(rep, as_of) for rep in reps]
+    estimates = rep_schedules(db)
+    return [_serialize(rep, as_of, estimates.get(rep.id)) for rep in reps]
 
 
 def _clean_name(db: Session, name: str, rep_id: int | None = None) -> str:
@@ -175,10 +205,49 @@ def set_day_off(db: Session, rep_id: int, day: date, off: bool) -> dict:
     if rep is None:
         raise RepNotFoundError(f"No rep with id {rep_id}")
     existing = next((d for d in rep.days_off if d.day == day), None)
+    if off:
+        # Off wins over any hours set for that day in this week's setup.
+        for row in [w for w in rep.work_days if w.day == day]:
+            rep.work_days.remove(row)
     if off and existing is None:
         rep.days_off.append(RepDayOff(day=day))
     elif not off and existing is not None:
         rep.days_off.remove(existing)
+    db.commit()
+    db.refresh(rep)
+    return _serialize(rep, datetime.now(tz=timezone.utc).date())
+
+
+def set_standard_week(
+    db: Session,
+    rep_id: int,
+    weekdays: list[int] | None,
+    start: time | None,
+    end: time | None,
+    max_stops_per_day: int | None,
+) -> dict:
+    """The rep's standard week (S-3.5): the weekdays they work, their hours
+    and the most stops in a day. Any of them None = not set, so planning
+    uses the check-in estimate (days, stops) or routing_policy.json's hours
+    (rep_week.py). Route suggestions follow at once; a saved plan follows on
+    "Reset to suggested"."""
+    rep = db.get(Rep, rep_id)
+    if rep is None:
+        raise RepNotFoundError(f"No rep with id {rep_id}")
+    if weekdays is not None:
+        weekdays = sorted(set(weekdays))
+        if not weekdays:
+            raise InvalidRepError("Pick at least one work day, or clear the standard week to use the estimate")
+        if any(d not in WORKABLE_WEEKDAYS for d in weekdays):
+            raise InvalidRepError("Work days run Monday to Saturday")
+    if (start or ROUTING_POLICY.day_start) >= (end or ROUTING_POLICY.default_day_end):
+        raise InvalidRepError("The day has to end after it starts")
+    if max_stops_per_day is not None and not 1 <= max_stops_per_day <= MAX_STOPS_PER_DAY:
+        raise InvalidRepError(f"Stops a day must be 1 to {MAX_STOPS_PER_DAY}")
+
+    rep.standard_weekdays = weekdays
+    rep.standard_start, rep.standard_end = start, end
+    rep.max_stops_per_day = max_stops_per_day
     db.commit()
     db.refresh(rep)
     return _serialize(rep, datetime.now(tz=timezone.utc).date())

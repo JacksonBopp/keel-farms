@@ -50,8 +50,7 @@ from app.services.distance import (
 )
 from app.services.plan_review import skipped_accounts
 from app.services.recommendation import recommend_daily_assignments
-from app.services.rep_schedule import DEFAULT_SCHEDULE, rep_schedules
-from app.services.reps import days_off_by_rep
+from app.services.rep_week import rep_weeks
 from app.services.routing import (
     SERVICE_RADIUS_MILES,
     UNSCHEDULED_LABELS,
@@ -180,9 +179,9 @@ def _lightest_day(db: Session, plan: RoutePlan, rep_id: int, rep_stops: list[Rou
     """Where a stop goes when the manager doesn't pick a day: the rep's
     work day with the fewest stops, skipping days already gone by.
     """
-    schedule = rep_schedules(db).get(rep_id, DEFAULT_SCHEDULE)
     week = [plan.week_start + timedelta(days=i) for i in range(DAYS_IN_WEEK)]
-    work_days = [d for d in week if d.weekday() in schedule.weekdays] or week[:1]
+    rep_week = rep_weeks(db, plan.week_start, DAYS_IN_WEEK).get(rep_id)
+    work_days = (rep_week.dates if rep_week else []) or week[:1]
     candidates = [d for d in work_days if d >= _today()] or work_days
     load = Counter(s.day_date for s in rep_stops)
     return min(candidates, key=lambda d: (load[d], d))
@@ -273,14 +272,15 @@ def _day_summary(
     miles: float,
     est_revenue: float,
     usual_max_stops: int,
-    weekdays: tuple[int, ...] | list[int],
+    is_work_day: bool,
     route_geometry: list[list[float]] | None,
-    days_off: frozenset[date] | set[date] = frozenset(),
+    rep_day_off: bool = False,
 ) -> dict:
     """One rep's day, as the Routes page shows it above that day's stops.
-    `usual_max_stops` and `is_usual_work_day` come from the rep's own
-    check-in history (rep_schedule.py) so a manager can see at a glance
-    when an edit has overloaded a day or used a day the rep is usually off.
+    `usual_max_stops` and `is_work_day` come from the rep's week (rep_week.py:
+    set by a manager, or estimated from check-ins) so a manager can see at a
+    glance when an edit has overloaded a day or used a day the rep isn't
+    working.
     """
     return {
         "day": day_number,
@@ -290,10 +290,10 @@ def _day_summary(
         "miles": round(miles, 1),
         "est_revenue": round(est_revenue, 2),
         "usual_max_stops": usual_max_stops,
-        "is_usual_work_day": day_date is None or day_date.weekday() in weekdays,
+        "is_usual_work_day": is_work_day,
         # Marked unavailable after the plan was made (S-3.10): its stops
         # need moving, or the week resetting to a fresh suggestion.
-        "rep_day_off": day_date is not None and day_date in days_off,
+        "rep_day_off": rep_day_off,
         "route_geometry": route_geometry,
     }
 
@@ -413,7 +413,7 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
                     sum(s["distance_from_previous_miles"] for s in day_stops),
                     sum(avg_sale_by_account.get(s["account_id"]) or 0 for s in day_stops),
                     suggested[rep_name]["stops_per_day"],
-                    suggested[rep_name]["weekdays"],
+                    True,  # the suggestion only uses the rep's work days
                     # The suggestion only has one road path for the whole week.
                     None,
                 )
@@ -823,15 +823,14 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
     route_geometry: dict[str, list[list[float]] | None] = {}
     totals_by_rep: dict[str, dict] = {}
     days_by_rep: dict[str, list[dict]] = {}
-    schedules = rep_schedules(db)
-    days_off = days_off_by_rep(db, plan.week_start, week_end)
+    weeks = rep_weeks(db, plan.week_start, DAYS_IN_WEEK)
     all_reps = db.execute(select(Rep).order_by(Rep.name)).scalars().all()
     rep_name_by_id = {r.id: r.name for r in all_reps}
 
     def _build(client: httpx.Client | None) -> None:
         for rep_name in reps:
             rep_stops = sorted((s for s in active if s.rep.name == rep_name), key=_week_order)
-            schedule = schedules.get(rep_stops[0].rep_id, DEFAULT_SCHEDULE)
+            rep_week = weeks[rep_stops[0].rep_id]
 
             rep_routes: list[dict] = []
             rep_days: list[dict] = []
@@ -900,10 +899,10 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                         len(day_stops),
                         sum(leg_miles),
                         sum(avg_sale_by_account.get(s.account_id) or 0 for s in day_stops),
-                        schedule.stops_per_day,
-                        schedule.weekdays,
+                        rep_week.stops_per_day,
+                        day_date is None or rep_week.works_on(day_date) or day_date in rep_week.days_off,
                         geometry,
-                        days_off.get(rep_stops[0].rep_id, set()),
+                        day_date is not None and day_date in rep_week.days_off,
                     )
                 )
             routes[rep_name] = rep_routes
@@ -960,7 +959,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
     ]
     editable = not is_past and plan.status == PlanStatus.DRAFT
     covers = (
-        cover_suggestions(plan, over_capacity, all_reps, schedules, days_off, _today())
+        cover_suggestions(plan, over_capacity, all_reps, weeks, _today())
         if editable and over_capacity
         else {}
     )

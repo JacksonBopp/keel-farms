@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRep, fetchReps, setRepDayOff, updateRep } from '../api'
+import { createRep, fetchReps, setRepDayOff, setRepStandardWeek, updateRep } from '../api'
 import type { RepInfo } from '../types'
 import { RepsView } from './RepsView'
 import { expectNoA11yViolations } from '../test/axe'
@@ -39,7 +39,65 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+const ESTIMATED_WEEK = {
+  weekdays: [0, 1, 2],
+  stops_per_day: 8,
+  typical_stops_per_day: 6,
+  from_check_ins: true,
+  description: 'Usually works Mon/Tue/Wed, about 6-8 stops a day.',
+}
+const UNSET_WEEK = {
+  weekdays: null,
+  start: null,
+  end: null,
+  max_stops_per_day: null,
+  default_start: '08:00',
+  default_end: '17:00',
+}
+
 describe('RepsView', () => {
+  it("sets a rep's standard week from the check-in suggestion (S-3.5)", async () => {
+    mockedFetch.mockResolvedValue([rep({ standard_week: UNSET_WEEK, estimated_week: ESTIMATED_WEEK })])
+    vi.mocked(setRepStandardWeek).mockResolvedValue(rep({}))
+    render(<RepsView />)
+
+    const summary = await screen.findByText('Mon/Tue/Wed (estimated) · 08:00-17:00 · up to 8 stops (estimated)')
+    await userEvent.click(summary)
+    expect(screen.getByText(/Suggested from check-ins: Usually works Mon\/Tue\/Wed/)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Use suggestion' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Sat' }))
+    await userEvent.type(screen.getByLabelText('End'), '15:00')
+    await userEvent.click(screen.getByRole('button', { name: 'Save week' }))
+    expect(vi.mocked(setRepStandardWeek)).toHaveBeenCalledWith(1, {
+      weekdays: [0, 1, 2, 5],
+      start: null,
+      end: '15:00',
+      max_stops_per_day: 8,
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(vi.mocked(setRepStandardWeek)).toHaveBeenLastCalledWith(1, {
+      weekdays: null,
+      start: null,
+      end: null,
+      max_stops_per_day: null,
+    })
+    await expectNoA11yViolations()
+  })
+
+  it('summarises a standard week a manager set', async () => {
+    mockedFetch.mockResolvedValue([
+      rep({
+        standard_week: { ...UNSET_WEEK, weekdays: [0, 3], start: '07:00', max_stops_per_day: 12 },
+        estimated_week: ESTIMATED_WEEK,
+      }),
+    ])
+    render(<RepsView />)
+
+    expect(await screen.findByText('Mon/Thu · 07:00-17:00 · up to 12 stops')).toBeInTheDocument()
+  })
+
   it('marks a rep unavailable on a day, and available again (S-3.10)', async () => {
     mockedFetch.mockResolvedValue([rep({ days_off: ['2026-11-17'] })])
     mockedDayOff.mockResolvedValue(rep({}))
