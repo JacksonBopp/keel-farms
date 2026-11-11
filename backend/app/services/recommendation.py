@@ -45,18 +45,41 @@ CHRONIC_ZERO_RATE = RECOMMENDATION_POLICY.review_zero_sale_rate
 ON_DEMAND_MIN_VISITS = RECOMMENDATION_POLICY.on_demand_min_visits
 
 
-def recommend_daily_assignments(
-    db: Session, as_of: date | None = None, lookback_days: int = LOOKBACK_DAYS
-) -> list[dict]:
+def period_bounds(
+    db: Session,
+    as_of: date | None = None,
+    lookback_days: int = LOOKBACK_DAYS,
+    start: date | None = None,
+    end: date | None = None,
+) -> tuple[date, date, date]:
+    """(first day, last day, last day of the data) of the period the
+    dashboard's figures cover (S-5.4): by default the last `lookback_days`
+    of data -- counted back from the latest visit, so an export that's a few
+    weeks old doesn't make accounts look idle (see grading_date) -- or the
+    days from `start` to `end`, either of which defaults to that."""
     if lookback_days <= 0:
         raise ValueError("lookback_days must be positive")
-
     as_of = as_of or datetime.now(tz=timezone.utc).date()
-    # Performance and grades are measured up to the end of the data, so an
-    # export that's a few weeks old doesn't make accounts look idle (see
-    # grading_date). Due dates below still use the real calendar.
     data_as_of = grading_date(db, as_of)
-    cutoff = data_as_of - timedelta(days=lookback_days)
+    last = end or data_as_of
+    first = start or last - timedelta(days=lookback_days)
+    if first > last:
+        raise ValueError("The period has to start on or before the day it ends")
+    return first, last, data_as_of
+
+
+def recommend_daily_assignments(
+    db: Session,
+    as_of: date | None = None,
+    lookback_days: int = LOOKBACK_DAYS,
+    start: date | None = None,
+    end: date | None = None,
+) -> list[dict]:
+    """One row per active account visited in the period (period_bounds),
+    with its figures for that period, its status and its grade. Grades are
+    the account's current ones (150 days, grading.py), not the period's."""
+    as_of = as_of or datetime.now(tz=timezone.utc).date()
+    cutoff, period_end, data_as_of = period_bounds(db, as_of, lookback_days, start, end)
 
     accounts = db.execute(
         select(Account)
@@ -68,7 +91,7 @@ def recommend_daily_assignments(
     results = []
 
     for account in accounts:
-        recent_visits = [v for v in account.visits if v.visit_date >= cutoff]
+        recent_visits = [v for v in account.visits if cutoff <= v.visit_date <= period_end]
         if not recent_visits:
             continue
 
@@ -120,11 +143,9 @@ def recommend_daily_assignments(
                 "placement or approach."
             )
 
-        # Safe to derive from recent_visits alone (not the account's full
-        # history): every visit up to `as_of` that's more recent than
-        # `cutoff` is already included above, so the latest one in this
-        # list is the true last visit date, not just the latest-in-window.
-        last_visit_date = max(v.visit_date for v in recent_visits)
+        # The account's real last visit -- from all its visits, as route
+        # planning takes it (routing._due_stop), not just the period's.
+        last_visit_date = max(v.visit_date for v in account.visits)
         # The grade decides the cadence. Call Only / Drop accounts have no
         # standing schedule and so no "next due" date -- unless a manager
         # pinned an interval anyway (see resolve_visit_interval_days).
@@ -151,6 +172,12 @@ def recommend_daily_assignments(
                 "zero_sale_rate": round(zero_rate, 2),
                 "avg_dwell_minutes": round(avg_dwell_minutes, 1) if avg_dwell_minutes is not None else None,
                 "visits_in_window": len(recent_visits),
+                # Exact counts for the period, so the dashboard's totals are
+                # sums over the accounts shown (S-5.1-5.4), never an average
+                # of averages.
+                "total_sales": round(sum(sale_amounts), 2),
+                "zero_sale_stops": zero_count,
+                "new_pod_visits": sum(1 for v in recent_visits if v.is_new_pod),
                 "grade": grade.grade,
                 "grade_action": grade.action,
                 "service_frequency": grade.service_frequency,

@@ -62,6 +62,10 @@ After that, use the app:
    cadence, most overdue first, and the ones not visited yet. It counts to
    today, so it says when visits were last imported: accounts visited
    since then stay overdue until the next import.
+   The Dashboard's cards (stops, revenue per stop against the $120 target,
+   zero-sale rate against the 55% baseline, new PODs) cover the period
+   picked -- the last 30-180 days of data, or custom dates -- and follow
+   every filter.
 2. **Routes** tab, next week: review the suggested route, Edit to move, lock,
    add or label stops, then **Approve**. **Not scheduled this week** lists
    every due account that isn't on a route and why: Over Capacity or
@@ -141,7 +145,7 @@ else needs changing. `GET /api/policy` shows the values in force.
 |---|---|
 | `grading_policy.json` | Grade window and cutoffs, visit interval per grade (A 7, B 14, C 30 days), new-account period and intervals, Drop rule, watch margin |
 | `routing_policy.json` | Service radius (80 mi), daily loop limit (160 mi), most extra miles for a cover suggestion (30), day start and default end (08:00, 17:00), average speed, minutes per stop, default rep week and stops per day, schedule look-back, prospect radius (50 mi) and the "near an A/B account" distance (5 mi) |
-| `recommendation_policy.json` | $/stop target ($120), "well above target" multiple, status look-back, zero-sale share that flags review, minimum visits for on-demand, Rep Performance look-back |
+| `recommendation_policy.json` | $/stop target ($120), zero-sale baseline (55%), "well above target" multiple, status look-back, zero-sale share that flags review, minimum visits for on-demand, Rep Performance look-back |
 
 ## 7. When something looks wrong
 

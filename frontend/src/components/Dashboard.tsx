@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fetchAccountRecommendations, fetchPolicy, updateAccountOverride } from '../api'
+import { fetchAccountRecommendations, fetchDashboardPeriod, fetchPolicy, updateAccountOverride } from '../api'
 import { downloadCsv } from '../csv'
 import { ACTION_ORDER, compareByKey, type SortKey } from '../sortUtils'
-import type { AccountRecommendation, RecommendationAction } from '../types'
+import type { AccountRecommendation, DashboardPeriod, RecommendationAction } from '../types'
 import { GradeBadge } from './ui/GradeBadge'
 import { Button } from './ui/Button'
 import { EmptyState } from './ui/EmptyState'
@@ -22,6 +22,9 @@ const CSV_COLUMNS: { key: keyof AccountRecommendation; header: string }[] = [
   { key: 'zero_sale_rate', header: 'Zero-Sale Rate' },
   { key: 'avg_dwell_minutes', header: 'Avg Dwell (min)' },
   { key: 'visits_in_window', header: 'Visits' },
+  { key: 'total_sales', header: 'Sales in Period' },
+  { key: 'zero_sale_stops', header: 'Zero-Sale Stops' },
+  { key: 'new_pod_visits', header: 'New PODs' },
   { key: 'recommendation', header: 'Status' },
   { key: 'last_visit_date', header: 'Last Visit' },
   { key: 'next_visit_due', header: 'Next Due' },
@@ -186,11 +189,21 @@ function formatDate(iso: string | null): string {
 }
 
 const TIME_WINDOW_OPTIONS = [
-  { label: 'Last 30 days', value: 30 },
-  { label: 'Last 60 days', value: 60 },
-  { label: 'Last 90 days', value: 90 },
-  { label: 'Last 180 days', value: 180 },
+  { label: 'Last 30 days', value: '30' },
+  { label: 'Last 60 days', value: '60' },
+  { label: 'Last 90 days', value: '90' },
+  { label: 'Last 180 days', value: '180' },
+  { label: 'Custom dates...', value: 'custom' },
 ]
+
+// 'Sep 9' for a YYYY-MM-DD day, read as a local date (not UTC).
+function shortDay(iso: string): string {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+function percent(value: number | null): string {
+  return value === null ? '--' : `${Math.round(value * 100)}%`
+}
 
 function Badge({ action }: { action: RecommendationAction }) {
   return <span className={`badge badge-${action}`}>{ACTION_LABELS[action]}</span>
@@ -212,7 +225,16 @@ export function Dashboard() {
   const [repFilter, setRepFilter] = useState<string>('all')
   const [actionFilter, setActionFilter] = useState<string>('all')
   const [gradeFilter, setGradeFilter] = useState<string>('all')
-  const [lookbackDays, setLookbackDays] = useState(90)
+  // The period every figure covers (S-5.4): the last N days of data, or
+  // custom dates (sent only once both are set and in order).
+  const [periodChoice, setPeriodChoice] = useState('90')
+  const [customStart, setCustomStart] = useState('')
+  const [customEnd, setCustomEnd] = useState('')
+  const custom = periodChoice === 'custom'
+  const customValid = custom && !!customStart && !!customEnd && customStart <= customEnd
+  const lookbackDays = custom ? 90 : Number(periodChoice)
+  const periodKey = customValid ? `${customStart}..${customEnd}` : custom ? 'custom-incomplete' : periodChoice
+  const [period, setPeriod] = useState<DashboardPeriod | null>(null)
   // Default: worst-off accounts first (Needs Review, then Below Target...)
   // so a manager sees what needs attention without scrolling past 100+
   // healthy accounts first.
@@ -255,8 +277,12 @@ export function Dashboard() {
   }
 
   useEffect(() => {
+    if (periodKey === 'custom-incomplete') return
     let cancelled = false
-    fetchAccountRecommendations(lookbackDays)
+    const [start, end] = periodKey.includes('..') ? periodKey.split('..') : []
+    const customRange = start && end ? { start, end } : undefined
+    const days = customRange ? undefined : Number(periodKey)
+    fetchAccountRecommendations(days, customRange)
       .then((result) => {
         if (cancelled) return
         setData(result)
@@ -265,19 +291,29 @@ export function Dashboard() {
       .catch((err: Error) => {
         if (!cancelled) setError(err.message)
       })
+    fetchDashboardPeriod(days, customRange)
+      .then((result) => {
+        if (!cancelled) setPeriod(result)
+      })
+      .catch(() => {
+        if (!cancelled) setPeriod(null)
+      })
     return () => {
       cancelled = true
     }
-  }, [lookbackDays])
+  }, [periodKey])
 
   // The $/stop target, from the backend's policy file (S-N6.3). The label
   // leaves the number out until it has loaded, rather than guessing it.
   const [targetSalePerStop, setTargetSalePerStop] = useState<number | null>(null)
+  const [zeroSaleBaseline, setZeroSaleBaseline] = useState<number | null>(null)
   useEffect(() => {
     let cancelled = false
     fetchPolicy()
       .then((policy) => {
-        if (!cancelled) setTargetSalePerStop(policy.target_sale_per_stop)
+        if (cancelled) return
+        setTargetSalePerStop(policy.target_sale_per_stop)
+        setZeroSaleBaseline(policy.zero_sale_baseline_rate ?? null)
       })
       .catch(() => {})
     return () => {
@@ -288,22 +324,6 @@ export function Dashboard() {
   const reps = useMemo(() => {
     if (!data) return []
     return sortRepNames(Array.from(new Set(data.map((r) => r.rep_name))))
-  }, [data])
-
-  const summary = useMemo(() => {
-    if (!data || data.length === 0) return null
-    const totalAccounts = data.length
-    const avgSale = data.reduce((sum, r) => sum + r.avg_sale_per_stop, 0) / totalAccounts
-    const counts = ACTION_ORDER.reduce(
-      (acc, action) => {
-        acc[action] = data.filter((r) => r.recommendation === action).length
-        return acc
-      },
-      {} as Record<RecommendationAction, number>,
-    )
-    const onRoutes = data.filter((r) => r.grade && r.grade !== 'D').length
-    const offRoutes = data.filter((r) => r.grade === 'D').length
-    return { totalAccounts, avgSale, counts, onRoutes, offRoutes }
   }, [data])
 
   const filtered = useMemo(() => {
@@ -337,6 +357,27 @@ export function Dashboard() {
     secondaryAsc,
     secondaryStatusPinIndex,
   ])
+
+  // Every figure from the rows shown (S-5.4): the rep pills, grade, status
+  // and search filters and the period all apply. Totals are sums over those
+  // accounts' stops -- revenue per stop is total sales / stops (S-5.2), the
+  // zero-sale rate zero-sale stops / stops (S-5.1) -- never an average of
+  // per-account averages.
+  const summary = useMemo(() => {
+    const stops = filtered.reduce((sum, r) => sum + r.visits_in_window, 0)
+    const totalSales = filtered.reduce((sum, r) => sum + (r.total_sales ?? r.avg_sale_per_stop * r.visits_in_window), 0)
+    const zeroStops = filtered.reduce((sum, r) => sum + (r.zero_sale_stops ?? Math.round(r.zero_sale_rate * r.visits_in_window)), 0)
+    return {
+      totalAccounts: filtered.length,
+      stops,
+      revenuePerStop: stops ? totalSales / stops : null,
+      zeroSaleRate: stops ? zeroStops / stops : null,
+      newPods: filtered.reduce((sum, r) => sum + (r.new_pod_visits ?? 0), 0),
+      review: filtered.filter((r) => r.recommendation === 'review').length,
+      onRoutes: filtered.filter((r) => r.grade && r.grade !== 'D').length,
+      offRoutes: filtered.filter((r) => r.grade === 'D').length,
+    }
+  }, [filtered])
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
@@ -392,13 +433,29 @@ export function Dashboard() {
         <div className="summary-cards">
           <div className="card">
             <span className="card-value">{summary.totalAccounts}</span>
-            <span className="card-label">Active Accounts</span>
+            <span className="card-label">Accounts visited</span>
           </div>
           <div className="card">
-            <span className="card-value">${summary.avgSale.toFixed(0)}</span>
-            <span className="card-label">
-              Avg $ / Stop{targetSalePerStop !== null && ` (target $${targetSalePerStop.toFixed(0)})`}
+            <span className="card-value">{summary.stops}</span>
+            <span className="card-label">Stops</span>
+          </div>
+          <div className="card">
+            <span className="card-value">
+              {summary.revenuePerStop === null ? '--' : `$${summary.revenuePerStop.toFixed(0)}`}
             </span>
+            <span className="card-label">
+              Revenue / stop{targetSalePerStop !== null && ` (target $${targetSalePerStop.toFixed(0)})`}
+            </span>
+          </div>
+          <div className="card">
+            <span className="card-value">{percent(summary.zeroSaleRate)}</span>
+            <span className="card-label">
+              Zero-sale rate{zeroSaleBaseline !== null && ` (baseline ${percent(zeroSaleBaseline)})`}
+            </span>
+          </div>
+          <div className="card">
+            <span className="card-value">{summary.newPods}</span>
+            <span className="card-label">New PODs</span>
           </div>
           <div className="card card-good">
             <span className="card-value">{summary.onRoutes}</span>
@@ -409,13 +466,18 @@ export function Dashboard() {
             <span className="card-label">Call Only / Drop (grade D)</span>
           </div>
           <div className="card">
-            <span className="card-value">{summary.counts.review}</span>
-            <span className="card-label">Mostly zero-sale stops</span>
+            <span className="card-value">{summary.review}</span>
+            <span className="card-label">Accounts mostly zero-sale</span>
           </div>
         </div>
       )}
+      <p className="dashboard-hint dashboard-period">
+        {period
+          ? `Figures for ${shortDay(period.start)} - ${shortDay(period.end)} (visits imported through ${shortDay(period.data_through)}), for the accounts shown below.`
+          : 'Figures for the accounts shown below.'}
+      </p>
 
-      <OverduePanel repName={repFilter} />
+      <OverduePanel repName={repFilter} grade={gradeFilter} />
 
       <div className="rep-pills">
         <button
@@ -457,13 +519,22 @@ export function Dashboard() {
             </option>
           ))}
         </select>
-        <select value={lookbackDays} onChange={(e) => setLookbackDays(Number(e.target.value))} aria-label="Lookback period">
+        <select value={periodChoice} onChange={(e) => setPeriodChoice(e.target.value)} aria-label="Period">
           {TIME_WINDOW_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
               {opt.label}
             </option>
           ))}
         </select>
+        {custom && (
+          <>
+            <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} aria-label="Period from" />
+            <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} aria-label="Period to" />
+            {customStart && customEnd && !customValid && (
+              <span className="dashboard-hint data-source-error">The period has to start on or before it ends.</span>
+            )}
+          </>
+        )}
         <Button
           className="export-button"
           onClick={() => downloadCsv('keel-farms-accounts.csv', filtered, CSV_COLUMNS)}
@@ -555,7 +626,7 @@ export function Dashboard() {
                 <SortArrow active={sortKey === 'avg_dwell_minutes'} asc={sortAsc} />
               </th>
               <th className="sortable nowrap" onClick={() => toggleSort('visits_in_window')}>
-                Visits ({lookbackDays}d)
+                Visits{custom ? '' : ` (${lookbackDays}d)`}
                 <SortArrow active={sortKey === 'visits_in_window'} asc={sortAsc} />
               </th>
               <th className="sortable nowrap" onClick={() => toggleSort('recommendation')}>

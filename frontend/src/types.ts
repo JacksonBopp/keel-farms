@@ -47,6 +47,11 @@ export type AccountRecommendation = {
   // not overdue, null with no cadence (On-Demand). Optional for older fixtures.
   last_visit_date?: string
   days_overdue?: number | null
+  // Exact counts for the period (S-5.1-5.4) -- the dashboard's figures are
+  // sums of these over the rows shown. Optional for older fixtures.
+  total_sales?: number
+  zero_sale_stops?: number
+  new_pod_visits?: number
   // Specification 3.2.2 -- a manager's pinned override, if any.
   // effective_interval_days is what actually determined
   // recommended_visit_interval_days/next_visit_due above; override_weekday
@@ -62,6 +67,8 @@ export type AccountRecommendation = {
  * policy files so the screens show the numbers the backend uses. */
 export type Policy = {
   target_sale_per_stop: number
+  // The zero-sale rate the dashboard's is tracked against (S-5.1).
+  zero_sale_baseline_rate?: number
   recommendation_lookback_days: number
   service_radius_miles: number
   max_day_loop_miles: number
@@ -778,3 +785,6 @@ export type OverdueAccounts = {
   overdue: OverdueAccount[]
   not_visited: Pick<OverdueAccount, 'account_id' | 'account_name' | 'city' | 'rep_name' | 'grade' | 'interval_days'>[]
 }
+
+// The days the dashboard's figures cover, and the last day of data.
+export type DashboardPeriod = { start: string; end: string; data_through: string }
