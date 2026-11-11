@@ -13,6 +13,8 @@
 export const circleMarkerCalls: { latlng: [number, number]; opts: Record<string, unknown> }[] = []
 export const polylineCalls: { points: [number, number][]; opts: Record<string, unknown> }[] = []
 export const popups: string[] = []
+// Handlers a component registered with map.on(...) -- clickMap() fires them.
+export const mapHandlers: Record<string, ((e: { latlng: { lat: number; lng: number } }) => void)[]> = {}
 
 function chainable() {
   const obj: Record<string, unknown> = {}
@@ -22,6 +24,7 @@ function chainable() {
     return obj
   }
   obj.remove = () => {}
+  obj.setLatLng = () => obj
   return obj
 }
 
@@ -30,6 +33,16 @@ export const map = {
   fitBounds: () => map,
   invalidateSize: () => map,
   remove: () => {},
+  on: (event: string, handler: (e: { latlng: { lat: number; lng: number } }) => void) => {
+    ;(mapHandlers[event] ??= []).push(handler)
+    return map
+  },
+  panTo: () => map,
+}
+
+/** As if the user clicked the map at (lat, lng). */
+export function clickMap(lat: number, lng: number) {
+  for (const handler of mapHandlers.click ?? []) handler({ latlng: { lat, lng } })
 }
 
 export const L = {
@@ -51,6 +64,7 @@ export function resetLeafletMock() {
   circleMarkerCalls.length = 0
   polylineCalls.length = 0
   popups.length = 0
+  for (const key of Object.keys(mapHandlers)) delete mapHandlers[key]
 }
 
-export const leafletMock = { L, map, circleMarkerCalls, polylineCalls, popups, reset: resetLeafletMock }
+export const leafletMock = { L, map, circleMarkerCalls, polylineCalls, popups, clickMap, reset: resetLeafletMock }

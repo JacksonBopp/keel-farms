@@ -57,6 +57,7 @@ from app.db.models import (
     Call,
     ImportBatch,
     ImportRowProblem,
+    LocationSource,
     Rep,
     RepRole,
     SourceRow,
@@ -950,9 +951,11 @@ def run_import(
             customer = qb_customers.get(match.name) if match.name else None
             if customer:
                 account.quickbooks_name = customer.name
-                account.street_address = customer.street or account.street_address
-                account.zip_code = customer.zip_code or account.zip_code
-                account.city = customer.city or account.city
+                # A location a manager set (S-1.8) wins over QuickBooks' copy.
+                if account.location_source != LocationSource.MANAGER:
+                    account.street_address = customer.street or account.street_address
+                    account.zip_code = customer.zip_code or account.zip_code
+                    account.city = customer.city or account.city
                 account.account_type = QUICKBOOKS_TYPE_TO_ACCOUNT_TYPE.get(
                     customer.customer_type, account.account_type
                 )
@@ -977,6 +980,7 @@ def run_import(
                 coords = geocoder.geocode(query, client)
                 if coords:
                     account.latitude, account.longitude = coords
+                    account.location_source = LocationSource.GEOCODED
                     newly_placed += 1
                     break
             else:
@@ -987,6 +991,7 @@ def run_import(
                     )
                 if coords:
                     account.latitude, account.longitude = coords
+                    account.location_source = LocationSource.GEOCODED
                     newly_placed += 1
                 elif queries:
                     geocode_misses[account.name] = queries[0]
@@ -1069,11 +1074,14 @@ def import_data(grades: bool = True) -> None:
             writer = csv.writer(f)
             writer.writerow(["account_name", "address_tried", "note"])
             for account in unresolved:
+                # S-1.8: listed with the reason "No location"; fix it on
+                # Manage Accounts (type the address or drop a pin).
                 if account.name in geocode_misses:
-                    note = "address found but the geocoder couldn't place it -- check the address"
+                    note = "No location: address found but the geocoder couldn't place it -- check the address"
                     writer.writerow([account.name, geocode_misses[account.name], note])
                 else:
-                    writer.writerow([account.name, "", "no address on file -- see account_matching_review.csv"])
+                    note = "No location: no address on file -- see account_matching_review.csv"
+                    writer.writerow([account.name, "", note])
             stacked = shared_map_points(all_accounts)
             for names in stacked:
                 for name in names:

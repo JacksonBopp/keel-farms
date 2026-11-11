@@ -49,6 +49,10 @@ def _serialize(account: Account, grade_by_id: dict) -> dict:
         "zip_code": account.zip_code,
         "rep_id": account.rep_id,
         "rep_name": account.rep.name,
+        # The map pin (null when the account has none, S-1.8) and who set it.
+        "latitude": account.latitude,
+        "longitude": account.longitude,
+        "location_source": account.location_source.value if account.location_source else None,
         "is_active": account.is_active,
         "created_at": account.created_at.isoformat(),
         "updated_at": account.updated_at.isoformat(),

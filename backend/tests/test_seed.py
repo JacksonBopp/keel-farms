@@ -60,3 +60,27 @@ def test_a_seed_that_fails_partway_leaves_the_old_data(monkeypatch, tmp_path):
         assert db.query(Prospect).count() == seed.TOTAL_PROSPECTS
     finally:
         db.close()
+
+
+def test_seed_accounts_have_addresses_pins_in_their_town_and_a_few_to_place(monkeypatch, tmp_path):
+    from app.services.distance import haversine_miles
+
+    engine = _transactional_sqlite(tmp_path / "demo.db")
+    monkeypatch.setattr(seed, "engine", engine)
+    seed.seed()
+
+    db = sessionmaker(bind=engine)()
+    try:
+        accounts = db.query(Account).all()
+        assert all(a.street_address and a.zip_code == seed.CITY_CENTERS[a.city][2] for a in accounts)
+        unplaced = [a for a in accounts if a.latitude is None]
+        # Shown in the demo as "No location" (S-1.8), with an address to fix.
+        assert len(unplaced) == len(seed.UNPLACED_ACCOUNTS)
+        assert all(a.longitude is None and a.location_source is None for a in unplaced)
+        for a in accounts:
+            if a.latitude is None:
+                continue
+            town_lat, town_lon, _ = seed.CITY_CENTERS[a.city]
+            assert haversine_miles(town_lat, town_lon, a.latitude, a.longitude) <= seed.TOWN_SPREAD_MILES + 0.1
+    finally:
+        db.close()

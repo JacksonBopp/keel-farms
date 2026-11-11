@@ -138,3 +138,4 @@ else needs changing. `GET /api/policy` shows the values in force.
 | A stop is flagged on the Routes tab | An edit put it on the store's closed day, past its hours, or on a rep's day off; move it or reset the week |
 | "relation does not exist" errors | The schema is behind: `python -m alembic upgrade head` |
 | An account is listed as "Rep inactive" | Its rep has left: assign a new rep on Manage Accounts, then reset the week |
+| An account is listed as "No location" | Its address couldn't be placed on the map: on Manage Accounts (**Needs a location**) or from the Routes list, type the address and **Find on map**, or click the map to drop the pin, then save and reset the week. Imports keep a location set this way |

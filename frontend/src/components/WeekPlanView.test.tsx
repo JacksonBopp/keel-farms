@@ -16,6 +16,7 @@ import {
   reoptimizeWeekPlan,
   resetWeekPlan,
   restoreWeekPlanStop,
+  saveAccountLocation,
   setAccountStatus,
   updateWeekPlanStop,
 } from '../api'
@@ -1168,6 +1169,31 @@ describe('WeekPlanView', () => {
       await renderPlanFirst({ routes: { 'Rep B': [stop({ manually_added: true, covering_for: 'Rep A' })] } })
 
       expect(screen.getByText('Covering for Rep A')).toBeInTheDocument()
+    })
+
+    it('places a "No location" account right from the list (S-1.8)', async () => {
+      await renderPlanFirst({ unscheduled: [LISTED[2]] })
+      vi.mocked(saveAccountLocation).mockResolvedValue({
+        name: 'Unplaced Store',
+        miles_from_keel_farms: 6,
+        outside_service_area: false,
+      } as never)
+
+      await userEvent.click(within(section()).getByRole('button', { name: 'Set location of Unplaced Store' }))
+      const editor = within(section()).getByRole('group', { name: 'Location of Unplaced Store' })
+      await userEvent.type(within(editor).getByRole('textbox', { name: 'Latitude' }), '28.01')
+      await userEvent.type(within(editor).getByRole('textbox', { name: 'Longitude' }), '-82.15')
+      await userEvent.click(within(editor).getByRole('button', { name: 'Save location' }))
+
+      expect(saveAccountLocation).toHaveBeenCalledWith(22, {
+        street_address: null,
+        city: 'Lakeland',
+        zip_code: null,
+        latitude: 28.01,
+        longitude: -82.15,
+      })
+      expect(await within(section()).findByText('Location saved -- reset the plan to route it.')).toBeInTheDocument()
+      expect(within(section()).queryByRole('button', { name: /set location/i })).not.toBeInTheDocument()
     })
 
     it('asks for a reset on a plan saved before the list was recorded', async () => {

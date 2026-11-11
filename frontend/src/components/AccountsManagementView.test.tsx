@@ -1,22 +1,27 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createAccount,
   fetchAccountRecords,
+  fetchAccountsNeedingLocation,
   fetchAccountsNeedingRep,
   fetchGradeHistory,
+  locateAccount,
   fetchReps,
   reassignAccounts,
+  saveAccountLocation,
   setAccountStatus,
   updateAccountOverride,
   updateAccountReceiving,
   updateAccountRep,
 } from '../api'
-import type { AccountNeedingRep, AccountRecord, GradeHistoryEntry, RepInfo } from '../types'
+import { leafletMock } from '../test/leafletMock'
+import type { AccountNeedingLocation, AccountNeedingRep, AccountRecord, GradeHistoryEntry, RepInfo, SavedLocation } from '../types'
 import { AccountsManagementView } from './AccountsManagementView'
 import { expectNoA11yViolations } from '../test/axe'
 
+vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
 vi.mock('../api')
 
 const mockedFetchAccounts = vi.mocked(fetchAccountRecords)
@@ -74,6 +79,8 @@ const reps: RepInfo[] = [{ id: 1, name: 'Rep A', role: 'route_pedal', hire_date:
 
 beforeEach(() => {
   vi.mocked(fetchAccountsNeedingRep).mockResolvedValue([])
+  vi.mocked(fetchAccountsNeedingLocation).mockResolvedValue([])
+  leafletMock.reset()
 })
 
 afterEach(() => {
@@ -323,4 +330,107 @@ describe('AccountsManagementView', () => {
       expect(screen.queryByRole('region', { name: /belong to a rep who has left/i })).not.toBeInTheDocument()
     })
   })
+
+  describe('map location (S-1.8)', () => {
+    function unplaced(overrides: Partial<AccountNeedingLocation> = {}): AccountNeedingLocation {
+      return {
+        account_id: 7,
+        account_name: 'Unplaced Store',
+        city: 'Dover',
+        street_address: '12 Oak St',
+        zip_code: '33527',
+        rep_name: 'Rep A',
+        reason: "Its address couldn't be placed on the map -- check it, or drop the pin by hand.",
+        ...overrides,
+      }
+    }
+
+    function saved(overrides: Partial<SavedLocation> = {}): SavedLocation {
+      return { ...account({ id: 7, name: 'Unplaced Store' }), miles_from_keel_farms: 7, outside_service_area: false, ...overrides }
+    }
+
+    async function openEditor() {
+      mockedFetchAccounts.mockResolvedValue([account({})])
+      mockedFetchReps.mockResolvedValue(reps)
+      vi.mocked(fetchAccountsNeedingLocation).mockResolvedValue([unplaced()])
+      render(<AccountsManagementView />)
+      const panel = await screen.findByRole('region', { name: 'Needs a location (1)' })
+      await userEvent.click(within(panel).getByRole('button', { name: 'Show accounts' }))
+      expect(within(panel).getByText(/couldn't be placed on the map/)).toBeInTheDocument()
+      await userEvent.click(within(panel).getByRole('button', { name: 'Set location of Unplaced Store' }))
+      return screen.getByRole('group', { name: 'Location of Unplaced Store' })
+    }
+
+    it('finds a typed address on the map, then saves the confirmed pin', async () => {
+      const editor = await openEditor()
+      expect(within(editor).getByRole('textbox', { name: 'Street' })).toHaveValue('12 Oak St')
+      expect(within(editor).getByRole('button', { name: 'Save location' })).toBeDisabled()
+      vi.mocked(locateAccount).mockResolvedValue({
+        found: true,
+        latitude: 27.99,
+        longitude: -82.22,
+        miles_from_keel_farms: 7,
+        outside_service_area: false,
+      })
+      vi.mocked(saveAccountLocation).mockResolvedValue(saved())
+
+      await userEvent.click(within(editor).getByRole('button', { name: 'Find on map' }))
+      expect(locateAccount).toHaveBeenCalledWith(7, { street_address: '12 Oak St', city: 'Dover', zip_code: '33527' })
+      expect(await within(editor).findByText(/Found, 7 mi from Keel Farms/)).toBeInTheDocument()
+      expect(within(editor).getByRole('textbox', { name: 'Latitude' })).toHaveValue('27.990000')
+      await expectNoA11yViolations()
+      await userEvent.click(within(editor).getByRole('button', { name: 'Save location' }))
+
+      expect(saveAccountLocation).toHaveBeenCalledWith(7, {
+        street_address: '12 Oak St',
+        city: 'Dover',
+        zip_code: '33527',
+        latitude: 27.99,
+        longitude: -82.22,
+      })
+      expect(await screen.findByText(/Saved Unplaced Store: 7 mi from Keel Farms\. Reset a week's plan to route it\./)).toBeInTheDocument()
+    })
+
+    it('when the address is not found, a click on the map places the pin', async () => {
+      const editor = await openEditor()
+      vi.mocked(locateAccount).mockResolvedValue({ found: false })
+
+      await userEvent.click(within(editor).getByRole('button', { name: 'Find on map' }))
+      expect(await within(editor).findByText(/Couldn't find that address/)).toBeInTheDocument()
+      act(() => leafletMock.clickMap(28.01, -82.15))
+
+      expect(within(editor).getByRole('textbox', { name: 'Latitude' })).toHaveValue('28.010000')
+      expect(within(editor).getByRole('textbox', { name: 'Longitude' })).toHaveValue('-82.150000')
+      expect(within(editor).getByRole('button', { name: 'Save location' })).toBeEnabled()
+    })
+
+    it('warns when the address found is outside the service area', async () => {
+      const editor = await openEditor()
+      vi.mocked(locateAccount).mockResolvedValue({
+        found: true,
+        latitude: 29.65,
+        longitude: -82.32,
+        miles_from_keel_farms: 112,
+        outside_service_area: true,
+      })
+
+      await userEvent.click(within(editor).getByRole('button', { name: 'Find on map' }))
+
+      expect(await within(editor).findByText(/112 mi from Keel Farms -- outside the service area/)).toBeInTheDocument()
+    })
+
+    it("edits a placed account's location from its row, starting from its pin", async () => {
+      mockedFetchAccounts.mockResolvedValue([account({ latitude: 28.02, longitude: -82.11, street_address: '1 Main St' })])
+      mockedFetchReps.mockResolvedValue(reps)
+      render(<AccountsManagementView />)
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Location of Alpha Vineyard' }))
+
+      const editor = screen.getByRole('group', { name: 'Location of Alpha Vineyard' })
+      expect(within(editor).getByRole('textbox', { name: 'Latitude' })).toHaveValue('28.02')
+      expect(within(editor).getByRole('textbox', { name: 'Street' })).toHaveValue('1 Main St')
+      expect(screen.queryByRole('region', { name: /needs a location/i })).not.toBeInTheDocument()
+    })
+  })
 })
+

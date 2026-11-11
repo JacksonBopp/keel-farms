@@ -52,8 +52,8 @@ def test_prospect_values_come_from_routing_policy_json_and_stay_separate_from_th
     assert import_prospects.PROSPECT_RADIUS_MILES == config["prospects"]["prospect_radius_miles"] == 50
     assert import_prospects.NEAR_ROUTE_MILES == config["prospects"]["near_route_miles"] == 5
     assert import_prospects.SERVICE_RADIUS_MILES == routing.SERVICE_RADIUS_MILES
-    # Synthetic sample data has its own spread, not a business rule.
-    assert seed.RADIUS_MILES == 50
+    # Synthetic sample data is placed in its own towns, not by a business rule.
+    assert not hasattr(seed, "RADIUS_MILES")
 
 
 def test_recommendation_values_come_from_recommendation_policy_json():

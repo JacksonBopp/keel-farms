@@ -17,18 +17,15 @@ from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db import migrations
 from app.db.base import Base, engine
-from app.db.models import Account, AccountType, Prospect, Rep, RepRole, Visit
+from app.db.models import Account, AccountType, LocationSource, Prospect, Rep, RepRole, Visit
 
 random.seed(42)
 
-CENTER_LAT = HOME_BASE_LAT
-CENTER_LON = HOME_BASE_LON
-# Where the synthetic accounts are placed -- sample data, not a business
-# rule (the prospect and service radii are in routing_policy.json).
-RADIUS_MILES = 50
+# Synthetic accounts and prospects are placed in the towns below -- sample
+# data, not a business rule (the prospect and service radii are in
+# routing_policy.json).
 
 CITIES_BY_DISTANCE = [
     ("Plant City", 0),
@@ -47,6 +44,34 @@ CITIES_BY_DISTANCE = [
     ("Tampa", 24),
     ("Bartow", 33),
 ]
+
+# Each town's centre (public map coordinates, rounded) and main ZIP code, so
+# a synthetic account's pin sits in the town it's labelled with.
+CITY_CENTERS = {
+    "Plant City": (28.0186, -82.1129, "33563"),
+    "Dover": (27.9947, -82.2198, "33527"),
+    "Seffner": (27.9836, -82.2759, "33584"),
+    "Valrico": (27.9370, -82.2365, "33594"),
+    "Brandon": (27.9378, -82.2859, "33511"),
+    "Lakeland": (28.0395, -81.9498, "33801"),
+    "Riverview": (27.8661, -82.3265, "33569"),
+    "Winter Haven": (28.0222, -81.7329, "33880"),
+    "Auburndale": (28.0653, -81.7887, "33823"),
+    "Mulberry": (27.8953, -81.9734, "33860"),
+    "Zephyrhills": (28.2336, -82.1812, "33542"),
+    "Sun City Center": (27.7181, -82.3518, "33573"),
+    "Wesley Chapel": (28.2397, -82.3279, "33544"),
+    "Tampa": (27.9506, -82.4572, "33602"),
+    "Bartow": (27.8964, -81.8431, "33830"),
+}
+# Pins land within this distance of their town's centre.
+TOWN_SPREAD_MILES = 2.5
+# Made-up street addresses -- generic names, not looked up anywhere.
+STREET_NAMES = ["Oak", "Pine", "Maple", "Cedar", "Palm", "Lake", "Park", "Orange", "Citrus", "Magnolia", "Cypress", "Main"]
+STREET_SUFFIXES = ["St", "Ave", "Rd", "Blvd", "Dr"]
+# A few accounts whose address couldn't be placed on the map, as happens with
+# real imports: the demo shows them as "No location" (S-1.8), ready to fix.
+UNPLACED_ACCOUNTS = {8, 43, 100, 152}  # account numbers (#n in the name)
 
 NAME_TEMPLATES = {
     AccountType.LIQUOR_STORE: ["{city} Wine & Spirits", "{city} Beverage Co.", "{city} Package Store", "The Bottle Shop of {city}"],
@@ -104,24 +129,37 @@ CITY_NAMES = [c for c, _ in CITIES_BY_DISTANCE]
 CITY_WEIGHTS = [1.0 / (distance + 5) for _, distance in CITIES_BY_DISTANCE]
 
 
+def point_in_town(city: str) -> tuple[float, float]:
+    lat, lon, _ = CITY_CENTERS[city]
+    return random_point_within_radius(lat, lon, TOWN_SPREAD_MILES)
+
+
+def street_address() -> str:
+    return f"{random.randint(100, 9999)} {random.choice(STREET_NAMES)} {random.choice(STREET_SUFFIXES)}"
+
+
 def make_accounts() -> list[Account]:
     accounts = []
     account_types = SYNTHETIC_ACCOUNT_TYPES
     for i in range(TOTAL_ACCOUNTS):
         city = random.choices(CITY_NAMES, weights=CITY_WEIGHTS, k=1)[0]
-        lat, lon = random_point_within_radius(CENTER_LAT, CENTER_LON, RADIUS_MILES)
+        lat, lon = point_in_town(city)
         account_type = random.choices(
             account_types, weights=SYNTHETIC_ACCOUNT_TYPE_WEIGHTS, k=1
         )[0]
         template = random.choice(NAME_TEMPLATES[account_type])
         name = template.format(city=city) + f" #{i + 1}"
+        placed = i + 1 not in UNPLACED_ACCOUNTS
         accounts.append(
             Account(
                 name=name,
                 account_type=account_type,
                 city=city,
-                latitude=lat,
-                longitude=lon,
+                street_address=street_address(),
+                zip_code=CITY_CENTERS[city][2],
+                latitude=lat if placed else None,
+                longitude=lon if placed else None,
+                location_source=LocationSource.GEOCODED if placed else None,
             )
         )
     return accounts
@@ -139,7 +177,7 @@ def make_prospects() -> list[Prospect]:
     account_types = SYNTHETIC_ACCOUNT_TYPES
     for i in range(TOTAL_PROSPECTS):
         city = random.choices(CITY_NAMES, weights=CITY_WEIGHTS, k=1)[0]
-        lat, lon = random_point_within_radius(CENTER_LAT, CENTER_LON, RADIUS_MILES)
+        lat, lon = point_in_town(city)
         account_type = random.choices(account_types, weights=SYNTHETIC_ACCOUNT_TYPE_WEIGHTS, k=1)[0]
         template = random.choice(NAME_TEMPLATES[account_type])
         name = template.format(city=city) + f" (Prospect #{i + 1})"

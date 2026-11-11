@@ -1,4 +1,5 @@
 import type {
+  AccountNeedingLocation,
   AccountNeedingRep,
   AccountRecommendation,
   AccountRecord,
@@ -15,6 +16,7 @@ import type {
   ImportGradeChanges,
   ImportPreview,
   ImportProblemDetail,
+  LocationLookup,
   OnTheWayProspect,
   PlanReview,
   PlanWeek,
@@ -24,6 +26,7 @@ import type {
   RepPerformance,
   RouteImportFormatReport,
   RouteImportResult,
+  SavedLocation,
   SurveyDecision,
   SurveyReviewItem,
   WeekPlan,
@@ -272,6 +275,30 @@ async function accountRequest<T>(url: string, method: string, body: unknown, fai
   if (!res.ok) {
     const errorBody = await res.json().catch(() => null)
     throw new Error(errorBody?.detail ?? `${failure} (${res.status})`)
+  }
+  return res.json()
+}
+
+// Where a typed address is, for the manager to confirm (S-1.8); saves nothing.
+export function locateAccount(
+  accountId: number,
+  address: { street_address: string; city: string; zip_code: string | null },
+): Promise<LocationLookup> {
+  return accountRequest(`${API_BASE_URL}/api/accounts/${accountId}/locate`, 'POST', address, 'Failed to look up the address')
+}
+
+// Save the address and pin a manager confirmed; later imports keep it.
+export function saveAccountLocation(
+  accountId: number,
+  location: { street_address: string | null; city: string; zip_code: string | null; latitude: number; longitude: number },
+): Promise<SavedLocation> {
+  return accountRequest(`${API_BASE_URL}/api/accounts/${accountId}/location`, 'PATCH', location, 'Failed to save the location')
+}
+
+export async function fetchAccountsNeedingLocation(): Promise<AccountNeedingLocation[]> {
+  const res = await fetch(`${API_BASE_URL}/api/accounts/needs-location`)
+  if (!res.ok) {
+    throw new Error(`Failed to load accounts with no location (${res.status})`)
   }
   return res.json()
 }
