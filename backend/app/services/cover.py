@@ -3,8 +3,9 @@ BO-1): a suggestion on each Over Capacity account of a draft plan, which a
 manager accepts by adding the stop -- nothing moves on its own.
 
 The account keeps its owner (S-3.3): the other rep covers that one visit.
-A day can take it if the rep works it this week and has fewer stops
-than their stops a day (rep_week.py), and the account
+A day can take it if the rep works it this week, has fewer stops than
+their stops a day and still gets back by their end time (rep_week.py),
+and the account
 fits its receiving hours and blocked days there; the day's loop must stay
 within MAX_DAY_LOOP_MILES and the detour within MAX_COVER_DETOUR_MILES
 (routing_policy.json). Of the days that can, the one adding the fewest
@@ -66,7 +67,8 @@ def cover_suggestions(
             if rep_week is None:
                 continue
             for day in week:
-                if day < today or not rep_week.works_on(day):
+                work_day = rep_week.work_day(day)
+                if day < today or work_day is None:
                     continue
                 stops = by_day.get((rep.id, day), [])
                 if len(stops) >= rep_week.stops_per_day:
@@ -76,7 +78,7 @@ def cover_suggestions(
                     trial = [*stops[:position], candidate, *stops[position:]]
                     miles = _loop_miles(trial)
                     extra = miles - base
-                    if miles > MAX_DAY_LOOP_MILES or extra > MAX_COVER_DETOUR_MILES or not _fits(trial, day):
+                    if miles > MAX_DAY_LOOP_MILES or extra > MAX_COVER_DETOUR_MILES or not _fits(trial, work_day):
                         continue
                     key = (round(extra, 6), rep.name, day, position)
                     if best is None or key < best[0]:

@@ -22,7 +22,7 @@ points a long drive apart.
 
 import itertools
 import math
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 import httpx
 from sqlalchemy import select
@@ -32,8 +32,10 @@ from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.models import Account, UnscheduledReason
 from app.services.arrival import (
     arrivals,
+    back_at,
     blocked_on,
     clock_label,
+    minutes_of,
     receiving_window,
     restrictions_of,
     too_late,
@@ -51,7 +53,7 @@ from app.services.grading import AccountGrade, grade_all_accounts, resolve_visit
 from app.services.policy import ROUTING_POLICY
 from app.services.recommendation import recommend_daily_assignments
 from app.services.rep_schedule import WEEKDAY_NAMES
-from app.services.rep_week import RepWeek, build_week, rep_weeks
+from app.services.rep_week import RepWeek, WorkDay, build_week, rep_weeks
 
 # Both values are set in routing_policy.json (S-N6.3).
 # Real Mobisoft history: reps regularly run day trips out to ~75 miles
@@ -234,11 +236,39 @@ def _straight_legs(stops: list[dict]) -> list[float]:
     return [haversine_miles(*a, *b) for a, b in itertools.pairwise(points)]
 
 
-def _fits(stops: list[dict], day: date) -> bool:
+def _back_miles(stops: list[dict]) -> float:
+    """Straight-line miles from the day's last stop back to Keel Farms."""
+    if not stops:
+        return 0.0
+    return haversine_miles(stops[-1]["latitude"], stops[-1]["longitude"], HOME_BASE_LAT, HOME_BASE_LON)
+
+
+def _late_stop(stops: list[dict], legs: list[float], start: time) -> dict | None:
+    """The first stop reached after its store stops receiving, if any."""
+    return next((s for s, t in zip(stops, arrivals(stops, legs, start), strict=True) if too_late(s, t)), None)
+
+
+def _past_end(stops: list[dict], legs: list[float], work_day: WorkDay) -> bool:
+    """True when the day gets back to Keel Farms after the rep's end time
+    (S-3.5). The drive home is straight-line, like every planning estimate."""
+    return back_at(stops, legs, _back_miles(stops), work_day.start) > minutes_of(work_day.end)
+
+
+def _fits(stops: list[dict], work_day: WorkDay) -> bool:
+    """`stops`, in this order, break no store's restrictions (S-3.11) and
+    are done in the rep's hours that day (S-3.5)."""
     legs = _straight_legs(stops)
-    return not any(blocked_on(s, day) for s in stops) and not any(
-        too_late(s, t) for s, t in zip(stops, arrivals(stops, legs), strict=True)
+    return (
+        not any(blocked_on(s, work_day.day) for s in stops)
+        and _late_stop(stops, legs, work_day.start) is None
+        and not _past_end(stops, legs, work_day)
     )
+
+
+def _priority_key(stop: dict) -> tuple:
+    """Higher = less important: the first stop to give up when a rep's day
+    or week is full."""
+    return (_PRIORITY.get(stop["grade"], 3), stop["due_date"])
 
 
 def _remeasure(stops: list[dict], use_osrm: bool, client: httpx.Client | None) -> None:
@@ -260,40 +290,43 @@ def _mark_unscheduled(stop: dict, reason: UnscheduledReason, detail: str) -> Non
     stop["unscheduled_detail"] = detail
 
 
-def _respect_restrictions(
-    days: list[tuple[date, list[dict]]],
+NOT_ENOUGH_HOURS = "Not enough hours in the rep's week: no day this week can fit it before their end time."
+
+
+def _fit_days(
+    days: list[tuple[WorkDay, list[dict]]],
     stops_per_day: int,
     use_osrm: bool,
     client: httpx.Client | None,
 ) -> list[dict]:
-    """S-3.11: no stop on its account's blocked weekday or outside its
-    receiving hours. Stops that break a rule are taken out of their day,
-    then each is put back where it fits for the fewest extra miles -- any
-    of the rep's days, any position, as long as that day still breaks no
-    rule and stays within its normal stop count. The tightest windows are
-    placed first. A stop that fits nowhere is returned, with the reason,
-    to be listed instead of scheduled. `days` is changed in place."""
-    if not any(s.get("blocked_weekdays") or receiving_window(s) for _, stops in days for s in stops):
-        return []
-
+    """No stop on its account's blocked weekday or outside its receiving
+    hours (S-3.11), and every day back at Keel Farms by the rep's end time
+    (S-3.5). Stops that break a rule are taken out of their day -- from a
+    day that runs late, its lowest-priority stops -- then each is put back
+    where it fits for the fewest extra miles: any of the rep's days, any
+    position, as long as that day still breaks no rule and stays within its
+    stop count. The tightest receiving windows are placed first, then the
+    most important stops. A stop that fits nowhere is returned, with the
+    reason, to be listed instead of scheduled. `days` is changed in place."""
     pending: list[dict] = []
+    out_of_hours: set[int] = set()  # id() of stops taken out because their day ran late
     changed: set[int] = set()
-    for i, (day, stops) in enumerate(days):
-        for stop in [s for s in stops if blocked_on(s, day)]:
+    for i, (work_day, stops) in enumerate(days):
+        for stop in [s for s in stops if blocked_on(s, work_day.day)]:
             stops.remove(stop)
             pending.append(stop)
             changed.add(i)
         # Remove the first stop that arrives too late until none does --
         # each removal makes the rest of the day earlier.
-        while True:
-            late = next(
-                (s for s, t in zip(stops, arrivals(stops, _straight_legs(stops)), strict=True) if too_late(s, t)),
-                None,
-            )
-            if late is None:
-                break
+        while (late := _late_stop(stops, _straight_legs(stops), work_day.start)) is not None:
             stops.remove(late)
             pending.append(late)
+            changed.add(i)
+        while stops and _past_end(stops, _straight_legs(stops), work_day):
+            least = max(stops, key=_priority_key)
+            stops.remove(least)
+            pending.append(least)
+            out_of_hours.add(id(least))
             changed.add(i)
 
     def tightness(stop: dict) -> int:
@@ -301,23 +334,27 @@ def _respect_restrictions(
         return window[1] - window[0] if window else 24 * 60
 
     unplaced = []
-    for stop in sorted(pending, key=tightness):
+    for stop in sorted(pending, key=lambda s: (tightness(s), _priority_key(s))):
         best: tuple[float, int, int] | None = None
-        for i, (day, stops) in enumerate(days):
-            if len(stops) >= stops_per_day or blocked_on(stop, day):
+        for i, (work_day, stops) in enumerate(days):
+            if len(stops) >= stops_per_day or blocked_on(stop, work_day.day):
                 continue
             base = sum(_straight_legs(stops))
             for position in range(len(stops) + 1):
                 trial = [*stops[:position], stop, *stops[position:]]
-                if _fits(trial, day):
+                if _fits(trial, work_day):
                     extra = sum(_straight_legs(trial)) - base
                     if best is None or extra < best[0]:
                         best = (extra, i, position)
         if best is None:
-            window = window_label(stop)
-            why = f"receives only {window}" if window else "blocked on every day the rep works"
-            stop["reason"] = f"Not scheduled: {why} and no day this week fits. {stop['reason']}"
-            _mark_unscheduled(stop, UnscheduledReason.DELIVERY_RESTRICTIONS, f"It {why}, and no day this week fits.")
+            if id(stop) in out_of_hours:
+                stop["reason"] = f"Not scheduled: not enough hours in the rep's week. {stop['reason']}"
+                _mark_unscheduled(stop, UnscheduledReason.OVER_CAPACITY, NOT_ENOUGH_HOURS)
+            else:
+                window = window_label(stop)
+                why = f"receives only {window}" if window else "blocked on every day the rep works"
+                stop["reason"] = f"Not scheduled: {why} and no day this week fits. {stop['reason']}"
+                _mark_unscheduled(stop, UnscheduledReason.DELIVERY_RESTRICTIONS, f"It {why}, and no day this week fits.")
             unplaced.append(stop)
             continue
         _, i, position = best
@@ -327,15 +364,9 @@ def _respect_restrictions(
     for i in changed:
         _remeasure(days[i][1], use_osrm, client)
     # Placement used straight-line miles; roads are longer. Check every day
-    # again on its measured legs, so the rule holds with road distances too.
-    for _, stops in days:
-        while True:
-            late = next(
-                (s for s, t in zip(stops, arrivals(stops, _legs(stops)), strict=True) if too_late(s, t)),
-                None,
-            )
-            if late is None:
-                break
+    # again on its measured legs, so the rules hold with road distances too.
+    for work_day, stops in days:
+        while (late := _late_stop(stops, _legs(stops), work_day.start)) is not None:
             stops.remove(late)
             late["reason"] = f"Not scheduled: receives only {window_label(late)}, too early to reach by road. {late['reason']}"
             _mark_unscheduled(
@@ -344,6 +375,18 @@ def _respect_restrictions(
                 f"It receives only {window_label(late)}, too early to reach by road.",
             )
             unplaced.append(late)
+            _remeasure(stops, use_osrm, client)
+        while stops and _past_end(stops, _legs(stops), work_day):
+            least = max(stops, key=_priority_key)
+            stops.remove(least)
+            least["reason"] = f"Not scheduled: not enough hours in the rep's week. {least['reason']}"
+            _mark_unscheduled(
+                least,
+                UnscheduledReason.OVER_CAPACITY,
+                f"Not enough hours in the rep's week: by road, {day_label(work_day.day)} would end after "
+                f"{clock_label(minutes_of(work_day.end))}.",
+            )
+            unplaced.append(least)
             _remeasure(stops, use_osrm, client)
     return unplaced
 
@@ -358,16 +401,17 @@ def _build_rep_route(
     by a manager, or estimated from check-ins, less days off -- every day
     off can leave none, and their due accounts are then Over Capacity),
     split them into geographic days (see _split_into_days), order each
-    day from the home base, then (when OSRM is available) fetch the actual
-    road-following path for the map -- see get_route_geometry's docstring
-    for why that's a separate, best-effort call.
+    day from the home base, keep each day within the stores' restrictions
+    and the rep's hours (_fit_days), then (when OSRM is available) fetch the
+    actual road-following path for the map -- see get_route_geometry's
+    docstring for why that's a separate, best-effort call.
 
     Stops beyond what the rep's days can hold come back as `overflow`
     rather than being crammed into 20-stop days.
     """
-    dates = week.dates
+    work_days = list(week.work_days)
     capacity = week.capacity
-    by_priority = sorted(stops, key=lambda s: (_PRIORITY.get(s["grade"], 3), s["due_date"]))
+    by_priority = sorted(stops, key=_priority_key)
     scheduled, overflow = by_priority[:capacity], by_priority[capacity:]
     # S-3.7: what doesn't fit is listed as Over Capacity, lowest priority first out.
     full = (
@@ -379,24 +423,29 @@ def _build_rep_route(
         _mark_unscheduled(stop, UnscheduledReason.OVER_CAPACITY, full)
 
     days = [
-        (dates[i], _nearest_neighbor_order(day_stops, use_osrm, client, number_stops=False))
-        for i, day_stops in enumerate(_plan_days(scheduled, len(dates), week.stops_per_day))
+        (work_days[i], _nearest_neighbor_order(day_stops, use_osrm, client, number_stops=False))
+        for i, day_stops in enumerate(_plan_days(scheduled, len(work_days), week.stops_per_day))
     ]
     # The geographic split can leave an empty work date unused; a stop
-    # moved off its blocked day can go there.
-    used = {work_date for work_date, _ in days}
-    days += [(d, []) for d in dates if d not in used]
-    days.sort(key=lambda day: day[0])
-    overflow += _respect_restrictions(days, week.stops_per_day, use_osrm, client)
+    # moved off its blocked day, or off a day that ran late, can go there.
+    used = {work_day.day for work_day, _ in days}
+    days += [(w, []) for w in work_days if w.day not in used]
+    days.sort(key=lambda day: day[0].day)
+    overflow += _fit_days(days, week.stops_per_day, use_osrm, client)
 
     ordered: list[dict] = []
+    day_hours: dict[str, dict] = {}
     waypoints = [(HOME_BASE_LAT, HOME_BASE_LON)]
-    for day, (work_date, day_ordered) in enumerate((d for d in days if d[1]), start=1):
-        for stop, arrival in zip(day_ordered, arrivals(day_ordered, _legs(day_ordered)), strict=True):
+    for day, (work_day, day_ordered) in enumerate((d for d in days if d[1]), start=1):
+        legs = _legs(day_ordered)
+        for stop, arrival in zip(day_ordered, arrivals(day_ordered, legs, work_day.start), strict=True):
             stop["day"] = day
-            stop["day_date"] = work_date.isoformat()
-            stop["day_label"] = day_label(work_date)
+            stop["day_date"] = work_day.day.isoformat()
+            stop["day_label"] = day_label(work_day.day)
             stop["arrival_time"] = clock_label(arrival)
+        day_hours[work_day.day.isoformat()] = day_hours_summary(
+            work_day.start, work_day.end, back_at(day_ordered, legs, _back_miles(day_ordered), work_day.start)
+        )
         ordered.extend(day_ordered)
         waypoints += [(s["latitude"], s["longitude"]) for s in day_ordered] + [(HOME_BASE_LAT, HOME_BASE_LON)]
     for i, stop in enumerate(ordered, start=1):
@@ -420,6 +469,19 @@ def _build_rep_route(
         "capacity": capacity,
         "stops_per_day": week.stops_per_day,
         "weekdays": list(week.weekdays),
+        # Each day's hours and when the rep is back, by date.
+        "day_hours": day_hours,
+    }
+
+
+def day_hours_summary(start: time, end: time, back: int) -> dict:
+    """A day's hours and when the rep gets back to Keel Farms, as the Routes
+    page shows them; `runs_past_end` only after a manager's edit."""
+    return {
+        "start": clock_label(minutes_of(start)),
+        "end": clock_label(minutes_of(end)),
+        "back_at": clock_label(back),
+        "runs_past_end": back > minutes_of(end),
     }
 
 
@@ -501,7 +563,7 @@ def _due_stop(
         "effective_interval_days": interval_days,
         "override_weekday": account.override_weekday,
         "override_weekday_enforced": False,
-        # Delivery restrictions (S-3.11), honored by _respect_restrictions.
+        # Delivery restrictions (S-3.11), honored by _fit_days.
         **restrictions_of(account),
     }
 

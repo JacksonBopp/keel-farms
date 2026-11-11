@@ -36,6 +36,7 @@ from app.db.models import (
 )
 from app.services.arrival import (
     arrivals,
+    back_at,
     broken_restriction,
     clock_label,
     restrictions_of,
@@ -50,11 +51,12 @@ from app.services.distance import (
 )
 from app.services.plan_review import skipped_accounts
 from app.services.recommendation import recommend_daily_assignments
-from app.services.rep_week import rep_weeks
+from app.services.rep_week import DAY_START, DEFAULT_DAY_END, rep_weeks
 from app.services.routing import (
     SERVICE_RADIUS_MILES,
     UNSCHEDULED_LABELS,
     _nearest_neighbor_order,
+    day_hours_summary,
     day_label,
     due_stops_by_account,
     plan_week,
@@ -275,6 +277,7 @@ def _day_summary(
     is_work_day: bool,
     route_geometry: list[list[float]] | None,
     rep_day_off: bool = False,
+    hours: dict | None = None,
 ) -> dict:
     """One rep's day, as the Routes page shows it above that day's stops.
     `usual_max_stops` and `is_work_day` come from the rep's week (rep_week.py:
@@ -294,6 +297,10 @@ def _day_summary(
         # Marked unavailable after the plan was made (S-3.10): its stops
         # need moving, or the week resetting to a fresh suggestion.
         "rep_day_off": rep_day_off,
+        # The rep's hours that day, when they're back at Keel Farms, and
+        # whether that is after their end time (S-3.5) -- only an edit can
+        # make it so (routing.day_hours_summary).
+        **(hours or {"start": None, "end": None, "back_at": None, "runs_past_end": False}),
         "route_geometry": route_geometry,
     }
 
@@ -416,6 +423,7 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
                     True,  # the suggestion only uses the rep's work days
                     # The suggestion only has one road path for the whole week.
                     None,
+                    hours=suggested[rep_name]["day_hours"].get(day_stops[0]["day_date"]),
                 )
             )
         routes[rep_name] = rep_routes
@@ -846,7 +854,16 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                     week_geometry.extend(geometry)
 
                 restrictions = [restrictions_of(s.account) for s in day_stops]
-                arrival_times = arrivals(restrictions, leg_miles)
+                # The rep's own hours that day (S-3.5), from their week.
+                day_start, day_end = rep_week.hours_for(day_date) if day_date else (DAY_START, DEFAULT_DAY_END)
+                arrival_times = arrivals(restrictions, leg_miles, day_start)
+                last = day_stops[-1].account
+                back = back_at(
+                    restrictions,
+                    leg_miles,
+                    haversine_miles(last.latitude, last.longitude, HOME_BASE_LAT, HOME_BASE_LON),
+                    day_start,
+                )
                 for position, (stop, miles) in enumerate(zip(day_stops, leg_miles, strict=True), start=1):
                     account = stop.account
                     arrival = arrival_times[position - 1]
@@ -903,6 +920,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                         day_date is None or rep_week.works_on(day_date) or day_date in rep_week.days_off,
                         geometry,
                         day_date is not None and day_date in rep_week.days_off,
+                        hours=day_hours_summary(day_start, day_end, back),
                     )
                 )
             routes[rep_name] = rep_routes

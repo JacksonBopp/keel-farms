@@ -76,7 +76,10 @@ After that, use the app:
    tab, **Who's working this week** changes one week: a day off, an extra
    day, or different hours. The suggested route follows at once, and a
    saved plan follows on **Reset to suggested**. Anything left unset is
-   estimated from check-ins and labelled "estimated". Keep
+   estimated from check-ins and labelled "estimated". Each day starts at
+   the rep's start time and must be back at Keel Farms by their end time.
+   Each day's header shows when they're back; stops no day has time for
+   are listed as Over Capacity. Keep
    stores' delivery hours current on **Manage Accounts**. When a rep leaves,
    mark them as left on **Reps**, then give their accounts new reps on
    **Manage Accounts** (each is listed with a suggested rep). An account's
