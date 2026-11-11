@@ -207,6 +207,22 @@ export async function updateAccountOverride(
   }
 }
 
+/** When a store takes visits (S-3.11); replaces all three. */
+export async function updateAccountReceiving(
+  accountId: number,
+  body: { blocked_weekdays: number[]; receiving_start: string | null; receiving_end: string | null },
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/api/accounts/${accountId}/receiving`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => null)
+    throw new Error(typeof errorBody?.detail === 'string' ? errorBody.detail : `Failed to save delivery hours (${res.status})`)
+  }
+}
+
 export async function fetchAccountRecords(): Promise<AccountRecord[]> {
   const res = await fetch(`${API_BASE_URL}/api/accounts`)
   if (!res.ok) {

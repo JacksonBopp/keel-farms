@@ -6,6 +6,7 @@ import {
   fetchReps,
   setAccountStatus,
   updateAccountOverride,
+  updateAccountReceiving,
 } from '../api'
 import type { AccountGrade, AccountRecord, AccountType, GradeHistoryEntry, RepInfo } from '../types'
 import { Button } from './ui/Button'
@@ -38,7 +39,82 @@ const CAUSE_LABELS: Record<GradeHistoryEntry['cause'], string> = {
   manager: 'Manager',
 }
 
-const COLUMN_COUNT = 10
+const COLUMN_COUNT = 11
+
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+// '09:00' -> '9:00 am'
+function clock(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number)
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`
+}
+
+// One line for the table: 'Closed Mon, Fri · 9:00 am - 2:00 pm', or 'Any time'.
+function receivingSummary(account: AccountRecord): string {
+  const parts = []
+  if (account.blocked_weekdays?.length) parts.push(`Closed ${account.blocked_weekdays.map((d) => WEEKDAYS[d]).join(', ')}`)
+  if (account.receiving_start || account.receiving_end) {
+    parts.push(
+      `${account.receiving_start ? clock(account.receiving_start) : 'open'} - ${account.receiving_end ? clock(account.receiving_end) : 'close'}`,
+    )
+  }
+  return parts.length ? parts.join(' · ') : 'Any time'
+}
+
+// S-3.11: the days and hours the store takes visits. New route plans keep
+// every stop inside them.
+function ReceivingForm({ account, onSaved }: { account: AccountRecord; onSaved: () => void }) {
+  const [blocked, setBlocked] = useState<number[]>(account.blocked_weekdays ?? [])
+  const [start, setStart] = useState(account.receiving_start ?? '')
+  const [end, setEnd] = useState(account.receiving_end ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function save() {
+    setBusy(true)
+    setError(null)
+    try {
+      await updateAccountReceiving(account.id, {
+        blocked_weekdays: blocked,
+        receiving_start: start || null,
+        receiving_end: end || null,
+      })
+      onSaved()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <fieldset className="receiving-form">
+      <legend>Delivery hours for {account.name}</legend>
+      <div className="receiving-days" role="group" aria-label="Days the store does not take visits">
+        {WEEKDAYS.map((name, day) => (
+          <label key={name}>
+            <input
+              type="checkbox"
+              checked={blocked.includes(day)}
+              onChange={(e) => setBlocked(e.target.checked ? [...blocked, day] : blocked.filter((d) => d !== day))}
+            />{' '}
+            Closed {name}
+          </label>
+        ))}
+      </div>
+      <label>
+        Receives from <input type="time" value={start} onChange={(e) => setStart(e.target.value)} />
+      </label>{' '}
+      <label>
+        until <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+      </label>{' '}
+      <Button variant="primary" className="btn-compact" onClick={save} disabled={busy}>
+        Save hours
+      </Button>
+      {error && <div className="dashboard-hint data-source-error">{error}</div>}
+    </fieldset>
+  )
+}
 
 // Every recorded grade change for one account, newest first.
 function GradeHistory({ accountId }: { accountId: number }) {
@@ -87,6 +163,7 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showHistory, setShowHistory] = useState(false)
+  const [showReceiving, setShowReceiving] = useState(false)
 
   async function handleToggleActive() {
     setBusy(true)
@@ -151,6 +228,7 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
             ? `${account.sheet_grade} · ${formatDay(account.sheet_grade_date)}`
             : '--'}
         </td>
+        <td className="receiving-summary">{receivingSummary(account)}</td>
         <td>{formatDate(account.created_at)}</td>
         <td>{formatDate(account.updated_at)}</td>
         <td className="account-actions-cell">
@@ -172,10 +250,32 @@ function AccountRow({ account, onChange }: { account: AccountRecord; onChange: (
             >
               {showHistory ? 'Hide history' : 'History'}
             </Button>
+            <Button
+              variant="secondary"
+              className="btn-compact"
+              onClick={() => setShowReceiving(!showReceiving)}
+              aria-expanded={showReceiving}
+              aria-label={`Delivery hours of ${account.name}`}
+            >
+              {showReceiving ? 'Close hours' : 'Edit hours'}
+            </Button>
           </div>
           {error && <div className="dashboard-hint data-source-error">{error}</div>}
         </td>
       </tr>
+      {showReceiving && (
+        <tr>
+          <td colSpan={COLUMN_COUNT}>
+            <ReceivingForm
+              account={account}
+              onSaved={() => {
+                setShowReceiving(false)
+                onChange()
+              }}
+            />
+          </td>
+        </tr>
+      )}
       {showHistory && (
         <tr>
           <td colSpan={COLUMN_COUNT}>
@@ -294,6 +394,7 @@ export function AccountsManagementView() {
               <th>Status</th>
               <th>Grade</th>
               <th title="The sponsor's route-sheet grade and when it was imported -- history only">Sponsor sheet</th>
+              <th title="When the store takes visits; new route plans keep to it">Delivery hours</th>
               <th>Created</th>
               <th>Updated</th>
               <th>Actions</th>

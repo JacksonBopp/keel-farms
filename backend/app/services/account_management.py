@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db.models import Account, Rep
+from app.services.arrival import restrictions_of
 from app.services.grading import grade_all_accounts
 
 
@@ -49,6 +50,8 @@ def _serialize(account: Account, grade_by_id: dict) -> dict:
         "grade_flag": grade.flag if grade else None,
         "sheet_grade": snapshot.source_grade if snapshot else None,
         "sheet_grade_date": snapshot.imported_at.date().isoformat() if snapshot else None,
+        # Delivery restrictions (S-3.11): weekdays 0 = Monday, times "HH:MM".
+        **restrictions_of(account),
     }
 
 

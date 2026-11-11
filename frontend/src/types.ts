@@ -88,6 +88,11 @@ export type ActivityType = 'sales_visit' | 'delivery' | 'brand_ambassador'
 export type PlanStop = RoutePlanStop & {
   // Optional so older responses and test fixtures still type-check.
   activity_type?: ActivityType
+  // Planned arrival, e.g. '9:40 am', and the store's receiving hours (S-3.11).
+  arrival_time?: string | null
+  receiving_hours?: string | null
+  // Set when a manager's edit put the stop on a blocked day or past closing.
+  restriction_broken?: string | null
   // Drivers work from a daily route: each stop belongs to one day of the
   // week. `day` numbers the rep's days 1, 2, 3...; `day_stop_order` is the
   // stop's place within its day (`stop_order` is its place in the week).
@@ -218,6 +223,8 @@ export type SuggestedStop = Pick<
   | 'due_date'
   | 'reason'
   | 'avg_sale_per_stop'
+  | 'arrival_time'
+  | 'receiving_hours'
 >
 
 // The live suggested route for one week (not saved).
@@ -345,6 +352,11 @@ export type AccountRecord = {
   // only; the grade above comes from visits.
   sheet_grade: string | null
   sheet_grade_date: string | null
+  // When the store takes visits (S-3.11): weekdays it can't (0 = Monday)
+  // and its receiving hours as "HH:MM". Optional so older fixtures type-check.
+  blocked_weekdays?: number[]
+  receiving_start?: string | null
+  receiving_end?: string | null
 }
 
 export type ProspectTier = 'high_potential' | 'some_potential' | 'low_signal'

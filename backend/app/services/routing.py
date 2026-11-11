@@ -20,6 +20,7 @@ matters wherever a lake, highway, or river makes two straight-line-close
 points a long drive apart.
 """
 
+import itertools
 import math
 from datetime import date, datetime, timedelta, timezone
 
@@ -29,6 +30,15 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.models import Account
+from app.services.arrival import (
+    arrivals,
+    blocked_on,
+    clock_label,
+    receiving_window,
+    restrictions_of,
+    too_late,
+    window_label,
+)
 from app.services.distance import (
     OSRM_TIMEOUT_SECONDS,
     get_route_geometry,
@@ -220,6 +230,120 @@ def _work_dates(
     return [d for d in dates if d not in days_off]
 
 
+def _legs(stops: list[dict]) -> list[float]:
+    """Each stop's leg miles, as already measured on the stop."""
+    return [s["distance_from_previous_miles"] for s in stops]
+
+
+def _straight_legs(stops: list[dict]) -> list[float]:
+    """Straight-line leg miles from Keel Farms through `stops` -- cheap
+    enough to try every insertion point when placing a restricted stop."""
+    points = [(HOME_BASE_LAT, HOME_BASE_LON)] + [(s["latitude"], s["longitude"]) for s in stops]
+    return [haversine_miles(*a, *b) for a, b in itertools.pairwise(points)]
+
+
+def _fits(stops: list[dict], day: date) -> bool:
+    legs = _straight_legs(stops)
+    return not any(blocked_on(s, day) for s in stops) and not any(
+        too_late(s, t) for s, t in zip(stops, arrivals(stops, legs), strict=True)
+    )
+
+
+def _remeasure(stops: list[dict], use_osrm: bool, client: httpx.Client | None) -> None:
+    """Set each stop's leg miles for the order it is now in, measured the
+    same way as the rest of the route."""
+    lat, lon = HOME_BASE_LAT, HOME_BASE_LON
+    for stop in stops:
+        if use_osrm:
+            (miles,) = get_travel_distances_miles_batch(lat, lon, [(stop["latitude"], stop["longitude"])], client=client)
+        else:
+            miles = haversine_miles(lat, lon, stop["latitude"], stop["longitude"])
+        stop["distance_from_previous_miles"] = round(miles, 1)
+        lat, lon = stop["latitude"], stop["longitude"]
+
+
+def _respect_restrictions(
+    days: list[tuple[date, list[dict]]],
+    stops_per_day: int,
+    use_osrm: bool,
+    client: httpx.Client | None,
+) -> list[dict]:
+    """S-3.11: no stop on its account's blocked weekday or outside its
+    receiving hours. Stops that break a rule are taken out of their day,
+    then each is put back where it fits for the fewest extra miles -- any
+    of the rep's days, any position, as long as that day still breaks no
+    rule and stays within its normal stop count. The tightest windows are
+    placed first. A stop that fits nowhere is returned, with the reason,
+    to be listed instead of scheduled. `days` is changed in place."""
+    if not any(s.get("blocked_weekdays") or receiving_window(s) for _, stops in days for s in stops):
+        return []
+
+    pending: list[dict] = []
+    changed: set[int] = set()
+    for i, (day, stops) in enumerate(days):
+        for stop in [s for s in stops if blocked_on(s, day)]:
+            stops.remove(stop)
+            pending.append(stop)
+            changed.add(i)
+        # Remove the first stop that arrives too late until none does --
+        # each removal makes the rest of the day earlier.
+        while True:
+            late = next(
+                (s for s, t in zip(stops, arrivals(stops, _straight_legs(stops)), strict=True) if too_late(s, t)),
+                None,
+            )
+            if late is None:
+                break
+            stops.remove(late)
+            pending.append(late)
+            changed.add(i)
+
+    def tightness(stop: dict) -> int:
+        window = receiving_window(stop)
+        return window[1] - window[0] if window else 24 * 60
+
+    unplaced = []
+    for stop in sorted(pending, key=tightness):
+        best: tuple[float, int, int] | None = None
+        for i, (day, stops) in enumerate(days):
+            if len(stops) >= stops_per_day or blocked_on(stop, day):
+                continue
+            base = sum(_straight_legs(stops))
+            for position in range(len(stops) + 1):
+                trial = [*stops[:position], stop, *stops[position:]]
+                if _fits(trial, day):
+                    extra = sum(_straight_legs(trial)) - base
+                    if best is None or extra < best[0]:
+                        best = (extra, i, position)
+        if best is None:
+            window = window_label(stop)
+            why = f"receives only {window}" if window else "blocked on every day the rep works"
+            stop["reason"] = f"Not scheduled: {why} and no day this week fits. {stop['reason']}"
+            unplaced.append(stop)
+            continue
+        _, i, position = best
+        days[i][1].insert(position, stop)
+        changed.add(i)
+
+    for i in changed:
+        _remeasure(days[i][1], use_osrm, client)
+    # Placement used straight-line miles; roads are longer. Check every day
+    # again on its measured legs, so the rule holds with road distances too.
+    for _, stops in days:
+        while True:
+            late = next(
+                (s for s, t in zip(stops, arrivals(stops, _legs(stops)), strict=True) if too_late(s, t)),
+                None,
+            )
+            if late is None:
+                break
+            stops.remove(late)
+            late["reason"] = f"Not scheduled: receives only {window_label(late)}, too early to reach by road. {late['reason']}"
+            unplaced.append(late)
+            _remeasure(stops, use_osrm, client)
+    return unplaced
+
+
 def _build_rep_route(
     stops: list[dict],
     use_osrm: bool,
@@ -243,16 +367,25 @@ def _build_rep_route(
     by_priority = sorted(stops, key=lambda s: (_PRIORITY.get(s["grade"], 3), s["due_date"]))
     scheduled, overflow = by_priority[:capacity], by_priority[capacity:]
 
+    days = [
+        (dates[i], _nearest_neighbor_order(day_stops, use_osrm, client, number_stops=False))
+        for i, day_stops in enumerate(_plan_days(scheduled, len(dates), schedule.stops_per_day))
+    ]
+    # The geographic split can leave an empty work date unused; a stop
+    # moved off its blocked day can go there.
+    used = {work_date for work_date, _ in days}
+    days += [(d, []) for d in dates if d not in used]
+    days.sort(key=lambda day: day[0])
+    overflow += _respect_restrictions(days, schedule.stops_per_day, use_osrm, client)
+
     ordered: list[dict] = []
     waypoints = [(HOME_BASE_LAT, HOME_BASE_LON)]
-    days = _plan_days(scheduled, len(dates), schedule.stops_per_day)
-    for day, day_stops in enumerate(days, start=1):
-        day_ordered = _nearest_neighbor_order(day_stops, use_osrm, client, number_stops=False)
-        work_date = dates[day - 1]
-        for stop in day_ordered:
+    for day, (work_date, day_ordered) in enumerate((d for d in days if d[1]), start=1):
+        for stop, arrival in zip(day_ordered, arrivals(day_ordered, _legs(day_ordered)), strict=True):
             stop["day"] = day
             stop["day_date"] = work_date.isoformat()
             stop["day_label"] = day_label(work_date)
+            stop["arrival_time"] = clock_label(arrival)
         ordered.extend(day_ordered)
         waypoints += [(s["latitude"], s["longitude"]) for s in day_ordered] + [(HOME_BASE_LAT, HOME_BASE_LON)]
     for i, stop in enumerate(ordered, start=1):
@@ -356,6 +489,8 @@ def _due_stop(
         "effective_interval_days": interval_days,
         "override_weekday": account.override_weekday,
         "override_weekday_enforced": False,
+        # Delivery restrictions (S-3.11), honored by _respect_restrictions.
+        **restrictions_of(account),
     }
 
 

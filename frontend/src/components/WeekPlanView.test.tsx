@@ -753,6 +753,30 @@ describe('WeekPlanView', () => {
       expect(screen.getByText('Rep marked unavailable: move these stops or reset')).toBeInTheDocument()
     })
 
+    it("shows each stop's planned arrival, and flags one an edit put outside its store's hours (S-3.11)", async () => {
+      await renderPlanFirst({
+        routes: {
+          'Rep A': [
+            stop({ arrival_time: '9:40 am', receiving_hours: '9:00 am - 2:00 pm' }),
+            stop({
+              stop_id: 12,
+              account_id: 3,
+              account_name: 'Delta Bar',
+              day_stop_order: 2,
+              stop_order: 2,
+              arrival_time: '3:10 pm',
+              receiving_hours: '9:00 am - 2:00 pm',
+              restriction_broken: 'Arrives about 3:10 pm; store receives 9:00 am - 2:00 pm',
+            }),
+          ],
+        },
+      })
+
+      expect(screen.getByText(/arrives ~9:40 am/)).toBeInTheDocument()
+      expect(screen.getAllByText(/^· receives 9:00 am - 2:00 pm$/)).toHaveLength(2)
+      expect(screen.getByText('Arrives about 3:10 pm; store receives 9:00 am - 2:00 pm')).toBeInTheDocument()
+    })
+
     it('shows no flags on a normal day', async () => {
       await renderPlanFirst({ routes: twoDayRoutes })
 

@@ -25,6 +25,13 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.models import Account, ActivityType, PlanStatus, Rep, RoutePlan, RoutePlanStop
+from app.services.arrival import (
+    arrivals,
+    broken_restriction,
+    clock_label,
+    restrictions_of,
+    window_label,
+)
 from app.services.distance import (
     OSRM_TIMEOUT_SECONDS,
     get_route_with_legs,
@@ -350,6 +357,8 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
                         "due_date": s["due_date"],
                         "reason": s["reason"],
                         "avg_sale_per_stop": avg_sale_by_account.get(s["account_id"]),
+                        "arrival_time": s.get("arrival_time"),
+                        "receiving_hours": window_label(s),
                     }
                 )
             rep_days.append(
@@ -775,8 +784,11 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                 elif week_geometry is not None:
                     week_geometry.extend(geometry)
 
+                restrictions = [restrictions_of(s.account) for s in day_stops]
+                arrival_times = arrivals(restrictions, leg_miles)
                 for position, (stop, miles) in enumerate(zip(day_stops, leg_miles, strict=True), start=1):
                     account = stop.account
+                    arrival = arrival_times[position - 1]
                     due = due_by_account.get(stop.account_id)
                     visited = any(plan.week_start <= v.visit_date <= week_end for v in account.visits)
                     still_due = due is not None and due["due_date"] <= week_end
@@ -806,6 +818,10 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                             # Suggested, not yet visited, but no longer due this
                             # week (e.g. a pinned interval changed since).
                             "no_longer_due": not visited and not stop.manually_added and not still_due,
+                            # Planned arrival and the store's restrictions (S-3.11).
+                            "arrival_time": clock_label(arrival),
+                            "receiving_hours": window_label(restrictions[position - 1]),
+                            "restriction_broken": broken_restriction(restrictions[position - 1], day_date, arrival),
                         }
                     )
                 rep_days.append(

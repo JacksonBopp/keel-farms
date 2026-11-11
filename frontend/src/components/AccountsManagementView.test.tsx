@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createAccount, fetchAccountRecords, fetchGradeHistory, fetchReps, setAccountStatus, updateAccountOverride } from '../api'
+import { createAccount, fetchAccountRecords, fetchGradeHistory, fetchReps, setAccountStatus, updateAccountOverride, updateAccountReceiving } from '../api'
 import type { AccountRecord, GradeHistoryEntry, RepInfo } from '../types'
 import { AccountsManagementView } from './AccountsManagementView'
 import { expectNoA11yViolations } from '../test/axe'
@@ -14,6 +14,7 @@ const mockedCreate = vi.mocked(createAccount)
 const mockedSetStatus = vi.mocked(setAccountStatus)
 const mockedUpdateOverride = vi.mocked(updateAccountOverride)
 const mockedFetchHistory = vi.mocked(fetchGradeHistory)
+const mockedReceiving = vi.mocked(updateAccountReceiving)
 
 function account(overrides: Partial<AccountRecord>): AccountRecord {
   return {
@@ -65,6 +66,27 @@ afterEach(() => {
 })
 
 describe('AccountsManagementView', () => {
+  it("records when a store takes visits, and shows it in the table (S-3.11)", async () => {
+    mockedFetchAccounts.mockResolvedValue([
+      account({ id: 1, name: 'Alpha Vineyard', blocked_weekdays: [0], receiving_start: '09:00', receiving_end: '14:30' }),
+    ])
+    mockedFetchReps.mockResolvedValue([])
+    mockedReceiving.mockResolvedValue()
+    render(<AccountsManagementView />)
+
+    expect(await screen.findByText('Closed Mon · 9:00 am - 2:30 pm')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Delivery hours of Alpha Vineyard' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Closed Fri' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save hours' }))
+
+    expect(mockedReceiving).toHaveBeenCalledWith(1, {
+      blocked_weekdays: [0, 4],
+      receiving_start: '09:00',
+      receiving_end: '14:30',
+    })
+    await expectNoA11yViolations()
+  })
+
   it('shows every account with its status and grade', async () => {
     mockedFetchAccounts.mockResolvedValue([account({ name: 'Alpha Vineyard' }), account({ id: 2, name: 'Closed Store', is_active: false })])
     mockedFetchReps.mockResolvedValue(reps)

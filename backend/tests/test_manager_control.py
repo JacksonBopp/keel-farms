@@ -815,6 +815,21 @@ def test_a_day_marked_off_after_the_plan_was_made_is_flagged(db_session, rep):
     assert (monday["rep_day_off"], tuesday["rep_day_off"]) == (False, True)
 
 
+def test_a_stop_moved_onto_its_stores_blocked_day_is_flagged(db_session, rep):
+    """S-3.11: generated plans keep restrictions; a manager's move can
+    break one, and the plan says which and why."""
+    plan = _two_day_plan(db_session, rep)
+    stop = _by_day(plan)[MONDAY][0]
+    stop.account.blocked_weekdays = [TUESDAY.weekday()]
+    db_session.commit()
+    update_stop(db_session, plan.id, stop.id, day_date=TUESDAY)
+
+    moved = next(s for s in serialize_plan(db_session, plan)["routes"]["Test Rep"] if s["stop_id"] == stop.id)
+
+    assert moved["restriction_broken"] == "Store doesn't take visits on Tuesdays"
+    assert moved["arrival_time"].endswith(("am", "pm"))
+
+
 def test_serialize_plan_returns_each_day_with_its_own_numbering_and_totals(db_session, rep):
     plan = _two_day_plan(db_session, rep)
     on_monday, on_tuesday = (len(stops) for stops in _by_day(plan).values())

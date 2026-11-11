@@ -1233,6 +1233,51 @@ th.sortable:hover {
   opacity: 0.55;
 }
 
+/* Delivery hours (S-3.11): the Manage Accounts form, and each planned
+   stop's estimated arrival on the Routes tab. */
+.receiving-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 4px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.receiving-form legend {
+  padding: 0 4px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+
+.receiving-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  flex-basis: 100%;
+}
+
+.receiving-form input[type='time'] {
+  font: inherit;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-h);
+}
+
+.receiving-summary {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.plan-stop-arrival {
+  color: var(--text);
+}
+
 /* Days a rep is marked unavailable (S-3.10): one chip per day, then a
    picker to add another. */
 .rep-days-off {
