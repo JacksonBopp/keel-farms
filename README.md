@@ -11,6 +11,9 @@ See [docs/requirements.md](docs/requirements.md) for the sponsor's project
 scope, [docs/architecture.md](docs/architecture.md) for the technical plan,
 and [SECURITY.md](SECURITY.md) for secrets/data-handling practices.
 
+To install it with real data, run it week to week and back it up, see
+[docs/operations.md](docs/operations.md).
+
 ## Stack
 
 - `backend/`: FastAPI (Python), PostgreSQL

@@ -1,0 +1,115 @@
+# Running the system with real data
+
+How to install the routing assistant on a machine Keel Farms controls, run it
+week to week, back it up, and update it. For the public demonstration (synthetic
+data only), see [deploy-demo.md](deploy-demo.md).
+
+**The one rule:** real customer and sales data stays on a machine the team or
+the sponsor controls. It never goes in the repository or on the public demo
+(SRS S-N1.1). The app has no sign-in yet (S-N1.4 to S-N1.7 are future work),
+so run it on that machine or a private network only, never on the internet.
+
+## 1. Install
+
+You need Python 3.12, Node 24 (see `frontend/.node-version`) and PostgreSQL 16
+(installed, or `docker compose up -d` from the repository root).
+
+```
+cd backend
+python -m venv .venv
+.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env            # then set DATABASE_URL to your database
+python -m alembic upgrade head    # creates every table at the latest schema
+uvicorn app.main:app --port 8000
+```
+
+```
+cd frontend
+npm install
+copy .env.example .env            # VITE_API_BASE_URL=http://localhost:8000
+npm run build && npx vite preview --port 5173
+```
+
+Open http://localhost:5173. Imports are allowed because the database is local;
+a hosted deployment refuses them unless `ALLOW_DATA_IMPORTS=true`.
+
+**Optional services** (the app works without them):
+
+- **Road distances:** an OSRM server at `OSRM_BASE_URL`. Without it, routes
+  use straight-line miles.
+- **Assistant tab:** Ollama at `OLLAMA_BASE_URL` with `llama3.2:3b`. It runs
+  locally, so no customer data goes to an outside AI service.
+
+## 2. Load the data
+
+The first time, put the sponsor's exports in `backend/data/raw/` (never
+committed) and run `python -m app.db.rebuild_local`. It imports the Mobisoft
+visits, QuickBooks sales and the Florida license file in one step.
+
+After that, use the app:
+
+| How often | What | Where |
+|---|---|---|
+| Weekly | Mobisoft visit export | Imports tab: upload, check the preview, Import |
+| Monthly | QuickBooks Sales by Customer Summary | `python -m app.db.import_quickbooks` |
+| When it changes | The sponsor's route sheet | Data Sources tab |
+
+## 3. The weekly routine
+
+1. Import the week's Mobisoft export (above).
+2. **Routes** tab, next week: review the suggested route, Edit to move, lock,
+   add or label stops, then **Approve**.
+3. On each day, **Copy for rep** and send it by text or email. Reps tap the
+   Google Maps link; they never log in.
+4. Before planning, mark any rep's days off on the **Reps** tab, and keep
+   stores' delivery hours current on **Manage Accounts**.
+5. After the next import, **How the week went** on the Routes tab shows each
+   rep's visited and skipped stops; skipped ones lead next week's list.
+
+## 4. Backups (S-N3.3)
+
+```
+python -m app.db.backup                         # writes backups/keel-farms-<time>.json.gz
+python -m app.db.backup restore backups\FILE    # loads it into the database
+```
+
+A backup is every table plus its schema version, in one compressed file. It
+keeps the newest 14 and needs no extra tools. Set `BACKUP_DIR` to keep them
+elsewhere on the same machine or a drive Keel Farms controls; they contain real
+data.
+
+**Run it daily.** In Windows Task Scheduler, create a daily task that runs
+`backend\.venv\Scripts\python.exe -m app.db.backup` with "Start in" set to the
+`backend` folder. A daily backup means a failure loses at most a day. Anything
+newer can be re-imported from that week's exports.
+
+**To restore:** stop the backend, create an empty database (or keep the
+broken one, which the restore overwrites), point `DATABASE_URL` at it, and run
+the restore command. It brings the schema to the backup's version first. On the
+current data this takes under a second (2,927 rows in 0.4 s on PostgreSQL);
+the requirement is under 4 hours.
+
+## 5. Updating the code
+
+```
+git pull
+cd backend && pip install -r requirements.txt && python -m alembic upgrade head
+cd ../frontend && npm install && npm run build
+```
+
+Then restart the backend. `alembic upgrade head` changes the tables in place
+and keeps the data. **Take a backup first.**
+
+A database made before migrations existed (Nov 2026) needs
+`python -m alembic stamp 0001` once, then `upgrade head`.
+
+## 6. When something looks wrong
+
+| Symptom | Likely cause |
+|---|---|
+| Routes use straight-line miles | OSRM isn't running; routes still work |
+| Assistant tab says it can't answer | Ollama isn't running; every other tab works |
+| An import is refused as already imported | That exact file was imported before |
+| A stop is flagged on the Routes tab | An edit put it on the store's closed day, past its hours, or on a rep's day off; move it or reset the week |
+| "relation does not exist" errors | The schema is behind: `python -m alembic upgrade head` |
