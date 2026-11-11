@@ -8,10 +8,14 @@ from app.db.base import get_db
 from app.db.models import Account, AccountType
 from app.services.account_management import (
     AccountNotFoundError,
+    InactiveRepError,
     RepNotFoundError,
+    accounts_needing_rep,
     create_account,
     list_accounts,
+    reassign_accounts,
     set_account_active,
+    set_account_rep,
 )
 from app.services.arrival import restrictions_of
 from app.services.grade_history import account_grade_history, record_manager_grade
@@ -69,7 +73,7 @@ def post_account(body: AccountCreate, db: Session = Depends(get_db)) -> dict:
             latitude=body.latitude,
             longitude=body.longitude,
         )
-    except RepNotFoundError as exc:
+    except (RepNotFoundError, InactiveRepError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
@@ -87,6 +91,48 @@ def patch_account_status(account_id: int, body: AccountStatusUpdate, db: Session
         return set_account_active(db, account_id, body.is_active)
     except AccountNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class AccountRepUpdate(BaseModel):
+    rep_id: int
+
+
+@router.patch("/accounts/{account_id}/rep")
+def patch_account_rep(account_id: int, body: AccountRepUpdate, db: Session = Depends(get_db)) -> dict:
+    """A manager gives the account to another active rep (S-3.3)."""
+    try:
+        return set_account_rep(db, account_id, body.rep_id)
+    except AccountNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (RepNotFoundError, InactiveRepError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/accounts/needs-rep")
+def get_accounts_needing_rep(db: Session = Depends(get_db)) -> list[dict]:
+    """Active accounts whose rep has left, each with a suggested new owner."""
+    return accounts_needing_rep(db)
+
+
+class RepAssignment(BaseModel):
+    account_id: int
+    rep_id: int
+
+
+class RepAssignments(BaseModel):
+    assignments: list[RepAssignment] = Field(min_length=1)
+
+
+@router.post("/accounts/reassign")
+def post_reassign_accounts(body: RepAssignments, db: Session = Depends(get_db)) -> list[dict]:
+    """Several accounts to new reps at once -- all saved, or none if any
+    account or rep is wrong."""
+    try:
+        return reassign_accounts(db, [(a.account_id, a.rep_id) for a in body.assignments])
+    except AccountNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (RepNotFoundError, InactiveRepError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.patch("/accounts/{account_id}/override")

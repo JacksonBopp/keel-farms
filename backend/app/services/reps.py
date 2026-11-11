@@ -62,12 +62,15 @@ def _serialize(rep: Rep, as_of: date) -> dict:
         "needs_review": rep.needs_review,
         # Upcoming days the manager marked the rep unavailable (S-3.10).
         "days_off": sorted(d.day.isoformat() for d in rep.days_off if d.day >= as_of),
+        # Active accounts the rep owns -- once the rep has left, these need
+        # a new owner (Manage Accounts).
+        "active_accounts": sum(1 for a in rep.accounts if a.is_active),
     }
 
 
 def list_reps(db: Session, as_of: date | None = None) -> list[dict]:
     as_of = as_of or datetime.now(tz=timezone.utc).date()
-    reps = db.execute(select(Rep).options(selectinload(Rep.days_off))).scalars().all()
+    reps = db.execute(select(Rep).options(selectinload(Rep.days_off), selectinload(Rep.accounts))).scalars().all()
     return [_serialize(rep, as_of) for rep in reps]
 
 
@@ -127,8 +130,11 @@ def update_rep(db: Session, rep_id: int, changes: dict) -> dict:
     imported surveys are matched to the rep by it, so changing it would
     leave the old code's next surveys without their rep.
 
-    Marking a rep as left (is_active False) moves their accounts on the
-    next import, to the rep the sponsor's route sheet names.
+    Marking a rep as left (is_active False) leaves their accounts with
+    them until a manager assigns new owners on Manage Accounts, where they
+    are listed with a suggested rep (account_management.accounts_needing_rep);
+    the next import also moves any the sponsor's route sheet assigns to one
+    active rep by name.
     """
     rep = db.get(Rep, rep_id)
     if rep is None:

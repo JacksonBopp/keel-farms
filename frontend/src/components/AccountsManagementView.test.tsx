@@ -1,8 +1,19 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createAccount, fetchAccountRecords, fetchGradeHistory, fetchReps, setAccountStatus, updateAccountOverride, updateAccountReceiving } from '../api'
-import type { AccountRecord, GradeHistoryEntry, RepInfo } from '../types'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  createAccount,
+  fetchAccountRecords,
+  fetchAccountsNeedingRep,
+  fetchGradeHistory,
+  fetchReps,
+  reassignAccounts,
+  setAccountStatus,
+  updateAccountOverride,
+  updateAccountReceiving,
+  updateAccountRep,
+} from '../api'
+import type { AccountNeedingRep, AccountRecord, GradeHistoryEntry, RepInfo } from '../types'
 import { AccountsManagementView } from './AccountsManagementView'
 import { expectNoA11yViolations } from '../test/axe'
 
@@ -60,6 +71,10 @@ function historyEntry(overrides: Partial<GradeHistoryEntry>): GradeHistoryEntry 
 }
 
 const reps: RepInfo[] = [{ id: 1, name: 'Rep A', role: 'route_pedal', hire_date: null, tenure_days: null, tenure_label: null, agent_code: null, is_active: true, needs_review: false }]
+
+beforeEach(() => {
+  vi.mocked(fetchAccountsNeedingRep).mockResolvedValue([])
+})
 
 afterEach(() => {
   vi.clearAllMocks()
@@ -212,5 +227,100 @@ describe('AccountsManagementView', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Grade history of Alpha Vineyard' }))
 
     expect(await screen.findByText('No grades recorded yet -- the next import records one.')).toBeInTheDocument()
+  })
+
+  describe('who owns an account (S-3.3)', () => {
+    const team: RepInfo[] = [
+      { ...reps[0] },
+      { ...reps[0], id: 2, name: 'Rep B' },
+      { ...reps[0], id: 3, name: 'Former Rep', is_active: false },
+    ]
+
+    function needing(overrides: Partial<AccountNeedingRep>): AccountNeedingRep {
+      return {
+        account_id: 5,
+        account_name: 'Orphaned Store',
+        city: 'Lakeland',
+        rep_id: 3,
+        rep_name: 'Former Rep',
+        suggested_rep_id: 2,
+        suggested_rep_name: 'Rep B',
+        suggestion_reason: 'Visited it 4 times.',
+        ...overrides,
+      }
+    }
+
+    it("changes an account's rep from its row, offering only active reps", async () => {
+      mockedFetchAccounts.mockResolvedValue([account({})])
+      mockedFetchReps.mockResolvedValue(team)
+      vi.mocked(updateAccountRep).mockResolvedValue(account({ rep_id: 2, rep_name: 'Rep B' }))
+      render(<AccountsManagementView />)
+
+      const select = await screen.findByRole('combobox', { name: 'Rep for Alpha Vineyard' })
+      expect(within(select).queryByRole('option', { name: /former rep/i })).not.toBeInTheDocument()
+      await userEvent.selectOptions(select, '2')
+
+      expect(updateAccountRep).toHaveBeenCalledWith(1, 2)
+      await waitFor(() => expect(mockedFetchAccounts).toHaveBeenCalledTimes(2))
+    })
+
+    it('shows a rep who has left as the current owner, but not as a choice', async () => {
+      mockedFetchAccounts.mockResolvedValue([account({ rep_id: 3, rep_name: 'Former Rep' })])
+      mockedFetchReps.mockResolvedValue(team)
+      render(<AccountsManagementView />)
+
+      const select = await screen.findByRole('combobox', { name: 'Rep for Alpha Vineyard' })
+      expect(within(select).getByRole('option', { name: 'Former Rep (left)' })).toBeDisabled()
+      // Nor can a new account be given to them.
+      expect(
+        within(screen.getByRole('combobox', { name: 'Rep for the new account' })).queryByRole('option', {
+          name: 'Former Rep',
+        }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('lists accounts whose rep has left with a suggested owner, and assigns them', async () => {
+      mockedFetchAccounts.mockResolvedValue([account({ id: 5, name: 'Orphaned Store', rep_id: 3, rep_name: 'Former Rep' })])
+      mockedFetchReps.mockResolvedValue(team)
+      vi.mocked(fetchAccountsNeedingRep).mockResolvedValue([
+        needing({}),
+        needing({
+          account_id: 6,
+          account_name: 'No Clues Store',
+          suggested_rep_id: null,
+          suggested_rep_name: null,
+          suggestion_reason: null,
+        }),
+      ])
+      vi.mocked(reassignAccounts).mockResolvedValue([])
+      render(<AccountsManagementView />)
+
+      const panel = await screen.findByRole('region', { name: /2 active accounts belong to a rep who has left/i })
+      await userEvent.click(within(panel).getByRole('button', { name: 'Assign reps' }))
+      expect(within(panel).getByText('Visited it 4 times.')).toBeInTheDocument()
+      expect(within(panel).getByText('No suggestion -- pick a rep.')).toBeInTheDocument()
+      expect(within(panel).getByRole('combobox', { name: 'New rep for Orphaned Store' })).toHaveValue('2')
+      expect(within(panel).getByRole('button', { name: 'Assign No Clues Store' })).toBeDisabled()
+      await expectNoA11yViolations()
+
+      await userEvent.click(within(panel).getByRole('button', { name: 'Assign Orphaned Store' }))
+      expect(reassignAccounts).toHaveBeenLastCalledWith([{ account_id: 5, rep_id: 2 }])
+
+      await userEvent.selectOptions(within(panel).getByRole('combobox', { name: 'New rep for No Clues Store' }), '1')
+      await userEvent.click(within(panel).getByRole('button', { name: 'Assign all selected (2)' }))
+      expect(reassignAccounts).toHaveBeenLastCalledWith([
+        { account_id: 5, rep_id: 2 },
+        { account_id: 6, rep_id: 1 },
+      ])
+    })
+
+    it('shows no panel when every active account has an active rep', async () => {
+      mockedFetchAccounts.mockResolvedValue([account({})])
+      mockedFetchReps.mockResolvedValue(team)
+      render(<AccountsManagementView />)
+
+      await screen.findByRole('combobox', { name: 'Rep for Alpha Vineyard' })
+      expect(screen.queryByRole('region', { name: /belong to a rep who has left/i })).not.toBeInTheDocument()
+    })
   })
 })

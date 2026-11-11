@@ -71,7 +71,11 @@ After that, use the app:
 3. On each day, **Copy for rep** and send it by text or email. Reps tap the
    Google Maps link; they never log in.
 4. Before planning, mark any rep's days off on the **Reps** tab, and keep
-   stores' delivery hours current on **Manage Accounts**.
+   stores' delivery hours current on **Manage Accounts**. When a rep leaves,
+   mark them as left on **Reps**, then give their accounts new reps on
+   **Manage Accounts** (each is listed with a suggested rep). An account's
+   rep can be changed there at any time; reset a week's plan to route it
+   under the new rep.
 5. After the next import, **How the week went** on the Routes tab shows each
    rep's visited and skipped stops; skipped ones lead next week's list.
 
@@ -133,3 +137,4 @@ else needs changing. `GET /api/policy` shows the values in force.
 | An import is refused as already imported | That exact file was imported before |
 | A stop is flagged on the Routes tab | An edit put it on the store's closed day, past its hours, or on a rep's day off; move it or reset the week |
 | "relation does not exist" errors | The schema is behind: `python -m alembic upgrade head` |
+| An account is listed as "Rep inactive" | Its rep has left: assign a new rep on Manage Accounts, then reset the week |

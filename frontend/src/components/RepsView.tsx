@@ -137,6 +137,12 @@ function RepRow({ rep, onChange }: { rep: RepInfo; onChange: () => void }) {
         <span className={`badge ${rep.is_active ? 'badge-increase_frequency' : 'badge-review'}`}>
           {rep.is_active ? 'Active' : 'Left'}
         </span>
+        {!rep.is_active && (rep.active_accounts ?? 0) > 0 && (
+          <div className="dashboard-hint rep-needs-reassign">
+            {rep.active_accounts} {rep.active_accounts === 1 ? 'account needs' : 'accounts need'} a new rep -- assign
+            them on Manage Accounts.
+          </div>
+        )}
       </td>
       <td className="account-actions-cell">
         <div className="account-actions">
