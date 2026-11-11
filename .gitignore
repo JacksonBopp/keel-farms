@@ -12,6 +12,9 @@ __pycache__/
 *.pyc
 .coverage
 
+# Database backups hold real customer data (app/db/backup.py)
+backend/backups/
+
 # Local SQLite dev database (used when Postgres/Docker isn't available)
 *.db
 

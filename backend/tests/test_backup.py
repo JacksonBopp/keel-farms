@@ -1,0 +1,92 @@
+"""S-N3.3 Backup and Recovery: a backup restored into a clean database
+gives back every row, and old backups are pruned (TC-N3.3.1)."""
+
+import gzip
+import json
+import os
+import time
+
+import pytest
+from sqlalchemy import create_engine
+
+from app.db import backup, seed
+
+
+def _sqlite(path):
+    return create_engine(f"sqlite:///{path}", connect_args={"autocommit": False})
+
+
+@pytest.fixture()
+def demo(monkeypatch, tmp_path):
+    """The synthetic demo database, as the source of a backup."""
+    engine = _sqlite(tmp_path / "source.db")
+    monkeypatch.setattr(seed, "engine", engine)
+    seed.seed()
+    monkeypatch.setattr(backup, "engine", engine)
+    return engine
+
+
+def test_a_backup_restores_every_row_into_a_clean_database(demo, monkeypatch, tmp_path):
+    path = backup.backup(tmp_path / "backups")
+    with demo.connect() as connection:
+        before = backup.dump(connection)["tables"]
+
+    clean = _sqlite(tmp_path / "restored.db")
+    monkeypatch.setattr(backup, "engine", clean)
+    started = time.perf_counter()
+    counts = backup.restore(path)
+    elapsed = time.perf_counter() - started
+
+    with clean.connect() as connection:
+        after = backup.dump(connection)["tables"]
+    assert after == before  # every table, every row, every value
+    assert counts["accounts"] == seed.TOTAL_ACCOUNTS and counts["visits"] > 1000
+    assert elapsed < 4 * 60 * 60  # AC-N3.3.1; in practice a second or two
+
+
+def test_restoring_replaces_what_is_there(demo, tmp_path):
+    path = backup.backup(tmp_path / "backups")
+    seed.seed()  # the same database, reseeded after the backup
+    counts = backup.restore(path)
+    with demo.connect() as connection:
+        assert len(backup.dump(connection)["tables"]["accounts"]) == counts["accounts"]
+
+
+def test_only_the_newest_backups_are_kept(demo, tmp_path):
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    for day in range(1, 6):
+        old = folder / f"keel-farms-202611{day:02d}-000000.json.gz"
+        old.write_bytes(b"")
+        os.utime(old, (0, 0))
+
+    newest = backup.backup(folder, keep=3)
+
+    kept = sorted(p.name for p in folder.iterdir())
+    assert len(kept) == 3 and newest.name in kept
+    assert "keel-farms-20261101-000000.json.gz" not in kept
+
+
+def test_a_backup_from_another_schema_or_format_is_refused(demo, tmp_path):
+    path = backup.backup(tmp_path / "backups")
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        data = json.load(f)
+
+    with demo.begin() as connection, pytest.raises(ValueError, match="schema"):
+        backup.load(connection, {**data, "revision": "9999"})
+
+    wrong = tmp_path / "wrong.json.gz"
+    with gzip.open(wrong, "wt", encoding="utf-8") as f:
+        json.dump({**data, "format": 99}, f)
+    with pytest.raises(ValueError, match="not a backup"):
+        backup.restore(wrong)
+
+
+def test_the_command_line_writes_and_restores(demo, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(backup, "BACKUP_DIR", tmp_path / "backups")
+    backup.main([])
+    (path,) = (tmp_path / "backups").iterdir()
+    backup.main(["restore", str(path)])
+
+    out = capsys.readouterr().out
+    assert "Backed up to" in out and "Restored" in out
