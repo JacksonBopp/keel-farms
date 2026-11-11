@@ -1,8 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchAccountRecommendations, updateAccountOverride } from '../api'
-import type { AccountRecommendation } from '../types'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchAccountRecommendations, fetchPolicy, updateAccountOverride } from '../api'
+import type { AccountRecommendation, Policy } from '../types'
 import { Dashboard } from './Dashboard'
 import { expectNoA11yViolations } from '../test/axe'
 
@@ -43,6 +43,10 @@ function row(overrides: Partial<AccountRecommendation>): AccountRecommendation {
   }
 }
 
+beforeEach(() => {
+  vi.mocked(fetchPolicy).mockResolvedValue({ target_sale_per_stop: 120 } as Policy)
+})
+
 afterEach(() => {
   vi.clearAllMocks()
 })
@@ -54,6 +58,22 @@ describe('Dashboard', () => {
     expect(screen.getByText(/loading recommendations/i)).toBeInTheDocument()
     expect(await screen.findByText('Alpha Vineyard')).toBeInTheDocument()
     await expectNoA11yViolations()
+  })
+
+  it('shows the $/stop target the backend policy sets, and no number until it loads', async () => {
+    mockedFetch.mockResolvedValue([row({})])
+    vi.mocked(fetchPolicy).mockResolvedValue({ target_sale_per_stop: 150 } as Policy)
+    render(<Dashboard />)
+    expect(await screen.findByText('Avg $ / Stop (target $150)')).toBeInTheDocument()
+    expect(screen.queryByText(/target \$120/)).not.toBeInTheDocument()
+  })
+
+  it('still shows the cards when the policy cannot be loaded', async () => {
+    mockedFetch.mockResolvedValue([row({})])
+    vi.mocked(fetchPolicy).mockRejectedValue(new Error('Failed to load policy (500)'))
+    render(<Dashboard />)
+    await screen.findByText('Alpha Vineyard')
+    expect(screen.getByText('Avg $ / Stop', { selector: '.card-label' })).toBeInTheDocument()
   })
 
   it('shows an error message when the fetch fails', async () => {

@@ -41,12 +41,13 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON, HOME_BASE_RADIUS_MILES
+from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db import import_route_snapshot
 from app.db.base import Base
 from app.db.models import AccountType, DataSource, DataSourceKind, Prospect
 from app.services.distance import haversine_miles
 from app.services.geocoding import geocode_address
+from app.services.policy import ROUTING_POLICY
 
 FLORIDA_ABT_URL = "https://www2.myfloridalicense.com/sto/file_download/extracts/bd4006lic.csv"
 FLORIDA_ABT_TIMEOUT_SECONDS = 30.0
@@ -56,7 +57,8 @@ FLORIDA_ABT_TIMEOUT_SECONDS = 30.0
 # county within (or overlapping) the sponsor's ~50mi radius of Plant City,
 # used as a coarse pre-filter so the importer doesn't geocode all ~50k
 # statewide rows -- only ones in a plausible county even get considered.
-# The real 50mi cut still happens by haversine distance after geocoding.
+# The real cut (prospect_radius_miles in routing_policy.json, 50mi) still
+# happens by haversine distance after geocoding.
 FLORIDA_ABT_NEARBY_COUNTY_CODES = {
     "39",  # Hillsborough (Plant City, Tampa)
     "63",  # Polk (Lakeland, Winter Haven)
@@ -264,7 +266,7 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
             continue
         lat, lon = coords
 
-        if haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, lat, lon) > HOME_BASE_RADIUS_MILES:
+        if haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, lat, lon) > ROUTING_POLICY.prospect_radius_miles:
             continue
 
         db.add(

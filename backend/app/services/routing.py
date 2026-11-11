@@ -48,18 +48,20 @@ from app.services.distance import (
 )
 from app.services.grading import POLICY as GRADING_POLICY
 from app.services.grading import AccountGrade, grade_all_accounts, resolve_visit_interval_days
+from app.services.policy import ROUTING_POLICY
 from app.services.recommendation import recommend_daily_assignments
 from app.services.rep_schedule import DEFAULT_SCHEDULE, WEEKDAY_NAMES, RepSchedule, rep_schedules
 from app.services.reps import days_off_by_rep
 
+# Both values are set in routing_policy.json (S-N6.3).
 # Real Mobisoft history: reps regularly run day trips out to ~75 miles
 # (Sarasota, Venice, Sebring), but every account beyond ~80 miles
 # (Jacksonville, Gainesville, Tallahassee, Estero...) was visited only once
 # or twice -- a one-off trip or a phoned-in order, not a standing route.
-SERVICE_RADIUS_MILES = 80.0
+SERVICE_RADIUS_MILES = ROUTING_POLICY.service_radius_miles
 # A Sarasota day trip is ~130 straight-line miles round trip; past ~160
 # a day's stops are in different parts of the state and should be split.
-MAX_DAY_LOOP_MILES = 160.0
+MAX_DAY_LOOP_MILES = ROUTING_POLICY.max_day_loop_miles
 
 
 def _bearing_from_home(stop: dict) -> float:

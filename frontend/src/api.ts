@@ -17,6 +17,7 @@ import type {
   OnTheWayProspect,
   PlanReview,
   PlanWeek,
+  Policy,
   Prospect,
   RepInfo,
   RepPerformance,
@@ -49,6 +50,14 @@ export async function fetchAccountRecommendations(
   const res = await fetch(url)
   if (!res.ok) {
     throw new Error(`Failed to load recommendations (${res.status})`)
+  }
+  return res.json()
+}
+
+export async function fetchPolicy(): Promise<Policy> {
+  const res = await fetch(`${API_BASE_URL}/api/policy`)
+  if (!res.ok) {
+    throw new Error(`Failed to load policy (${res.status})`)
   }
   return res.json()
 }

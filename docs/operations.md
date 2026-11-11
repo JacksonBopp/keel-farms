@@ -104,7 +104,19 @@ and keeps the data. **Take a backup first.**
 A database made before migrations existed (Nov 2026) needs
 `python -m alembic stamp 0001` once, then `upgrade head`.
 
-## 6. When something looks wrong
+## 6. Changing a business rule (S-N6.3)
+
+Every business threshold lives in one of three files in
+`backend/app/services/`. Edit the value there and restart the backend; nothing
+else needs changing. `GET /api/policy` shows the values in force.
+
+| File | Holds |
+|---|---|
+| `grading_policy.json` | Grade window and cutoffs, visit interval per grade (A 7, B 14, C 30 days), new-account period and intervals, Drop rule, watch margin |
+| `routing_policy.json` | Service radius (80 mi), daily loop limit (160 mi), day start, average speed, minutes per stop, default rep week and stops per day, schedule look-back, prospect radius (50 mi) and the "near an A/B account" distance (5 mi) |
+| `recommendation_policy.json` | $/stop target ($120), "well above target" multiple, status look-back, zero-sale share that flags review, minimum visits for on-demand, Rep Performance look-back |
+
+## 7. When something looks wrong
 
 | Symptom | Likely cause |
 |---|---|

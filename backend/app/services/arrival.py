@@ -6,17 +6,19 @@ AVERAGE_SPEED_MPH, and each stop MINUTES_AT_STOP. A rep who reaches a store
 before it starts receiving waits; one who would reach it after it stops
 receiving can't make that stop -- route generation moves it instead
 (routing._respect_restrictions). Estimates for planning, not a schedule:
-the constants are single named values (S-N6.3), to tune against how the
-reps actually drive.
+the three values are set in routing_policy.json (S-N6.3), to tune against
+how the reps actually drive.
 
 Times are minutes since midnight throughout.
 """
 
 from datetime import date, time
 
-DAY_START = time(8, 0)
-AVERAGE_SPEED_MPH = 35.0
-MINUTES_AT_STOP = 20
+from app.services.policy import ROUTING_POLICY
+
+DAY_START = ROUTING_POLICY.day_start
+AVERAGE_SPEED_MPH = ROUTING_POLICY.average_speed_mph
+MINUTES_AT_STOP = ROUTING_POLICY.minutes_at_stop
 
 
 def _minutes(value: time) -> int:

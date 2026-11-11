@@ -17,7 +17,7 @@ from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON, HOME_BASE_RADIUS_MILES
+from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db import migrations
 from app.db.base import Base, engine
 from app.db.models import Account, AccountType, Prospect, Rep, RepRole, Visit
@@ -26,7 +26,9 @@ random.seed(42)
 
 CENTER_LAT = HOME_BASE_LAT
 CENTER_LON = HOME_BASE_LON
-RADIUS_MILES = HOME_BASE_RADIUS_MILES
+# Where the synthetic accounts are placed -- sample data, not a business
+# rule (the prospect and service radii are in routing_policy.json).
+RADIUS_MILES = 50
 
 CITIES_BY_DISTANCE = [
     ("Plant City", 0),
