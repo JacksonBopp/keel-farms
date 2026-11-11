@@ -798,6 +798,19 @@ describe('WeekPlanView', () => {
       await expectNoA11yViolations()
     })
 
+    it("shows the day's round trip, and flags a day an edit made longer than the daily limit (S-3.6)", async () => {
+      const routes = { 'Rep A': [stop({})] }
+      await renderPlanFirst({
+        routes,
+        days_by_rep: daysFrom(routes, { loop_miles: 182.4, day_limit_miles: 160, over_day_limit: true }),
+      })
+
+      // In the day's header, and in the badge.
+      expect(screen.getAllByText(/\(182.4 mi round trip\)/)).toHaveLength(2)
+      expect(screen.getByText('Over 160 mi (182.4 mi round trip): move a stop or reset')).toBeInTheDocument()
+      await expectNoA11yViolations()
+    })
+
     it('shows no overrun flag on a day that ends in time', async () => {
       const routes = { 'Rep A': [stop({})] }
       await renderPlanFirst({
@@ -807,6 +820,7 @@ describe('WeekPlanView', () => {
 
       expect(screen.getByText(/8:00 am - back about 11:20 am/)).toBeInTheDocument()
       expect(screen.queryByText(/Runs past/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/^Over \d+ mi/)).not.toBeInTheDocument()
     })
 
     it("shows each stop's planned arrival, and flags one an edit put outside its store's hours (S-3.11)", async () => {

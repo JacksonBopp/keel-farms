@@ -56,6 +56,7 @@ from app.services.routing import (
     SERVICE_RADIUS_MILES,
     UNSCHEDULED_LABELS,
     _nearest_neighbor_order,
+    _road_back_miles,
     day_hours_summary,
     day_label,
     due_stops_by_account,
@@ -300,7 +301,18 @@ def _day_summary(
         # The rep's hours that day, when they're back at Keel Farms, and
         # whether that is after their end time (S-3.5) -- only an edit can
         # make it so (routing.day_hours_summary).
-        **(hours or {"start": None, "end": None, "back_at": None, "runs_past_end": False}),
+        **(
+            hours
+            or {
+                "start": None,
+                "end": None,
+                "back_at": None,
+                "runs_past_end": False,
+                "loop_miles": None,
+                "day_limit_miles": None,
+                "over_day_limit": False,
+            }
+        ),
         "route_geometry": route_geometry,
     }
 
@@ -858,12 +870,11 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                 day_start, day_end = rep_week.hours_for(day_date) if day_date else (DAY_START, DEFAULT_DAY_END)
                 arrival_times = arrivals(restrictions, leg_miles, day_start)
                 last = day_stops[-1].account
-                back = back_at(
-                    restrictions,
-                    leg_miles,
-                    haversine_miles(last.latitude, last.longitude, HOME_BASE_LAT, HOME_BASE_LON),
-                    day_start,
+                # The drive home, measured like the day's other legs.
+                back_miles = _road_back_miles(
+                    [{"latitude": last.latitude, "longitude": last.longitude}], use_osrm, client
                 )
+                back = back_at(restrictions, leg_miles, back_miles, day_start)
                 for position, (stop, miles) in enumerate(zip(day_stops, leg_miles, strict=True), start=1):
                     account = stop.account
                     arrival = arrival_times[position - 1]
@@ -920,7 +931,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                         day_date is None or rep_week.works_on(day_date) or day_date in rep_week.days_off,
                         geometry,
                         day_date is not None and day_date in rep_week.days_off,
-                        hours=day_hours_summary(day_start, day_end, back),
+                        hours=day_hours_summary(day_start, day_end, back, sum(leg_miles) + back_miles),
                     )
                 )
             routes[rep_name] = rep_routes

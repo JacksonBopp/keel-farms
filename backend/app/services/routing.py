@@ -243,25 +243,50 @@ def _back_miles(stops: list[dict]) -> float:
     return haversine_miles(stops[-1]["latitude"], stops[-1]["longitude"], HOME_BASE_LAT, HOME_BASE_LON)
 
 
+def _road_back_miles(
+    stops: list[dict], use_osrm: bool, client: httpx.Client | None, cache: dict | None = None
+) -> float:
+    """Miles from the day's last stop back to Keel Farms, by road when OSRM
+    is available -- measured the same way as the day's other legs. `cache`
+    (last stop's coordinates -> miles) saves asking OSRM twice."""
+    if not stops or not use_osrm:
+        return _back_miles(stops)
+    point = (stops[-1]["latitude"], stops[-1]["longitude"])
+    if cache is not None and point in cache:
+        return cache[point]
+    (miles,) = get_travel_distances_miles_batch(*point, [(HOME_BASE_LAT, HOME_BASE_LON)], client=client)
+    if cache is not None:
+        cache[point] = miles
+    return miles
+
+
 def _late_stop(stops: list[dict], legs: list[float], start: time) -> dict | None:
     """The first stop reached after its store stops receiving, if any."""
     return next((s for s, t in zip(stops, arrivals(stops, legs, start), strict=True) if too_late(s, t)), None)
 
 
-def _past_end(stops: list[dict], legs: list[float], work_day: WorkDay) -> bool:
+def _past_end(stops: list[dict], legs: list[float], work_day: WorkDay, back_miles: float | None = None) -> bool:
     """True when the day gets back to Keel Farms after the rep's end time
-    (S-3.5). The drive home is straight-line, like every planning estimate."""
-    return back_at(stops, legs, _back_miles(stops), work_day.start) > minutes_of(work_day.end)
+    (S-3.5). The drive home is straight-line unless `back_miles` is given."""
+    back = _back_miles(stops) if back_miles is None else back_miles
+    return back_at(stops, legs, back, work_day.start) > minutes_of(work_day.end)
+
+
+def _straight_loop(stops: list[dict]) -> float:
+    """Straight-line miles from Keel Farms through `stops`, in this order, and back."""
+    return sum(_straight_legs(stops)) + _back_miles(stops)
 
 
 def _fits(stops: list[dict], work_day: WorkDay) -> bool:
-    """`stops`, in this order, break no store's restrictions (S-3.11) and
-    are done in the rep's hours that day (S-3.5)."""
+    """`stops`, in this order, break no store's restrictions (S-3.11), are
+    done in the rep's hours that day (S-3.5), and keep the day's loop within
+    MAX_DAY_LOOP_MILES (S-3.6)."""
     legs = _straight_legs(stops)
     return (
         not any(blocked_on(s, work_day.day) for s in stops)
         and _late_stop(stops, legs, work_day.start) is None
         and not _past_end(stops, legs, work_day)
+        and sum(legs) + _back_miles(stops) <= MAX_DAY_LOOP_MILES
     )
 
 
@@ -269,6 +294,19 @@ def _priority_key(stop: dict) -> tuple:
     """Higher = less important: the first stop to give up when a rep's day
     or week is full."""
     return (_PRIORITY.get(stop["grade"], 3), stop["due_date"])
+
+
+def _farthest_of_the_least_important(stops: list[dict]) -> dict:
+    """The stop to take out of a day that is too long (S-3.6): of the stops
+    in the day's lowest grade group, the one whose removal saves the most
+    miles -- usually the far outlier -- so higher grades stay put (S-3.7)."""
+    lowest = max(_PRIORITY.get(s["grade"], 3) for s in stops)
+    loop = _straight_loop(stops)
+
+    def saved(stop: dict) -> float:
+        return loop - _straight_loop([s for s in stops if s is not stop])
+
+    return max((s for s in stops if _PRIORITY.get(s["grade"], 3) == lowest), key=lambda s: (saved(s), s["due_date"]))
 
 
 def _remeasure(stops: list[dict], use_osrm: bool, client: httpx.Client | None) -> None:
@@ -291,6 +329,48 @@ def _mark_unscheduled(stop: dict, reason: UnscheduledReason, detail: str) -> Non
 
 
 NOT_ENOUGH_HOURS = "Not enough hours in the rep's week: no day this week can fit it before their end time."
+TOO_FAR_FOR_A_DAY = (
+    f"No day this week can fit it within the {MAX_DAY_LOOP_MILES:.0f}-mile daily limit, "
+    "with the rep's other stops that day."
+)
+BUMPED = "A higher-priority account took its place: the rep's week has no other room for it."
+
+
+def _best_place(stop: dict, days: list[tuple[WorkDay, list[dict]]], stops_per_day: int) -> tuple[float, int, int] | None:
+    """(extra miles, day index, position) of the cheapest place `stop` fits."""
+    best: tuple[float, int, int] | None = None
+    for i, (work_day, stops) in enumerate(days):
+        if len(stops) >= stops_per_day or blocked_on(stop, work_day.day):
+            continue
+        base = sum(_straight_legs(stops))
+        for position in range(len(stops) + 1):
+            trial = [*stops[:position], stop, *stops[position:]]
+            if _fits(trial, work_day):
+                extra = sum(_straight_legs(trial)) - base
+                if best is None or extra < best[0]:
+                    best = (extra, i, position)
+    return best
+
+
+def _best_swap(stop: dict, days: list[tuple[WorkDay, list[dict]]]) -> tuple[float, int, dict, int] | None:
+    """Where `stop` can take the place of a lower-priority stop (S-3.7):
+    (extra miles, day index, the stop it replaces, position) -- the cheapest."""
+    best: tuple[float, int, dict, int] | None = None
+    for i, (work_day, stops) in enumerate(days):
+        if blocked_on(stop, work_day.day):
+            continue
+        for other in stops:
+            if _priority_key(other) <= _priority_key(stop):
+                continue
+            rest = [s for s in stops if s is not other]
+            base = sum(_straight_legs(stops))
+            for position in range(len(rest) + 1):
+                trial = [*rest[:position], stop, *rest[position:]]
+                if _fits(trial, work_day):
+                    extra = sum(_straight_legs(trial)) - base
+                    if best is None or extra < best[0]:
+                        best = (extra, i, other, position)
+    return best
 
 
 def _fit_days(
@@ -298,18 +378,25 @@ def _fit_days(
     stops_per_day: int,
     use_osrm: bool,
     client: httpx.Client | None,
+    back_cache: dict | None = None,
 ) -> list[dict]:
     """No stop on its account's blocked weekday or outside its receiving
-    hours (S-3.11), and every day back at Keel Farms by the rep's end time
-    (S-3.5). Stops that break a rule are taken out of their day -- from a
-    day that runs late, its lowest-priority stops -- then each is put back
-    where it fits for the fewest extra miles: any of the rep's days, any
-    position, as long as that day still breaks no rule and stays within its
-    stop count. The tightest receiving windows are placed first, then the
-    most important stops. A stop that fits nowhere is returned, with the
-    reason, to be listed instead of scheduled. `days` is changed in place."""
+    hours (S-3.11), every day back at Keel Farms by the rep's end time
+    (S-3.5), and no day's loop over MAX_DAY_LOOP_MILES (S-3.6).
+
+    Stops that break a rule are taken out of their day -- from a day that
+    is too long, the farthest of its least important stops; from one that
+    runs late, its lowest-priority stops -- then each is put back where it
+    fits for the fewest extra miles: any of the rep's days, any position, as
+    long as that day still breaks no rule and stays within its stop count.
+    The tightest receiving windows are placed first, then the most important
+    stops. One that fits nowhere takes the place of a lower-priority stop if
+    it fits there instead (that stop is then placed elsewhere or listed), so
+    nothing listed outranks a scheduled stop where swapping can help (S-3.7).
+    A stop that fits nowhere is returned, with the reason, to be listed
+    instead of scheduled. `days` is changed in place."""
     pending: list[dict] = []
-    out_of_hours: set[int] = set()  # id() of stops taken out because their day ran late
+    why: dict[int, str] = {}  # id() of a removed stop -> "hours" or "distance"
     changed: set[int] = set()
     for i, (work_day, stops) in enumerate(days):
         for stop in [s for s in stops if blocked_on(s, work_day.day)]:
@@ -322,44 +409,65 @@ def _fit_days(
             stops.remove(late)
             pending.append(late)
             changed.add(i)
+        while stops and _straight_loop(stops) > MAX_DAY_LOOP_MILES:
+            far = _farthest_of_the_least_important(stops)
+            stops.remove(far)
+            pending.append(far)
+            why[id(far)] = "distance"
+            changed.add(i)
         while stops and _past_end(stops, _straight_legs(stops), work_day):
             least = max(stops, key=_priority_key)
             stops.remove(least)
             pending.append(least)
-            out_of_hours.add(id(least))
+            why[id(least)] = "hours"
             changed.add(i)
 
     def tightness(stop: dict) -> int:
         window = receiving_window(stop)
         return window[1] - window[0] if window else 24 * 60
 
-    unplaced = []
+    def list_it(stop: dict) -> None:
+        if why.get(id(stop)) == "hours":
+            stop["reason"] = f"Not scheduled: not enough hours in the rep's week. {stop['reason']}"
+            _mark_unscheduled(stop, UnscheduledReason.OVER_CAPACITY, NOT_ENOUGH_HOURS)
+        elif why.get(id(stop)) == "distance":
+            stop["reason"] = f"Not scheduled: too far to fit in a day this week. {stop['reason']}"
+            _mark_unscheduled(stop, UnscheduledReason.OVER_CAPACITY, TOO_FAR_FOR_A_DAY)
+        elif why.get(id(stop)) == "bumped":
+            stop["reason"] = f"Not scheduled: a higher-priority account took its place. {stop['reason']}"
+            _mark_unscheduled(stop, UnscheduledReason.OVER_CAPACITY, BUMPED)
+        else:
+            window = window_label(stop)
+            reason = f"receives only {window}" if window else "blocked on every day the rep works"
+            stop["reason"] = f"Not scheduled: {reason} and no day this week fits. {stop['reason']}"
+            _mark_unscheduled(stop, UnscheduledReason.DELIVERY_RESTRICTIONS, f"It {reason}, and no day this week fits.")
+        unplaced.append(stop)
+
+    unplaced: list[dict] = []
     for stop in sorted(pending, key=lambda s: (tightness(s), _priority_key(s))):
-        best: tuple[float, int, int] | None = None
-        for i, (work_day, stops) in enumerate(days):
-            if len(stops) >= stops_per_day or blocked_on(stop, work_day.day):
-                continue
-            base = sum(_straight_legs(stops))
-            for position in range(len(stops) + 1):
-                trial = [*stops[:position], stop, *stops[position:]]
-                if _fits(trial, work_day):
-                    extra = sum(_straight_legs(trial)) - base
-                    if best is None or extra < best[0]:
-                        best = (extra, i, position)
-        if best is None:
-            if id(stop) in out_of_hours:
-                stop["reason"] = f"Not scheduled: not enough hours in the rep's week. {stop['reason']}"
-                _mark_unscheduled(stop, UnscheduledReason.OVER_CAPACITY, NOT_ENOUGH_HOURS)
-            else:
-                window = window_label(stop)
-                why = f"receives only {window}" if window else "blocked on every day the rep works"
-                stop["reason"] = f"Not scheduled: {why} and no day this week fits. {stop['reason']}"
-                _mark_unscheduled(stop, UnscheduledReason.DELIVERY_RESTRICTIONS, f"It {why}, and no day this week fits.")
-            unplaced.append(stop)
+        place = _best_place(stop, days, stops_per_day)
+        if place is not None:
+            _, i, position = place
+            days[i][1].insert(position, stop)
+            changed.add(i)
             continue
-        _, i, position = best
+        swap = _best_swap(stop, days)
+        if swap is None:
+            list_it(stop)
+            continue
+        _, i, bumped, position = swap
+        days[i][1].remove(bumped)
         days[i][1].insert(position, stop)
         changed.add(i)
+        # The stop it replaced gets one try at any other room; no chain of swaps.
+        place = _best_place(bumped, days, stops_per_day)
+        if place is None:
+            why[id(bumped)] = "bumped"
+            list_it(bumped)
+        else:
+            _, j, position = place
+            days[j][1].insert(position, bumped)
+            changed.add(j)
 
     for i in changed:
         _remeasure(days[i][1], use_osrm, client)
@@ -376,7 +484,19 @@ def _fit_days(
             )
             unplaced.append(late)
             _remeasure(stops, use_osrm, client)
-        while stops and _past_end(stops, _legs(stops), work_day):
+        while stops and (loop := sum(_legs(stops)) + _road_back_miles(stops, use_osrm, client, back_cache)) > MAX_DAY_LOOP_MILES:
+            far = _farthest_of_the_least_important(stops)
+            stops.remove(far)
+            far["reason"] = f"Not scheduled: too far to fit in a day this week. {far['reason']}"
+            _mark_unscheduled(
+                far,
+                UnscheduledReason.OVER_CAPACITY,
+                f"By road, {day_label(work_day.day)} would be {loop:.0f} miles, over the "
+                f"{MAX_DAY_LOOP_MILES:.0f}-mile daily limit.",
+            )
+            unplaced.append(far)
+            _remeasure(stops, use_osrm, client)
+        while stops and _past_end(stops, _legs(stops), work_day, _road_back_miles(stops, use_osrm, client, back_cache)):
             least = max(stops, key=_priority_key)
             stops.remove(least)
             least["reason"] = f"Not scheduled: not enough hours in the rep's week. {least['reason']}"
@@ -431,7 +551,8 @@ def _build_rep_route(
     used = {work_day.day for work_day, _ in days}
     days += [(w, []) for w in work_days if w.day not in used]
     days.sort(key=lambda day: day[0].day)
-    overflow += _fit_days(days, week.stops_per_day, use_osrm, client)
+    back_cache: dict = {}
+    overflow += _fit_days(days, week.stops_per_day, use_osrm, client, back_cache)
 
     ordered: list[dict] = []
     day_hours: dict[str, dict] = {}
@@ -443,8 +564,12 @@ def _build_rep_route(
             stop["day_date"] = work_day.day.isoformat()
             stop["day_label"] = day_label(work_day.day)
             stop["arrival_time"] = clock_label(arrival)
+        back_miles = _road_back_miles(day_ordered, use_osrm, client, back_cache)
         day_hours[work_day.day.isoformat()] = day_hours_summary(
-            work_day.start, work_day.end, back_at(day_ordered, legs, _back_miles(day_ordered), work_day.start)
+            work_day.start,
+            work_day.end,
+            back_at(day_ordered, legs, back_miles, work_day.start),
+            sum(legs) + back_miles,
         )
         ordered.extend(day_ordered)
         waypoints += [(s["latitude"], s["longitude"]) for s in day_ordered] + [(HOME_BASE_LAT, HOME_BASE_LON)]
@@ -474,14 +599,19 @@ def _build_rep_route(
     }
 
 
-def day_hours_summary(start: time, end: time, back: int) -> dict:
-    """A day's hours and when the rep gets back to Keel Farms, as the Routes
-    page shows them; `runs_past_end` only after a manager's edit."""
+def day_hours_summary(start: time, end: time, back: int, loop_miles: float) -> dict:
+    """A day's hours, when the rep gets back to Keel Farms and the whole
+    loop's miles, as the Routes page shows them. `runs_past_end` and
+    `over_day_limit` are only ever set after a manager's edit."""
     return {
         "start": clock_label(minutes_of(start)),
         "end": clock_label(minutes_of(end)),
         "back_at": clock_label(back),
         "runs_past_end": back > minutes_of(end),
+        # Keel Farms and back (S-3.6).
+        "loop_miles": round(loop_miles, 1),
+        "day_limit_miles": MAX_DAY_LOOP_MILES,
+        "over_day_limit": loop_miles > MAX_DAY_LOOP_MILES,
     }
 
 

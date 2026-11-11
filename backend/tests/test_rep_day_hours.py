@@ -93,12 +93,8 @@ def test_arrivals_start_at_the_reps_own_start_time(db_session):
     route = plan_week(db_session, as_of=MONDAY, planning_days=6)["routes"]["Dana"]
 
     assert route["stops"][0]["arrival_time"] == "10:09 am"
-    assert route["day_hours"][MONDAY.isoformat()] | {"back_at": None} == {
-        "start": "10:00 am",
-        "end": "5:00 pm",
-        "back_at": None,
-        "runs_past_end": False,
-    }
+    hours = route["day_hours"][MONDAY.isoformat()]
+    assert (hours["start"], hours["end"], hours["runs_past_end"]) == ("10:00 am", "5:00 pm", False)
 
 
 def test_a_short_day_sends_its_lowest_priority_stops_to_another_day(db_session):

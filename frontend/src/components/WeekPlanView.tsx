@@ -928,7 +928,8 @@ export function WeekPlanView() {
                       {day.day_date === todayIso && <span className="route-day-today">Today</span>}
                     </span>
                     <span className="route-day-totals">
-                      {day.stops} {day.stops === 1 ? 'stop' : 'stops'} · {day.miles} mi · est. {formatMoney(day.est_revenue)}
+                      {day.stops} {day.stops === 1 ? 'stop' : 'stops'} · {day.miles} mi
+                      {day.loop_miles != null && ` (${day.loop_miles} mi round trip)`} · est. {formatMoney(day.est_revenue)}
                       {day.start && day.back_at && ` · ${day.start} - back about ${day.back_at}`}
                     </span>
                   </h3>
@@ -943,7 +944,11 @@ export function WeekPlanView() {
                   {prospectsByDay && day.day_date && (
                     <DayProspects prospects={prospectsByDay[dayKey(repName, day.day_date)] ?? []} stops={stops} />
                   )}
-                  {(day.stops > day.usual_max_stops || !day.is_usual_work_day || day.rep_day_off || day.runs_past_end) && (
+                  {(day.stops > day.usual_max_stops ||
+                    !day.is_usual_work_day ||
+                    day.rep_day_off ||
+                    day.runs_past_end ||
+                    day.over_day_limit) && (
                     <div className="plan-stop-badges route-day-flags">
                       {day.stops > day.usual_max_stops && (
                         <span className="plan-badge plan-badge-warn">
@@ -955,6 +960,11 @@ export function WeekPlanView() {
                       )}
                       {day.rep_day_off && (
                         <span className="plan-badge plan-badge-warn">Rep marked unavailable: move these stops or reset</span>
+                      )}
+                      {day.over_day_limit && (
+                        <span className="plan-badge plan-badge-warn">
+                          Over {day.day_limit_miles} mi ({day.loop_miles} mi round trip): move a stop or reset
+                        </span>
                       )}
                       {day.runs_past_end && (
                         <span className="plan-badge plan-badge-warn">

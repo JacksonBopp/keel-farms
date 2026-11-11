@@ -78,8 +78,10 @@ After that, use the app:
    saved plan follows on **Reset to suggested**. Anything left unset is
    estimated from check-ins and labelled "estimated". Each day starts at
    the rep's start time and must be back at Keel Farms by their end time.
-   Each day's header shows when they're back; stops no day has time for
-   are listed as Over Capacity. Keep
+   No day's loop from Keel Farms and back is over 160 miles
+   (`max_day_loop_miles`). Each day's header shows when the rep is back and
+   the round-trip miles; stops no day has time or miles for are listed as
+   Over Capacity. Keep
    stores' delivery hours current on **Manage Accounts**. When a rep leaves,
    mark them as left on **Reps**, then give their accounts new reps on
    **Manage Accounts** (each is listed with a suggested rep). An account's
@@ -134,7 +136,7 @@ else needs changing. `GET /api/policy` shows the values in force.
 | File | Holds |
 |---|---|
 | `grading_policy.json` | Grade window and cutoffs, visit interval per grade (A 7, B 14, C 30 days), new-account period and intervals, Drop rule, watch margin |
-| `routing_policy.json` | Service radius (80 mi), daily loop limit (160 mi), most extra miles for a cover suggestion (30), day start, average speed, minutes per stop, default rep week and stops per day, schedule look-back, prospect radius (50 mi) and the "near an A/B account" distance (5 mi) |
+| `routing_policy.json` | Service radius (80 mi), daily loop limit (160 mi), most extra miles for a cover suggestion (30), day start and default end (08:00, 17:00), average speed, minutes per stop, default rep week and stops per day, schedule look-back, prospect radius (50 mi) and the "near an A/B account" distance (5 mi) |
 | `recommendation_policy.json` | $/stop target ($120), "well above target" multiple, status look-back, zero-sale share that flags review, minimum visits for on-demand, Rep Performance look-back |
 
 ## 7. When something looks wrong
