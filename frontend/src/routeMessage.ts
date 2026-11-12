@@ -6,14 +6,14 @@
  */
 
 // Same home base as MapView/RouteMap (backend/app/core/constants.py).
-const HOME_BASE: LatLon = [28.0289229, -82.1561432]
+export const HOME_BASE: LatLon = [28.0289229, -82.1561432]
 
 // Google Maps URLs allow 9 waypoints between origin and destination
 // (3 in a phone's web browser; the Maps app takes 9), so one link covers
 // at most 10 legs of the drive.
 export const MAX_LEGS_PER_LINK = 10
 
-type LatLon = [number, number]
+export type LatLon = [number, number]
 
 export type MessageStop = {
   account_name: string
@@ -42,6 +42,18 @@ function point([lat, lon]: LatLon): string {
   return `${lat.toFixed(6)},${lon.toFixed(6)}`
 }
 
+// The same link, as short as Google still reads it: 5 decimals (about a
+// metre) and commas left as they are. Printed as a QR code on the route
+// sheets, where a shorter link makes a coarser, easier-to-scan code.
+function compactDirectionsUrl(points: LatLon[]): string {
+  const at = ([lat, lon]: LatLon) => `${lat.toFixed(5)},${lon.toFixed(5)}`
+  const waypoints = points.slice(1, -1)
+  return (
+    `https://www.google.com/maps/dir/?api=1&origin=${at(points[0])}&destination=${at(points[points.length - 1])}` +
+    `&travelmode=driving${waypoints.length > 0 ? `&waypoints=${waypoints.map(at).join('%7C')}` : ''}`
+  )
+}
+
 function directionsUrl(points: LatLon[]): string {
   const params = new URLSearchParams({
     api: '1',
@@ -58,7 +70,8 @@ function directionsUrl(points: LatLon[]): string {
  * links as Google allows, with the legs shared evenly between them. Each
  * part starts where the previous one ended. Stops without a map location
  * can't be routed and are left out (the message still lists them). */
-export function dayRouteLinks(stops: MessageStop[]): RouteLink[] {
+export function dayRouteLinks(stops: MessageStop[], { compact = false }: { compact?: boolean } = {}): RouteLink[] {
+  const toUrl = compact ? compactDirectionsUrl : directionsUrl
   const routable = stops.filter(
     (s): s is MessageStop & { latitude: number; longitude: number } => s.latitude !== null && s.longitude !== null,
   )
@@ -77,7 +90,7 @@ export function dayRouteLinks(stops: MessageStop[]): RouteLink[] {
     links.push({
       firstStop: partStops[0]?.day_stop_order ?? routable[routable.length - 1].day_stop_order,
       lastStop: partStops[partStops.length - 1]?.day_stop_order ?? routable[routable.length - 1].day_stop_order,
-      href: directionsUrl(points.slice(start, end + 1)),
+      href: toUrl(points.slice(start, end + 1)),
     })
   }
   return links

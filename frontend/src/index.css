@@ -2098,3 +2098,627 @@ button.map-legend-item[aria-pressed='false'] {
   border: 1px solid rgba(190, 70, 40, 0.45);
   color: var(--text-h);
 }
+
+/* ---- Route sheets: print preview (RouteSheets.tsx) ----------------------
+   The bar and the desk use the app's colours; the sheets are paper -- black
+   ink on white in either theme, as they print -- set in Atkinson
+   Hyperlegible, a face made for easy reading. Sizes are CSS px on a US
+   Letter page (816 x 1056 at 96 per inch); routeSheets.ts estimates row
+   heights from them to place page breaks, so change both together. */
+.route-sheets {
+  --paper: #ffffff;
+  --ink: #111111;
+  --ink-2: #444444;
+  --ink-3: #6a6a6a;
+  --rule: #bdbdbd;
+  --shade: #f1f1f1;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: auto;
+  background: var(--code-bg);
+}
+body.route-sheets-open {
+  overflow: hidden;
+}
+.route-sheets-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  gap: 10px;
+  padding: 12px 20px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+.route-sheets-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.route-sheets-title {
+  display: flex;
+  flex: 1 1 320px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.route-sheets-title h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--text-h);
+}
+.route-sheets-title h2:focus {
+  outline: none;
+}
+.route-sheets-week {
+  color: var(--text-h);
+}
+.route-sheets-title .plan-status {
+  color: var(--text-h);
+}
+.route-sheets-actions {
+  display: flex;
+  gap: 8px;
+}
+.route-sheets-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  font-size: 13px;
+}
+.route-sheets-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.route-sheets-label {
+  margin-right: 2px;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.route-sheets-chip {
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-h);
+  font: inherit;
+  cursor: pointer;
+}
+.route-sheets-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  font-weight: 600;
+}
+.route-sheets-chip[aria-pressed='true']::before {
+  content: '✓ ';
+}
+.route-sheets-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.route-sheets-seg button {
+  padding: 4px 10px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-h);
+  font: inherit;
+  cursor: pointer;
+}
+.route-sheets-seg button:last-child {
+  border-right: 0;
+}
+.route-sheets-seg button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  font-weight: 650;
+}
+.route-sheets-seg button:disabled {
+  color: var(--text);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.route-sheets-chip:focus-visible,
+.route-sheets-seg button:focus-visible,
+.route-sheets-check input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.route-sheets-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-h);
+  cursor: pointer;
+}
+.route-sheets-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.route-sheets-check.is-off {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.route-sheets-count {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+}
+.route-sheets-warn ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.route-sheets-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-h);
+}
+.route-sheets-desk {
+  display: grid;
+  justify-items: center;
+  gap: 26px;
+  padding: 20px 16px 60px;
+}
+.route-sheets-frame {
+  display: grid;
+  gap: 6px;
+}
+.route-sheets-cap {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+}
+.route-sheets-empty {
+  padding: 28px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text-h);
+}
+
+/* The sheet itself */
+.sheet {
+  zoom: var(--sheet-zoom, 1);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 816px;
+  height: 1056px;
+  overflow: hidden;
+  padding: 42px 44px 30px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+  font-family: 'Atkinson Hyperlegible', Verdana, 'Segoe UI', sans-serif;
+  text-align: left;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.sheet *,
+.sheet *::before,
+.sheet *::after {
+  box-sizing: border-box;
+}
+.sheet table {
+  color: inherit;
+  font-family: inherit;
+}
+/* Not the app's sticky, shaded table headers: paper has none. */
+.sheet th {
+  position: static;
+  background: transparent;
+}
+.sheet-eyebrow,
+.sheet-sub {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.sheet-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 2.5px solid var(--ink);
+}
+.sheet-who,
+.sheet-week-head {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.sheet-week-head {
+  padding-bottom: 14px;
+  border-bottom: 2.5px solid var(--ink);
+}
+.sheet-name {
+  margin-top: 4px;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+.sheet-name.is-medium {
+  font-size: 28px;
+}
+.sheet-name.is-small {
+  font-size: 22px;
+}
+.sheet-date {
+  font-size: 19px;
+}
+.sheet-figs {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: start;
+  width: fit-content;
+  gap: 1px;
+  overflow: hidden;
+  margin-top: 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 4px;
+  background: var(--rule);
+}
+.sheet-figs-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  justify-content: stretch;
+  width: 100%;
+  max-width: 300px;
+}
+.sheet-fig {
+  display: grid;
+  gap: 1px;
+  padding: 5px 12px 6px;
+  background: var(--paper);
+}
+.sheet-fig-k {
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.sheet-fig-v {
+  font-size: 22px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-fig-v small,
+.sheet-time small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.sheet-notice {
+  max-width: 330px;
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-style: italic;
+  color: var(--ink-2);
+}
+.sheet-sketch {
+  display: block;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+.sheet-qrs {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.sheet-qrs-many {
+  grid-template-columns: auto auto;
+}
+.sheet-qr {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  text-align: center;
+}
+.sheet-qr-cap {
+  max-width: 112px;
+  font-size: 12px;
+  line-height: 1.2;
+  color: var(--ink-2);
+}
+.sheet-qr-cap b {
+  color: var(--ink);
+}
+.sheet-head-cont {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 2.5px solid var(--ink);
+}
+.sheet-head-cont .sheet-name {
+  margin: 0;
+  font-size: 24px;
+}
+.sheet-head-cont .sheet-date {
+  font-size: 16px;
+  color: var(--ink-2);
+}
+
+table.sheet-stops {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.sheet-col-num {
+  width: 46px;
+}
+.sheet-col-time {
+  width: 88px;
+}
+.sheet-col-done {
+  width: 46px;
+}
+.sheet-col-notes {
+  width: 142px;
+}
+.sheet-stops th,
+.sheet-week th {
+  padding: 4px 6px 5px;
+  border-bottom: 1.5px solid var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: left;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.sheet-stops td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+.sheet-stop {
+  break-inside: avoid;
+}
+.sheet-stop:nth-child(even) td {
+  background: var(--shade);
+}
+.sheet-stop.is-visited td {
+  color: var(--ink-3);
+}
+.sheet-num,
+.sheet-home {
+  display: inline-grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-num {
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+  font-size: 16px;
+}
+.sheet-home {
+  font-size: 20px;
+}
+.sheet-time {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-leg {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+.sheet-acct {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+.sheet-addr {
+  font-size: 14.5px;
+  line-height: 1.25;
+}
+.sheet-detail {
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+.sheet-detail strong {
+  color: var(--ink);
+}
+.sheet-sep {
+  padding: 0 5px;
+  color: var(--ink-3);
+}
+.sheet-tag {
+  display: inline-block;
+  margin-right: 7px;
+  padding: 0 5px;
+  border: 1.5px solid var(--ink);
+  border-radius: 3px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 15px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+  color: var(--ink);
+}
+.sheet-tag.is-solid {
+  background: var(--ink);
+  color: var(--paper);
+}
+.sheet-done {
+  text-align: center;
+}
+th.sheet-done {
+  text-align: center;
+}
+.sheet-box {
+  display: inline-block;
+  width: 21px;
+  height: 21px;
+  margin-top: 4px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
+}
+.sheet-lines {
+  height: 100%;
+  min-height: 52px;
+  background-image: repeating-linear-gradient(to bottom, transparent 0 25px, var(--rule) 25px 26px);
+}
+.sheet-end td {
+  padding: 9px 6px;
+  border-bottom: 0;
+  font-size: 14.5px;
+}
+.sheet-end b {
+  font-size: 15px;
+}
+.sheet-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.sheet-foot b {
+  color: var(--ink);
+}
+
+/* Week overview */
+table.sheet-week {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-week th {
+  padding: 4px 8px 5px;
+}
+.sheet-week td {
+  padding: 8px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 14.5px;
+  vertical-align: top;
+}
+.sheet-week .is-num {
+  text-align: right;
+  white-space: nowrap;
+}
+.sheet-week .is-day {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sheet-week .is-off td {
+  font-style: italic;
+  color: var(--ink-3);
+}
+.sheet-week .is-total td {
+  border-top: 1.5px solid var(--ink);
+  border-bottom: 0;
+  font-weight: 700;
+}
+.sheet-towns {
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+/* The map takes the room the table leaves, shrinking to fit; the notes
+   lines keep a fixed height under it. */
+.sheet-week-map {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  margin-top: 14px;
+}
+.sheet-week-map .sheet-sketch {
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 0;
+}
+.sheet-week-notes {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+}
+.sheet-week-notes .sheet-lines {
+  height: 78px;
+  min-height: 0;
+  border-top: 1px solid var(--rule);
+}
+
+/* Printing: only the sheets, full size, one per page, no browser margins
+   (which also keeps the browser's URL and date lines off the paper). */
+@media print {
+  @page {
+    size: letter;
+    margin: 0;
+  }
+  body.route-sheets-open {
+    overflow: visible;
+    background: #ffffff;
+  }
+  body.route-sheets-open > *:not(.route-sheets) {
+    display: none !important;
+  }
+  .route-sheets {
+    position: static;
+    overflow: visible;
+    background: #ffffff;
+  }
+  .route-sheets-bar,
+  .route-sheets-cap {
+    display: none !important;
+  }
+  .route-sheets-desk {
+    display: block;
+    padding: 0;
+  }
+  .route-sheets-frame {
+    display: block;
+    break-after: page;
+  }
+  .route-sheets-frame:last-child {
+    break-after: auto;
+  }
+  .sheet {
+    zoom: 1;
+    box-shadow: none;
+  }
+}

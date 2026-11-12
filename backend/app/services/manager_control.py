@@ -411,6 +411,9 @@ def suggest_week(db: Session, day: date | None = None) -> dict:
                         "account_id": s["account_id"],
                         "account_name": s["account_name"],
                         "city": s["city"],
+                        # For the CSV export, as on a saved plan's stops.
+                        "street_address": s.get("street_address"),
+                        "zip_code": s.get("zip_code"),
                         "latitude": s["latitude"],
                         "longitude": s["longitude"],
                         "stop_order": s["stop_order"],
@@ -839,6 +842,10 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
         db, plan.as_of, planned_visits_before(db, plan.week_start), recommendations
     )
     avg_sale_by_account = {r["account_id"]: r["avg_sale_per_stop"] for r in recommendations}
+    # For the route sheets' "why it's due" line: the routing grade where the
+    # account is due, else the dashboard's (one recently visited).
+    grade_by_account = {r["account_id"]: r["grade"] for r in recommendations}
+    grade_by_account.update({account_id: due["grade"] for account_id, due in due_by_account.items() if due.get("grade")})
 
     active = [s for s in plan.stops if not s.removed]
     reps = sorted({s.rep.name for s in active})
@@ -895,8 +902,16 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                             "account_id": stop.account_id,
                             "account_name": account.name,
                             "city": account.city,
+                            # Where to find it, on the printed route sheet
+                            # and in the CSV export.
+                            "street_address": account.street_address,
+                            "zip_code": account.zip_code,
                             "latitude": account.latitude,
                             "longitude": account.longitude,
+                            "grade": grade_by_account.get(stop.account_id),
+                            "last_visit_date": (
+                                max(v.visit_date for v in account.visits).isoformat() if account.visits else None
+                            ),
                             # Place in the rep's whole week, and within its day.
                             "stop_order": stop.stop_order,
                             "day": day_number,

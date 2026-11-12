@@ -519,6 +519,26 @@ def test_stops_are_sales_visits_unless_labeled_otherwise(db_session, rep):
     assert [s.id for s in _active(plan)][:2] == order_before
 
 
+def test_each_stop_carries_what_a_route_sheet_prints(db_session, rep):
+    """Printed route sheets show where each stop is and why it's due: its
+    street address, ZIP, grade and last visit."""
+    with_address = _make_account(db_session, rep, "Account A", days_ago=20)
+    with_address.street_address = "1 Example St"
+    with_address.zip_code = "33563"
+    _make_account(db_session, rep, "Account B", lat=HOME_BASE_LAT + 0.02, days_ago=None)
+    db_session.commit()
+
+    stops = {s["account_name"]: s for s in serialize_plan(db_session, open_week(db_session))["routes"]["Test Rep"]}
+
+    a, b = stops["Account A"], stops["Account B"]
+    assert (a["street_address"], a["zip_code"]) == ("1 Example St", "33563")
+    assert a["last_visit_date"] == (TODAY - timedelta(days=20)).isoformat()
+    assert a["grade"] in {"A", "B", "C"}
+    # Never visited, no address on file: nulls, and a new account's grade.
+    assert (b["street_address"], b["zip_code"], b["last_visit_date"]) == (None, None, None)
+    assert b["grade"] == "TBD"
+
+
 def test_a_locked_stop_can_still_be_relabeled(db_session, rep):
     _make_account(db_session, rep, "Account A")
     plan = open_week(db_session)

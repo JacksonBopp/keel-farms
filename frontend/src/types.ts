@@ -115,6 +115,11 @@ export type ActivityType = 'sales_visit' | 'delivery' | 'brand_ambassador'
 export type PlanStop = RoutePlanStop & {
   // Optional so older responses and test fixtures still type-check.
   activity_type?: ActivityType
+  // For the printed route sheet: the ZIP after the street address, the
+  // account's grade ('A'-'D', 'TBD' for a new account) and its last visit.
+  zip_code?: string | null
+  grade?: string | null
+  last_visit_date?: string | null
   // Planned arrival, e.g. '9:40 am', and the store's receiving hours (S-3.11).
   arrival_time?: string | null
   receiving_hours?: string | null
@@ -315,6 +320,7 @@ export type SuggestedStop = Pick<
   | 'account_id'
   | 'account_name'
   | 'city'
+  | 'zip_code'
   | 'latitude'
   | 'longitude'
   | 'stop_order'
@@ -328,7 +334,10 @@ export type SuggestedStop = Pick<
   | 'avg_sale_per_stop'
   | 'arrival_time'
   | 'receiving_hours'
->
+> & {
+  // Optional: fixtures and older responses leave it out.
+  street_address?: string | null
+}
 
 // The live suggested route for one week (not saved).
 export type WeekSuggestion = {
