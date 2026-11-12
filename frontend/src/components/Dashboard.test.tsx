@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchAccountRecommendations, fetchOverdueAccounts, fetchPolicy, updateAccountOverride } from '../api'
+import { fetchAccountRecommendations, fetchDashboardPeriod, fetchOverdueAccounts, fetchPolicy, updateAccountOverride } from '../api'
 import type { AccountRecommendation, OverdueAccounts, Policy } from '../types'
 import { Dashboard } from './Dashboard'
 import { expectNoA11yViolations } from '../test/axe'
@@ -48,6 +48,7 @@ const NO_OVERDUE: OverdueAccounts = { as_of: '2026-09-30', visits_imported_throu
 beforeEach(() => {
   vi.mocked(fetchPolicy).mockResolvedValue({ target_sale_per_stop: 120 } as Policy)
   vi.mocked(fetchOverdueAccounts).mockResolvedValue(NO_OVERDUE)
+  vi.mocked(fetchDashboardPeriod).mockResolvedValue({ start: '2026-06-11', end: '2026-09-09', data_through: '2026-09-09' })
 })
 
 afterEach(() => {
@@ -55,6 +56,94 @@ afterEach(() => {
 })
 
 describe('Dashboard', () => {
+  describe('performance figures (S-5.1-5.4)', () => {
+    function card(label: RegExp): string {
+      const labelEl = screen.getByText(label, { selector: '.card-label' })
+      return labelEl.parentElement?.querySelector('.card-value')?.textContent ?? ''
+    }
+
+    it('reports the zero-sale rate as zero-sale stops over stops, beside the baseline (TC-5.1.1)', async () => {
+      vi.mocked(fetchPolicy).mockResolvedValue({ target_sale_per_stop: 120, zero_sale_baseline_rate: 0.55 } as Policy)
+      mockedFetch.mockResolvedValue([row({ visits_in_window: 4, zero_sale_stops: 1, total_sales: 230 })])
+      render(<Dashboard />)
+      await screen.findByText('Alpha Vineyard')
+
+      expect(await screen.findByText('Zero-sale rate (baseline 55%)')).toBeInTheDocument()
+      expect(card(/^Zero-sale rate/)).toBe('25%')
+      await expectNoA11yViolations()
+    })
+
+    it('reports revenue per stop as total sales over stops, beside the target (TC-5.2.1)', async () => {
+      mockedFetch.mockResolvedValue([
+        row({ account_id: 1, account_name: 'One big stop', visits_in_window: 1, total_sales: 400, avg_sale_per_stop: 400 }),
+        row({ account_id: 2, account_name: 'Nine small', visits_in_window: 9, total_sales: 600, avg_sale_per_stop: 66.67 }),
+      ])
+      render(<Dashboard />)
+      await screen.findByText('One big stop')
+
+      // $1,000 over 10 stops -- not the $233 average of the two averages.
+      expect(card(/^Revenue \/ stop/)).toBe('$100')
+      expect(await screen.findByText('Revenue / stop (target $120)')).toBeInTheDocument()
+      expect(card(/^Stops$/)).toBe('10')
+    })
+
+    it('counts new PODs for a custom period (TC-5.3.1)', async () => {
+      mockedFetch.mockResolvedValue([row({ new_pod_visits: 3 }), row({ account_id: 2, account_name: 'Beta', new_pod_visits: 1 })])
+      vi.mocked(fetchDashboardPeriod).mockResolvedValue({ start: '2026-09-07', end: '2026-09-13', data_through: '2026-09-13' })
+      render(<Dashboard />)
+      await screen.findByText('Alpha Vineyard')
+
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Period' }), 'custom')
+      await userEvent.type(screen.getByLabelText('Period from'), '2026-09-07')
+      await userEvent.type(screen.getByLabelText('Period to'), '2026-09-13')
+
+      await waitFor(() => expect(mockedFetch).toHaveBeenLastCalledWith(undefined, { start: '2026-09-07', end: '2026-09-13' }))
+      expect(vi.mocked(fetchDashboardPeriod)).toHaveBeenLastCalledWith(undefined, { start: '2026-09-07', end: '2026-09-13' })
+      expect(card(/^New PODs$/)).toBe('4')
+      expect(await screen.findByText(/Figures for Sep 7 - Sep 13/)).toBeInTheDocument()
+    })
+
+    it('waits for a custom period that runs forwards', async () => {
+      mockedFetch.mockResolvedValue([row({})])
+      render(<Dashboard />)
+      await screen.findByText('Alpha Vineyard')
+      const calls = mockedFetch.mock.calls.length
+
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Period' }), 'custom')
+      await userEvent.type(screen.getByLabelText('Period from'), '2026-09-13')
+      await userEvent.type(screen.getByLabelText('Period to'), '2026-09-07')
+
+      expect(screen.getByText('The period has to start on or before it ends.')).toBeInTheDocument()
+      expect(mockedFetch.mock.calls.length).toBe(calls)
+    })
+
+    it('makes every figure follow each filter in turn (TC-5.4.1)', async () => {
+      mockedFetch.mockResolvedValue([
+        row({ account_id: 1, account_name: 'Alpha', rep_name: 'Rep A', grade: 'A', recommendation: 'maintain', visits_in_window: 4, total_sales: 400, zero_sale_stops: 1, new_pod_visits: 2 }),
+        row({ account_id: 2, account_name: 'Beta', city: 'Lakeland', rep_name: 'Rep B', grade: 'C', recommendation: 'review', visits_in_window: 6, total_sales: 120, zero_sale_stops: 5, new_pod_visits: 1 }),
+      ])
+      render(<Dashboard />)
+      await screen.findByText('Alpha')
+      const figures = () => [card(/^Stops$/), card(/^Revenue \/ stop/), card(/^Zero-sale rate/), card(/^New PODs$/)]
+
+      expect(figures()).toEqual(['10', '$52', '60%', '3'])
+      await userEvent.click(screen.getByRole('button', { name: 'Rep B' }))
+      expect(figures()).toEqual(['6', '$20', '83%', '1'])
+      await userEvent.click(screen.getByRole('button', { name: 'All Reps' }))
+
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by grade' }), 'A')
+      expect(figures()).toEqual(['4', '$100', '25%', '2'])
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by grade' }), 'all')
+
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by recommendation' }), 'review')
+      expect(figures()).toEqual(['6', '$20', '83%', '1'])
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by recommendation' }), 'all')
+
+      await userEvent.type(screen.getByPlaceholderText('Search account or city...'), 'Lakeland')
+      expect(figures()).toEqual(['6', '$20', '83%', '1'])
+    })
+  })
+
   describe('overdue accounts (S-2.4)', () => {
     function overdue(name: string, rep: string, days: number) {
       return {
@@ -145,7 +234,7 @@ describe('Dashboard', () => {
     mockedFetch.mockResolvedValue([row({})])
     vi.mocked(fetchPolicy).mockResolvedValue({ target_sale_per_stop: 150 } as Policy)
     render(<Dashboard />)
-    expect(await screen.findByText('Avg $ / Stop (target $150)')).toBeInTheDocument()
+    expect(await screen.findByText('Revenue / stop (target $150)')).toBeInTheDocument()
     expect(screen.queryByText(/target \$120/)).not.toBeInTheDocument()
   })
 
@@ -154,7 +243,7 @@ describe('Dashboard', () => {
     vi.mocked(fetchPolicy).mockRejectedValue(new Error('Failed to load policy (500)'))
     render(<Dashboard />)
     await screen.findByText('Alpha Vineyard')
-    expect(screen.getByText('Avg $ / Stop', { selector: '.card-label' })).toBeInTheDocument()
+    expect(screen.getByText('Revenue / stop', { selector: '.card-label' })).toBeInTheDocument()
   })
 
   it('shows an error message when the fetch fails', async () => {

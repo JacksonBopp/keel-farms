@@ -9,9 +9,10 @@ function shortDate(iso: string): string {
 
 /** Every account past its visit cadence, most overdue first (S-2.4) --
  * including ones the accounts table leaves out because they had no visit in
- * its time window -- and the ones never visited. `repName` narrows it to one
- * rep, like the dashboard's rep pills. */
-export function OverduePanel({ repName }: { repName: string | 'all' }) {
+ * its time window -- and the ones never visited. It follows the dashboard's
+ * rep and grade filters; not the period (overdue is always as of today) or
+ * the status filter (an account unvisited in the period has no status). */
+export function OverduePanel({ repName, grade = 'all' }: { repName: string | 'all'; grade?: string }) {
   const [data, setData] = useState<OverdueAccounts | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -32,7 +33,8 @@ export function OverduePanel({ repName }: { repName: string | 'all' }) {
   if (error) return <div className="plan-notice plan-notice-error">Couldn't load overdue accounts: {error}</div>
   if (!data) return null
 
-  const mine = <T extends { rep_name: string }>(rows: T[]) => (repName === 'all' ? rows : rows.filter((r) => r.rep_name === repName))
+  const mine = <T extends { rep_name: string; grade: string }>(rows: T[]) =>
+    rows.filter((r) => (repName === 'all' || r.rep_name === repName) && (grade === 'all' || r.grade === grade))
   const overdue = mine(data.overdue)
   const notVisited = mine(data.not_visited)
   if (overdue.length === 0 && notVisited.length === 0) return null
@@ -51,7 +53,7 @@ export function OverduePanel({ repName }: { repName: string | 'all' }) {
       )}
       <p className="dashboard-hint">
         Past their visit cadence (A every 7 days, B 14, C 30; new accounts 14 or 30; or a pinned interval), counted to
-        today. On-Demand (D) accounts are never overdue.
+        today, whatever the period above. On-Demand (D) accounts are never overdue.
       </p>
       {overdue.length > 0 && (
         <div className="table-wrap">

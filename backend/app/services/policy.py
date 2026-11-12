@@ -73,6 +73,8 @@ class RoutingPolicy:
 class RecommendationPolicy:
     # The sponsor's sales target per stop (confirmed 2026-09-17).
     target_sale_per_stop: float
+    # The zero-sale rate the dashboard's is tracked against (S-5.1).
+    zero_sale_baseline_rate: float
     # Averaging this many times the target counts as "well above" it.
     well_above_target_multiplier: float
     # The window an account's status (and the Activations tab) looks at.
@@ -89,6 +91,7 @@ class RecommendationPolicy:
         config = json.loads(path.read_text(encoding="utf-8"))
         return cls(
             target_sale_per_stop=float(config["target_sale_per_stop"]),
+            zero_sale_baseline_rate=float(config["zero_sale_baseline_rate"]),
             well_above_target_multiplier=float(config["well_above_target_multiplier"]),
             lookback_days=int(config["lookback_days"]),
             review_zero_sale_rate=float(config["review_zero_sale_rate"]),

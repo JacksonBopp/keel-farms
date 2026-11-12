@@ -1,5 +1,6 @@
 {
   "target_sale_per_stop": 120,
+  "zero_sale_baseline_rate": 0.55,
   "well_above_target_multiplier": 1.25,
   "lookback_days": 90,
   "review_zero_sale_rate": 0.4,

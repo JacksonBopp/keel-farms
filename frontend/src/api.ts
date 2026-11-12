@@ -29,6 +29,7 @@ import type {
   SavedLocation,
   SurveyDecision,
   SurveyReviewItem,
+  DashboardPeriod,
   OverdueAccounts,
   WeekPlan,
   WeekSetup,
@@ -46,19 +47,36 @@ export async function fetchHealth(): Promise<boolean> {
   }
 }
 
+/** The days a dashboard period covers, and the last day of data. */
+export async function fetchDashboardPeriod(lookbackDays?: number, range?: PeriodRange): Promise<DashboardPeriod> {
+  const url = new URL(`${API_BASE_URL}/api/recommendations/period`)
+  periodParams(url, lookbackDays, range)
+  return jsonOrError(await fetch(url), 'Failed to load the period')
+}
+
 /** Accounts past their visit cadence, and ones never visited (S-2.4). */
 export async function fetchOverdueAccounts(): Promise<OverdueAccounts> {
   const res = await fetch(`${API_BASE_URL}/api/accounts/overdue`)
   return jsonOrError(res, 'Failed to load overdue accounts')
 }
 
+/** A custom dashboard period (S-5.4), YYYY-MM-DD, instead of "last N days". */
+export type PeriodRange = { start: string; end: string }
+
+function periodParams(url: URL, lookbackDays?: number, range?: PeriodRange) {
+  if (lookbackDays) url.searchParams.set('lookback_days', String(lookbackDays))
+  if (range) {
+    url.searchParams.set('start', range.start)
+    url.searchParams.set('end', range.end)
+  }
+}
+
 export async function fetchAccountRecommendations(
   lookbackDays?: number,
+  range?: PeriodRange,
 ): Promise<AccountRecommendation[]> {
   const url = new URL(`${API_BASE_URL}/api/recommendations/accounts`)
-  if (lookbackDays) {
-    url.searchParams.set('lookback_days', String(lookbackDays))
-  }
+  periodParams(url, lookbackDays, range)
   const res = await fetch(url)
   if (!res.ok) {
     throw new Error(`Failed to load recommendations (${res.status})`)

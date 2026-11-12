@@ -12,6 +12,7 @@ def get_policy() -> dict:
     so the dashboard shows the same numbers the backend uses."""
     return {
         "target_sale_per_stop": RECOMMENDATION_POLICY.target_sale_per_stop,
+        "zero_sale_baseline_rate": RECOMMENDATION_POLICY.zero_sale_baseline_rate,
         "recommendation_lookback_days": RECOMMENDATION_POLICY.lookback_days,
         "service_radius_miles": ROUTING_POLICY.service_radius_miles,
         "max_day_loop_miles": ROUTING_POLICY.max_day_loop_miles,

@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchAccountRecommendations, fetchHealth, fetchOverdueAccounts, fetchPolicy } from './api'
+import { fetchAccountRecommendations, fetchDashboardPeriod, fetchHealth, fetchOverdueAccounts, fetchPolicy } from './api'
 import type { Policy } from './types'
 import { expectNoA11yViolations } from './test/axe'
 
@@ -13,6 +13,7 @@ beforeEach(() => {
   mockedFetchHealth.mockResolvedValue(true)
   mockedFetchAccounts.mockResolvedValue([])
   vi.mocked(fetchPolicy).mockResolvedValue({ target_sale_per_stop: 120 } as Policy)
+  vi.mocked(fetchDashboardPeriod).mockResolvedValue({ start: '2026-06-11', end: '2026-09-09', data_through: '2026-09-09' })
   vi.mocked(fetchOverdueAccounts).mockResolvedValue({ as_of: '2026-09-30', visits_imported_through: '2026-09-29', import_age_days: 1, stale_import: false, overdue: [], not_visited: [] })
 })
 
