@@ -47,6 +47,7 @@ import type {
 } from '../types'
 import { LocationEditor } from './LocationEditor'
 import { RepWeekSetup } from './RepWeekSetup'
+import { RouteSheets } from './RouteSheets'
 import { TierBadge } from './ProspectsView'
 import { RouteMap } from './RouteMap'
 import { Button } from './ui/Button'
@@ -252,7 +253,9 @@ type CsvRow = {
   day: string
   stop_order: number
   account_name: string
+  address: string
   city: string
+  zip_code: string
   distance_from_previous_miles: number
   due_date: string
   locked: string
@@ -268,7 +271,9 @@ function csvColumns(straightLine: boolean): { key: keyof CsvRow; header: string 
     { key: 'day', header: 'Day' },
     { key: 'stop_order', header: 'Stop #' },
     { key: 'account_name', header: 'Account' },
+    { key: 'address', header: 'Address' },
     { key: 'city', header: 'City' },
+    { key: 'zip_code', header: 'ZIP' },
     {
       key: 'distance_from_previous_miles',
       header: straightLine ? 'Distance from Previous (straight-line mi)' : 'Distance from Previous (mi)',
@@ -291,7 +296,9 @@ function toCsvRows(display: DisplayRoute, repNames: string[], dayFilter: DayFilt
       day: s.day_label ?? '',
       stop_order: s.day_stop_order,
       account_name: s.account_name,
+      address: s.street_address ?? '',
       city: s.city,
+      zip_code: s.zip_code ?? '',
       distance_from_previous_miles: s.distance_from_previous_miles,
       due_date: s.due_date ?? '',
       locked: s.locked ? 'Yes' : '',
@@ -386,6 +393,9 @@ export function WeekPlanView() {
   const [accounts, setAccounts] = useState<AccountRecommendation[]>([])
   // Prospects on the way, with the route they were found for: any edit or
   // switch replaces that route object, so stale results simply stop showing.
+  // The print preview for route sheets, and what it opens on.
+  const [sheets, setSheets] = useState<{ reps: string[]; day: string } | null>(null)
+  const closeSheets = useCallback(() => setSheets(null), [])
   const [onTheWay, setOnTheWay] = useState<{ source: DisplayRoute; byDay: Record<string, OnTheWayProspect[]> } | null>(
     null,
   )
@@ -633,6 +643,18 @@ export function WeekPlanView() {
   // week that is already over.
   const canSendDays = view === 'plan' && plan?.status === 'approved' && !plan.is_past
 
+  // Printed sheets go to reps from an approved plan only, like Copy for rep.
+  const printButton = plan && view === 'plan' && !plan.is_past && (
+    <Button
+      variant="secondary"
+      onClick={() => setSheets({ reps: repNames, day: activeDay === 'all' ? 'week' : activeDay })}
+      disabled={!canSendDays || repNames.length === 0}
+      title={canSendDays ? 'One page per rep per day, to print or save as a PDF' : 'Approve the week first: route sheets go to reps from an approved plan'}
+    >
+      Print route sheets
+    </Button>
+  )
+
   const exportButton = plan && display && (
     <Button
       className="export-button"
@@ -769,6 +791,7 @@ export function WeekPlanView() {
                 )}
                 {plan.is_past && <span className="dashboard-hint">This week is over -- its plan is read-only.</span>}
                 {exportButton}
+                {printButton}
                 {!plan.is_past &&
                   (prospectsByDay ? (
                     <Button variant="secondary" onClick={() => setOnTheWay(null)}>
@@ -959,6 +982,7 @@ export function WeekPlanView() {
                     <SendDayToRep
                       repName={repName}
                       dayLabel={day.day_label}
+                      onPrint={day.day_date ? () => setSheets({ reps: [repName], day: day.day_date as string }) : undefined}
                       stops={stops}
                       dropIns={day.day_date ? (prospectsByDay?.[dayKey(repName, day.day_date)] ?? []) : []}
                     />
@@ -1104,6 +1128,9 @@ export function WeekPlanView() {
             </div>
           )}
         </>
+      )}
+      {sheets && plan && canSendDays && (
+        <RouteSheets plan={plan} initialReps={sheets.reps} initialDay={sheets.day} onClose={closeSheets} />
       )}
     </div>
   )
@@ -1254,11 +1281,14 @@ function SendDayToRep({
   dayLabel,
   stops,
   dropIns,
+  onPrint,
 }: {
   repName: string
   dayLabel: string
   stops: MessageStop[]
   dropIns: DropIn[]
+  // Opens the print preview on just this rep's day.
+  onPrint?: () => void
 }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle')
   const message = repDayMessage(repName, dayLabel, stops, dropIns)
@@ -1278,6 +1308,11 @@ function SendDayToRep({
       <Button variant="secondary" className="btn-compact" onClick={copy} aria-label={`Copy ${dayLabel} for ${repName}`}>
         Copy for rep
       </Button>
+      {onPrint && (
+        <Button variant="secondary" className="btn-compact" onClick={onPrint} aria-label={`Print ${dayLabel} for ${repName}`}>
+          Print
+        </Button>
+      )}
       {links.map((link, i) => (
         <a
           key={link.href}

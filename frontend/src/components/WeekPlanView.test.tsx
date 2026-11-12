@@ -705,6 +705,21 @@ describe('WeekPlanView', () => {
       )
     })
 
+    it("exports each stop's street address and ZIP", async () => {
+      await renderPlanFirst({ routes: { 'Rep A': [stop({ street_address: '1 Example St', zip_code: '33563' })] } })
+
+      await userEvent.click(screen.getByRole('button', { name: /export csv/i }))
+
+      expect(mockedDownloadCsv).toHaveBeenCalledWith(
+        expect.any(String),
+        [expect.objectContaining({ account_name: 'Alpha Vineyard', address: '1 Example St', city: 'Plant City', zip_code: '33563' })],
+        expect.arrayContaining([
+          { key: 'address', header: 'Address' },
+          { key: 'zip_code', header: 'ZIP' },
+        ]),
+      )
+    })
+
     it('exports the plan when that is what is showing', async () => {
       await renderPlanFirst()
 
@@ -940,6 +955,32 @@ describe('WeekPlanView', () => {
 
       const box = screen.getByRole('textbox', { name: 'Message for Rep A, Mon Oct 5' })
       expect((box as HTMLTextAreaElement).value).toMatch(/^Keel Farms route for Rep A, Mon Oct 5 \(2 stops\)\n/)
+    })
+
+    it("prints an approved week's route sheets, or one rep's day", async () => {
+      const user = userEvent.setup()
+      await renderPlanFirst({ ...APPROVED, routes: twoStops })
+
+      await user.click(screen.getByRole('button', { name: 'Print route sheets' }))
+      const dialog = screen.getByRole('dialog', { name: 'Print route sheets' })
+      expect(within(dialog).getByRole('button', { name: 'Whole week', pressed: true })).toBeInTheDocument()
+      await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Print Mon Oct 5 for Rep A' }))
+      const day = screen.getByRole('dialog', { name: 'Print route sheets' })
+      expect(within(day).getByRole('button', { name: 'Rep A', pressed: true })).toBeInTheDocument()
+      expect(within(day).getByRole('button', { name: 'Mon 5', pressed: true })).toBeInTheDocument()
+      expect(within(day).getByText('1 rep · 1 page')).toBeInTheDocument()
+    })
+
+    it('keeps route sheets for approved weeks only', async () => {
+      await renderPlanFirst({ routes: twoStops })
+
+      const print = screen.getByRole('button', { name: 'Print route sheets' })
+      expect(print).toBeDisabled()
+      expect(print).toHaveAttribute('title', expect.stringMatching(/approve the week first/i))
+      expect(screen.queryByRole('button', { name: /^print .* for /i })).not.toBeInTheDocument()
     })
 
     it('offers nothing to send until the week is approved', async () => {

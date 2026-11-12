@@ -192,6 +192,23 @@ One-time setup (a few minutes, ~1-2GB disk):
 docker compose up -d osrm
 ```
 
+### Printed route sheets (Routes tab)
+
+Once a week's plan is approved, **Print route sheets** (next to Export CSV)
+opens a print preview: one US Letter page per rep per day, plus a week
+overview page per rep when printing the whole week. Each day's **Print**
+button (next to Copy for rep) opens it on just that rep and day. Pick reps,
+days and options in the bar, then **Print / Save as PDF** opens the
+browser's print window, where you choose a printer or "Save as PDF".
+
+Each day sheet shows the stops in driving order with planned arrival,
+street address, receiving hours, why the stop is due, a Done box and room
+for notes, plus a sketch of the day's loop and a QR code that opens the
+route in Google Maps. Problems that are the manager's to fix (a day running
+past the rep's end time, over 160 mi) are listed in the preview, not
+printed. Page breaks are worked out in `frontend/src/routeSheets.ts` from
+the sheet's type sizes in `index.css`; change the two together.
+
 ## Team workflow
 
 Branch protection requires a paid GitHub plan on private repos, so it isn't
