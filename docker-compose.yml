@@ -6,14 +6,14 @@ services:
       POSTGRES_PASSWORD: keelfarms
       POSTGRES_DB: keelfarms
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
 
   ollama:
     image: ollama/ollama:latest
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama_data:/root/.ollama
 
@@ -25,7 +25,7 @@ services:
   osrm:
     image: osrm/osrm-backend:latest
     ports:
-      - "5001:5000"
+      - "127.0.0.1:5001:5000"
     volumes:
       - ./osrm-data:/data
     command: osrm-routed --algorithm mld /data/florida-latest.osrm
