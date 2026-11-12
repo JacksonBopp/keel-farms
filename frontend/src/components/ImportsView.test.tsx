@@ -156,6 +156,29 @@ describe('ImportsView', () => {
     await expectNoA11yViolations()
   })
 
+  it('lists the accounts to review once imported (S-1.7, S-1.8)', async () => {
+    mocked.preview.mockResolvedValue(preview())
+    mocked.apply.mockResolvedValue({
+      ...preview(),
+      batch_id: 1,
+      review_items: [
+        { account_name: 'Twin Pines', reason: 'Ambiguous match', detail: 'name fits more than one QuickBooks customer' },
+        { account_name: 'No Pin Liquors', reason: 'No location', detail: 'no map location -- check the address' },
+      ],
+    })
+    render(<ImportsView />)
+
+    await chooseFile()
+    await userEvent.click(within(await screen.findByLabelText('Import preview')).getByRole('button', { name: 'Import' }))
+
+    const list = await screen.findByLabelText('Review list')
+    expect(within(list).getByText(/2 accounts to review -- none of the uncertain matches was merged/)).toBeInTheDocument()
+    expect(within(list).getByText('Ambiguous match')).toBeInTheDocument()
+    expect(within(list).getByText('No location')).toBeInTheDocument()
+    expect(within(list).getByRole('button', { name: 'Download review list (CSV)' })).toBeInTheDocument()
+    await expectNoA11yViolations()
+  })
+
   it("won't import a file that was already imported", async () => {
     mocked.preview.mockResolvedValue(preview({ already_imported_at: '2026-10-01T09:30:00Z' }))
     render(<ImportsView />)

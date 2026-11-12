@@ -886,6 +886,27 @@ def _review_note(match: NameMatch) -> str:
     return "no QuickBooks customer found -- add the address manually or correct the name"
 
 
+REVIEW_REASONS = {"ambiguous": "Ambiguous match", "none": "No match", "fuzzy": "Similar spelling"}
+
+
+def review_items(db, matches: dict[str, NameMatch]) -> list[dict[str, str]]:
+    """The review list after an import, one row per account and reason:
+    every ambiguous or unmatched account (S-1.7) -- none of them merged --
+    plus matches on similar spelling to confirm, and every account with no
+    map location (S-1.8, reason No location), which routing leaves out.
+    The same accounts the command-line import writes to its review files."""
+    items = [
+        {"account_name": name, "reason": REVIEW_REASONS[m.method], "detail": _review_note(m)}
+        for name, m in sorted(matches.items())
+        if m.method in REVIEW_REASONS
+    ]
+    items += [
+        {"account_name": a.name, "reason": "No location", "detail": "no map location -- check the address"}
+        for a in sorted(db.query(Account).filter(Account.latitude.is_(None)), key=lambda a: a.name)
+    ]
+    return items
+
+
 def shared_map_points(accounts) -> list[list[str]]:
     """Groups of different accounts pinned to the exact same point -- at
     least one of each group is a fallback location, not the store."""

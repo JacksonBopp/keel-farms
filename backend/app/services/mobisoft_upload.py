@@ -18,7 +18,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.import_mobisoft import IMPORT_SOURCE, ImportOutcome, run_import
+from app.db.import_mobisoft import IMPORT_SOURCE, ImportOutcome, review_items, run_import
 from app.db.models import ImportBatch, SourceRow
 from app.db.survey_changes import accept_change, reject_change
 from app.services.grade_history import summarize_changes
@@ -123,7 +123,9 @@ def apply_upload(db: Session, filename: str, content: bytes) -> dict:
         except Exception:
             db.rollback()
             raise
-        return {"batch_id": outcome.batch.id, **_summary(outcome, None)}
+        # The review list (S-1.7, S-1.8). Only after an apply: a preview
+        # skips the map-pin lookups, so its locations aren't final.
+        return {"batch_id": outcome.batch.id, **_summary(outcome, None), "review_items": review_items(db, outcome.matches)}
 
     return _locked(run)
 

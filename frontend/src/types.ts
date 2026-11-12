@@ -760,7 +760,11 @@ export type ImportPreview = ImportCounts &
     problems: ImportProblem[]
   }
 
-export type ImportApplyResult = ImportPreview & { batch_id: number }
+// One account a person should look at after an import (S-1.7, S-1.8):
+// reason is "Ambiguous match", "No match", "Similar spelling" or "No location".
+export type ImportReviewItem = { account_name: string; reason: string; detail: string }
+
+export type ImportApplyResult = ImportPreview & { batch_id: number; review_items?: ImportReviewItem[] }
 
 export type SurveyReviewItem = {
   survey_id: string

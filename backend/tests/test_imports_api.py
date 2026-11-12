@@ -95,6 +95,27 @@ def test_applying_saves_the_import_and_its_history(env):
     assert problems[0]["raw_cells"]["InvocieAmount"] == "4082026"  # the row as the file had it
 
 
+def test_applying_returns_the_review_list(env):
+    """S-1.7 / S-1.8 (TC-1.7.1, TC-1.8.1): after an upload, every account
+    with no QuickBooks match is listed and left unmerged, and every
+    account with no map location is listed with the reason No location."""
+    body = env["client"].post("/api/imports/mobisoft/apply", json=FIXTURE_BODY).json()
+
+    db = env["db"]()
+    try:
+        accounts = db.query(Account).all()
+    finally:
+        db.close()
+    reasons = {(i["account_name"], i["reason"]) for i in body["review_items"]}
+    unmatched = {a.name for a in accounts if a.quickbooks_name is None}
+    assert unmatched, "the fixture has no QuickBooks file, so nothing can match"
+    assert {name for name, reason in reasons if reason == "No match"} == unmatched
+    assert {name for name, reason in reasons if reason == "No location"} == {
+        a.name for a in accounts if a.latitude is None
+    }
+    assert all(i["detail"] for i in body["review_items"])
+
+
 def test_the_same_file_twice_is_refused_and_the_preview_says_so(env):
     client = env["client"]
     client.post("/api/imports/mobisoft/apply", json=FIXTURE_BODY)
