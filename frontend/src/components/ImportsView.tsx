@@ -17,9 +17,11 @@ import type {
   ImportPreview,
   ImportProblem,
   ImportProblemDetail,
+  ImportReviewItem,
   RepInfo,
   SurveyReviewItem,
 } from '../types'
+import { downloadCsv } from '../csv'
 import { Button } from './ui/Button'
 import { GradeFlagBadge } from './ui/GradeFlagBadge'
 
@@ -86,6 +88,45 @@ function GradeChangeList({ changes, label }: { changes: ImportGradeChanges; labe
   )
 }
 
+const REVIEW_COLUMNS: { key: keyof ImportReviewItem; header: string }[] = [
+  { key: 'account_name', header: 'Account' },
+  { key: 'reason', header: 'Reason' },
+  { key: 'detail', header: 'What to check' },
+]
+
+// S-1.7 / S-1.8: accounts to check by hand after an import. None of the
+// uncertain matches was merged; accounts with no location aren't routed.
+function ReviewList({ items }: { items: ImportReviewItem[] }) {
+  return (
+    <details className="dashboard-hint" aria-label="Review list">
+      <summary>
+        {items.length} account{items.length === 1 ? '' : 's'} to review -- none of the uncertain matches was merged
+      </summary>
+      <Button variant="secondary" className="btn-compact" onClick={() => downloadCsv('review-list.csv', items, REVIEW_COLUMNS)}>
+        Download review list (CSV)
+      </Button>
+      <table className="accounts-management-table">
+        <thead>
+          <tr>
+            {REVIEW_COLUMNS.map((c) => (
+              <th key={c.key}>{c.header}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={`${item.account_name}-${item.reason}`}>
+              <td>{item.account_name}</td>
+              <td>{item.reason}</td>
+              <td>{item.detail}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  )
+}
+
 function UploadPanel({ onImported }: { onImported: () => void }) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<{ filename: string; contentBase64: string; preview: ImportPreview } | null>(null)
@@ -93,6 +134,7 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [appliedChanges, setAppliedChanges] = useState<ImportGradeChanges | null>(null)
+  const [reviewItems, setReviewItems] = useState<ImportReviewItem[]>([])
 
   async function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -101,6 +143,7 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
     setError(null)
     setMessage(null)
     setAppliedChanges(null)
+    setReviewItems([])
     setPending(null)
     try {
       const contentBase64 = await readAsBase64(file)
@@ -126,6 +169,7 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
           `${result.visits_updated} updated, ${result.calls_added} call(s) added.`,
       )
       setAppliedChanges(result)
+      setReviewItems(result.review_items ?? [])
       onImported()
     } catch (err) {
       setError((err as Error).message)
@@ -161,6 +205,7 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
       {error && <div className="dashboard-hint data-source-error">{error}</div>}
       {message && <div className="dashboard-hint">{message}</div>}
       {appliedChanges && <GradeChangeList changes={appliedChanges} label="Grade changes from this import" />}
+      {reviewItems.length > 0 && <ReviewList items={reviewItems} />}
 
       {preview && (
         <div className="dashboard-hint" aria-label="Import preview">
