@@ -382,6 +382,10 @@ class RoutePlan(Base):
     unscheduled_recorded: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    # How its stop order was worked out when it was made or last re-optimized
+    # (S-N3.1): True = road distances, False = straight-line because road
+    # routing was unavailable, None = a plan saved before this was recorded.
+    built_with_road_distances: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     stops: Mapped[list["RoutePlanStop"]] = relationship(
         back_populates="plan", cascade="all, delete-orphan", order_by="RoutePlanStop.stop_order"

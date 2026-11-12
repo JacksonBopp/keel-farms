@@ -31,6 +31,7 @@ import {
 import type {
   AccountRecommendation,
   ActivityType,
+  DistanceMode,
   OnTheWayProspect,
   PlanDay,
   PlanReview,
@@ -77,6 +78,7 @@ type DisplayRoute = {
   days_by_rep: Record<string, PlanDay[]>
   route_geometry: Record<string, [number, number][] | null>
   totals: { by_rep: Record<string, PlanTotals>; overall: PlanTotals }
+  distances?: DistanceMode
 }
 
 // Dates arrive as plain 'YYYY-MM-DD'. Appending a local midnight avoids
@@ -258,18 +260,25 @@ type CsvRow = {
   reason: string
 }
 
-const CSV_COLUMNS: { key: keyof CsvRow; header: string }[] = [
-  { key: 'rep', header: 'Rep' },
-  { key: 'day', header: 'Day' },
-  { key: 'stop_order', header: 'Stop #' },
-  { key: 'account_name', header: 'Account' },
-  { key: 'city', header: 'City' },
-  { key: 'distance_from_previous_miles', header: 'Distance from Previous (mi)' },
-  { key: 'due_date', header: 'Due' },
-  { key: 'locked', header: 'Locked' },
-  { key: 'activity', header: 'Activity' },
-  { key: 'reason', header: 'Why' },
-]
+// The miles header says when they're straight-line (S-N3.1), so an export
+// read away from the app isn't taken for road miles.
+function csvColumns(straightLine: boolean): { key: keyof CsvRow; header: string }[] {
+  return [
+    { key: 'rep', header: 'Rep' },
+    { key: 'day', header: 'Day' },
+    { key: 'stop_order', header: 'Stop #' },
+    { key: 'account_name', header: 'Account' },
+    { key: 'city', header: 'City' },
+    {
+      key: 'distance_from_previous_miles',
+      header: straightLine ? 'Distance from Previous (straight-line mi)' : 'Distance from Previous (mi)',
+    },
+    { key: 'due_date', header: 'Due' },
+    { key: 'locked', header: 'Locked' },
+    { key: 'activity', header: 'Activity' },
+    { key: 'reason', header: 'Why' },
+  ]
+}
 
 // One row per stop, in the order a driver works: by rep, then day, then
 // the stop's number within that day.
@@ -631,7 +640,7 @@ export function WeekPlanView() {
         downloadCsv(
           `keel-farms-${view === 'plan' ? 'plan' : 'suggested-route'}-${activeDay === 'all' ? plan.week_start : activeDay}.csv`,
           toCsvRows(display, repNames, activeDay),
-          CSV_COLUMNS,
+          csvColumns(display.distances === 'straight_line'),
         )
       }
       disabled={repNames.length === 0}
@@ -689,6 +698,19 @@ export function WeekPlanView() {
         <>
           {actionError && <div className="plan-notice plan-notice-error">Couldn't save that change: {actionError}</div>}
           {prospectsError && <div className="plan-notice plan-notice-error">{prospectsError}</div>}
+          {display.distances === 'straight_line' && (
+            <div className="plan-notice plan-notice-warning" role="status">
+              <Icon name="warning" /> Road routing is unavailable, so{' '}
+              {view === 'suggested' || plan.stop_order_distances === 'straight_line' ? 'miles and stop order use' : 'the miles shown use'}{' '}
+              straight-line distances, which run shorter than real roads.
+            </div>
+          )}
+          {view === 'plan' && display.distances !== 'straight_line' && plan.stop_order_distances === 'straight_line' && (
+            <div className="plan-notice plan-notice-warning" role="status">
+              <Icon name="warning" /> This plan's stop order was worked out with straight-line distances (road routing
+              was unavailable when it was made).{plan.editable && ' Re-optimize to use roads.'}
+            </div>
+          )}
 
           <div className="plan-actions">
             {isEditing ? (
