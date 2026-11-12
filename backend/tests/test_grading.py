@@ -75,6 +75,19 @@ def test_grade_bands_follow_the_sponsor_playbook(db_session, monthly, grade, act
     assert (result.grade, result.action, result.interval_days) == (grade, action, interval)
 
 
+@pytest.mark.parametrize(
+    ("monthly", "grade"),
+    [(59.99, "D"), (60.00, "C"), (239.99, "C"), (240.00, "B"), (399.99, "B"), (400.00, "A")],
+)
+def test_each_cutoff_is_inclusive_to_the_cent(db_session, monthly, grade):
+    """TC-2.1.1 / AC-2.1.1: a cent under a cutoff stays below it; exactly on it moves up."""
+    account = _account(db_session, monthly)
+
+    result = grade_all_accounts(db_session, TODAY)[account.id]
+
+    assert (result.monthly_sales, result.grade) == (monthly, grade)
+
+
 def test_a_fallen_off_account_is_drop_not_call_only(db_session):
     account = _account(db_session, monthly_sales=20, last_year_sales=1500)
 
