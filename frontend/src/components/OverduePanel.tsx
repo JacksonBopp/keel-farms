@@ -56,7 +56,7 @@ export function OverduePanel({ repName, grade = 'all' }: { repName: string | 'al
         today, whatever the period above. On-Demand (D) accounts are never overdue.
       </p>
       {overdue.length > 0 && (
-        <div className="table-wrap">
+        <div className="table-wrap" role="region" aria-label="Overdue accounts table" tabIndex={0}>
           <table className="accounts-management-table overdue-table">
             <thead>
               <tr>

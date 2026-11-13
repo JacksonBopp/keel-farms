@@ -150,7 +150,7 @@ export function RepWeekSetup({
             Each rep's standard week (Reps tab), or their check-ins where none is set. Change a day for this week
             only; the suggested route follows at once, and a saved plan on Reset to suggested.
           </p>
-          <div className="table-wrap">
+          <div className="table-wrap" role="region" aria-label="Rep week setup table" tabIndex={0}>
             <table className="week-setup-table">
               <thead>
                 <tr>

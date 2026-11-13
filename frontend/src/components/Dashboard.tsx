@@ -592,7 +592,7 @@ export function Dashboard() {
         </div>
       </div>
 
-      <div className="table-wrap">
+      <div className="table-wrap" role="region" aria-label="Accounts table" tabIndex={0}>
         <table>
           <thead>
             <tr>

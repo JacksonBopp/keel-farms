@@ -392,7 +392,7 @@ export function RepsView() {
       {reps.length === 0 ? (
         <p className="dashboard-hint">No reps yet.</p>
       ) : (
-        <div className="table-wrap">
+        <div className="table-wrap" role="region" aria-label="Reps table" tabIndex={0}>
           <table className="accounts-management-table reps-table">
             <thead>
               <tr>

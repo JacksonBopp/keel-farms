@@ -391,6 +391,11 @@ function AccountRow({
   const [showHistory, setShowHistory] = useState(false)
   const [showReceiving, setShowReceiving] = useState(false)
   const [showLocation, setShowLocation] = useState(false)
+  // Each button's accessible name starts with its visible text, so a voice
+  // user can say what they see ("click Edit hours") -- WCAG 2.5.3, S-N5.1.
+  const historyLabel = showHistory ? 'Hide history' : 'History'
+  const hoursLabel = showReceiving ? 'Close hours' : 'Edit hours'
+  const locationLabel = showLocation ? 'Close location' : account.latitude == null ? 'Set location' : 'Edit location'
 
   async function handleToggleActive() {
     setBusy(true)
@@ -488,27 +493,27 @@ function AccountRow({
               className="btn-compact"
               onClick={() => setShowHistory(!showHistory)}
               aria-expanded={showHistory}
-              aria-label={`Grade history of ${account.name}`}
+              aria-label={`${historyLabel} for ${account.name}`}
             >
-              {showHistory ? 'Hide history' : 'History'}
+              {historyLabel}
             </Button>
             <Button
               variant="secondary"
               className="btn-compact"
               onClick={() => setShowReceiving(!showReceiving)}
               aria-expanded={showReceiving}
-              aria-label={`Delivery hours of ${account.name}`}
+              aria-label={`${hoursLabel} for ${account.name}`}
             >
-              {showReceiving ? 'Close hours' : 'Edit hours'}
+              {hoursLabel}
             </Button>
             <Button
               variant="secondary"
               className="btn-compact"
               onClick={() => setShowLocation(!showLocation)}
               aria-expanded={showLocation}
-              aria-label={`Location of ${account.name}`}
+              aria-label={`${locationLabel} for ${account.name}`}
             >
-              {showLocation ? 'Close location' : account.latitude == null ? 'Set location' : 'Edit location'}
+              {locationLabel}
             </Button>
           </div>
           {error && <div className="dashboard-hint data-source-error">{error}</div>}

@@ -248,7 +248,7 @@ export function ProspectsView() {
         </div>
       </div>
 
-      <div className="table-wrap">
+      <div className="table-wrap" role="region" aria-label="Prospects table" tabIndex={0}>
         <table>
           <thead>
             <tr>
