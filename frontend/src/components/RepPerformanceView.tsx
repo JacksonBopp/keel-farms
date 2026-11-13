@@ -171,7 +171,7 @@ export function RepPerformanceView() {
         </div>
       </div>
 
-      <div className="table-wrap">
+      <div className="table-wrap" role="region" aria-label="Rep performance table" tabIndex={0}>
         <table>
           <thead>
             <tr>

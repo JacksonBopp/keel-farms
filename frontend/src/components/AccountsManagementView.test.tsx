@@ -97,7 +97,7 @@ describe('AccountsManagementView', () => {
     render(<AccountsManagementView />)
 
     expect(await screen.findByText('Closed Mon · 9:00 am - 2:30 pm')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Delivery hours of Alpha Vineyard' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Edit hours for Alpha Vineyard' }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'Closed Fri' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save hours' }))
 
@@ -213,7 +213,7 @@ describe('AccountsManagementView', () => {
     ])
 
     render(<AccountsManagementView />)
-    await userEvent.click(await screen.findByRole('button', { name: 'Grade history of Alpha Vineyard' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'History for Alpha Vineyard' }))
 
     const table = await screen.findByRole('table', { name: 'Grade history' })
     expect(mockedFetchHistory).toHaveBeenCalledWith(1)
@@ -231,7 +231,7 @@ describe('AccountsManagementView', () => {
     mockedFetchHistory.mockResolvedValue([])
 
     render(<AccountsManagementView />)
-    await userEvent.click(await screen.findByRole('button', { name: 'Grade history of Alpha Vineyard' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'History for Alpha Vineyard' }))
 
     expect(await screen.findByText('No grades recorded yet -- the next import records one.')).toBeInTheDocument()
   })
@@ -424,7 +424,7 @@ describe('AccountsManagementView', () => {
       mockedFetchReps.mockResolvedValue(reps)
       render(<AccountsManagementView />)
 
-      await userEvent.click(await screen.findByRole('button', { name: 'Location of Alpha Vineyard' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Edit location for Alpha Vineyard' }))
 
       const editor = screen.getByRole('group', { name: 'Location of Alpha Vineyard' })
       expect(within(editor).getByRole('textbox', { name: 'Latitude' })).toHaveValue('28.02')

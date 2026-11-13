@@ -10,6 +10,18 @@
   --accent: #c98a1f;
   --accent-bg: rgba(217, 164, 65, 0.14);
   --accent-border: rgba(217, 164, 65, 0.5);
+  /* Text colors that meet WCAG AA (4.5:1) on --bg, --code-bg and their own
+     tinted badge backgrounds -- checked in a real browser with axe (S-N5.1).
+     --accent stays the brand gold for fills and borders; text uses
+     --accent-text. */
+  --text-muted: #6f6253;
+  --accent-text: #8a5a0b;
+  --tone-good: #166534;
+  --tone-info: #1d4ed8;
+  --tone-warn: #92400e;
+  --tone-bad: #b91c1c;
+  --tone-neutral: #57534e;
+  --tone-slate: #475569;
   --social-bg: rgba(244, 243, 236, 0.5);
   --shadow:
     rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
@@ -55,6 +67,14 @@
     --accent: #f2c14e;
     --accent-bg: rgba(242, 193, 78, 0.16);
     --accent-border: rgba(242, 193, 78, 0.5);
+    --text-muted: #b3a289;
+    --accent-text: #f2c14e;
+    --tone-good: #4ade80;
+    --tone-info: #93c5fd;
+    --tone-warn: #fbbf24;
+    --tone-bad: #fca5a5;
+    --tone-neutral: #c4bdb4;
+    --tone-slate: #a5b4c8;
     --social-bg: rgba(47, 48, 58, 0.5);
     --shadow:
       rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
@@ -151,10 +171,9 @@
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--text);
-  opacity: 0.6;
   padding: 0 var(--space-2);
   margin-bottom: 2px;
+  color: var(--text-muted);
 }
 
 .nav-item {
@@ -179,7 +198,7 @@
 
 .nav-item.nav-item-active {
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -301,7 +320,7 @@
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--accent-text);
   border: 1px solid var(--accent-border);
   white-space: nowrap;
 }
@@ -335,12 +354,12 @@
 
 .status-online {
   border-color: #22c55e;
-  color: #16a34a;
+  color: var(--tone-good);
 }
 
 .status-offline {
   border-color: #ef4444;
-  color: #dc2626;
+  color: var(--tone-bad);
 }
 
 .dashboard-empty {
@@ -350,9 +369,8 @@
 
 .dashboard-hint {
   font-size: 14px;
-  color: var(--text);
-  opacity: 0.75;
   margin-top: 4px;
+  color: var(--text-muted);
 }
 
 /* Shared action-button system (components/ui/Button.tsx) -- replaces
@@ -404,7 +422,7 @@
 
 .btn-secondary:hover:not(:disabled) {
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .btn-ghost {
@@ -422,7 +440,7 @@
 .btn-danger {
   background: rgba(220, 38, 38, 0.1);
   border-color: rgba(220, 38, 38, 0.4);
-  color: #dc2626;
+  color: var(--tone-bad);
 }
 
 .btn-danger:hover:not(:disabled) {
@@ -439,12 +457,12 @@
 }
 
 .empty-state-icon {
-  color: var(--accent);
+  color: var(--accent-text);
   opacity: 0.8;
 }
 
 .empty-state-error .empty-state-icon {
-  color: #dc2626;
+  color: var(--tone-bad);
 }
 
 .empty-state-title {
@@ -456,9 +474,8 @@
 
 .empty-state-hint {
   font-size: 14px;
-  color: var(--text);
-  opacity: 0.8;
   max-width: 520px;
+  color: var(--text-muted);
 }
 
 .summary-cards {
@@ -485,16 +502,15 @@
 
 .card-label {
   font-size: 13px;
-  color: var(--text);
-  opacity: 0.8;
+  color: var(--text-muted);
 }
 
 .card-alert .card-value {
-  color: #dc2626;
+  color: var(--tone-bad);
 }
 
 .card-good .card-value {
-  color: #16a34a;
+  color: var(--tone-good);
 }
 
 /* Routes tab week picker: ← Prev · Oct 5 – 11 (This week) Draft · Next → */
@@ -531,19 +547,19 @@
 }
 
 .plan-status-draft {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-bg);
   border-color: var(--accent-border);
 }
 
 .plan-status-suggested {
-  color: #2563eb;
+  color: var(--tone-info);
   background: rgba(37, 99, 235, 0.08);
   border-color: rgba(37, 99, 235, 0.35);
 }
 
 .plan-status-approved {
-  color: #16a34a;
+  color: var(--tone-good);
   background: rgba(22, 163, 74, 0.1);
   border-color: rgba(22, 163, 74, 0.4);
 }
@@ -627,7 +643,7 @@
   margin-bottom: var(--space-3);
   background: rgba(220, 38, 38, 0.08);
   border-color: rgba(220, 38, 38, 0.4);
-  color: #b91c1c;
+  color: var(--tone-bad);
 }
 
 .plan-notice li .btn {
@@ -776,7 +792,7 @@
   display: inline-flex;
   margin-right: 4px;
   vertical-align: -2px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .plan-stop-due {
@@ -803,18 +819,18 @@
 }
 
 .plan-badge-good {
-  color: #16a34a;
+  color: var(--tone-good);
   border-color: rgba(22, 163, 74, 0.4);
 }
 
 /* A stop labeled as a delivery or brand ambassador activity (S-4.10). */
 .plan-badge-activity {
-  color: #2563eb;
+  color: var(--tone-info);
   border-color: rgba(37, 99, 235, 0.4);
 }
 
 .plan-badge-warn {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent-border);
 }
 
@@ -844,7 +860,7 @@
 .rep-pills button.pill-active {
   background: var(--accent-bg);
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -915,9 +931,11 @@
 }
 
 .sort-arrow {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
+/* Focusable (tabIndex 0, role region) so a keyboard user can scroll a
+   table that's wider than a phone screen with the arrow keys (S-N5.1). */
 .table-wrap {
   overflow-x: auto;
 }
@@ -970,7 +988,7 @@ th.sortable {
 }
 
 th.sortable:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .plan-stop-actions {
@@ -1059,7 +1077,7 @@ th.sortable:hover {
 }
 
 .override-error {
-  color: #b91c1c;
+  color: var(--tone-bad);
   font-size: 12px;
 }
 
@@ -1074,31 +1092,31 @@ th.sortable:hover {
 
 .badge-on_demand {
   background: rgba(87, 83, 78, 0.12);
-  color: #57534e;
+  color: var(--tone-neutral);
   border-color: rgba(87, 83, 78, 0.3);
 }
 
 .badge-review {
   background: rgba(239, 68, 68, 0.12);
-  color: #dc2626;
+  color: var(--tone-bad);
   border-color: rgba(239, 68, 68, 0.3);
 }
 
 .badge-below_target {
   background: rgba(245, 158, 11, 0.12);
-  color: #b45309;
+  color: var(--tone-warn);
   border-color: rgba(245, 158, 11, 0.3);
 }
 
 .badge-maintain {
   background: rgba(59, 130, 246, 0.12);
-  color: #2563eb;
+  color: var(--tone-info);
   border-color: rgba(59, 130, 246, 0.3);
 }
 
 .badge-increase_frequency {
   background: rgba(34, 197, 94, 0.12);
-  color: #16a34a;
+  color: var(--tone-good);
   border-color: rgba(34, 197, 94, 0.3);
 }
 
@@ -1106,39 +1124,39 @@ th.sortable:hover {
    stops; D (Call Only / Drop) doesn't, so it reads as muted. */
 .badge-grade-A {
   background: rgba(34, 197, 94, 0.14);
-  color: #15803d;
+  color: var(--tone-good);
   border-color: rgba(34, 197, 94, 0.35);
   font-weight: 600;
 }
 
 .badge-grade-B {
   background: rgba(59, 130, 246, 0.12);
-  color: #2563eb;
+  color: var(--tone-info);
   border-color: rgba(59, 130, 246, 0.3);
 }
 
 .badge-grade-C {
   background: rgba(245, 158, 11, 0.12);
-  color: #b45309;
+  color: var(--tone-warn);
   border-color: rgba(245, 158, 11, 0.3);
 }
 
 .badge-grade-D {
   background: rgba(87, 83, 78, 0.1);
-  color: #57534e;
+  color: var(--tone-neutral);
   border-color: rgba(87, 83, 78, 0.25);
 }
 
 .badge-grade-new {
   background: var(--accent-bg);
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent-border);
 }
 
 .reason-detail {
   font-size: 12px;
-  opacity: 0.75;
   margin-top: 2px;
+  color: var(--text-muted);
 }
 
 .tabs {
@@ -1190,15 +1208,13 @@ th.sortable:hover {
 .route-count {
   font-size: 13px;
   font-weight: 400;
-  color: var(--text);
-  opacity: 0.75;
+  color: var(--text-muted);
 }
 
 .route-rep-tenure {
   font-size: 12px;
-  color: var(--text);
-  opacity: 0.7;
   margin-bottom: 12px;
+  color: var(--text-muted);
 }
 
 .route-list {
@@ -1229,22 +1245,20 @@ th.sortable:hover {
 }
 
 .route-stop-name svg {
-  color: var(--accent);
+  color: var(--accent-text);
   flex-shrink: 0;
 }
 
 .route-stop-distance {
   font-family: var(--mono);
   font-size: 12px;
-  color: var(--text);
-  opacity: 0.75;
   white-space: nowrap;
+  color: var(--text-muted);
 }
 
 .route-stop-city {
   font-size: 13px;
-  color: var(--text);
-  opacity: 0.8;
+  color: var(--text-muted);
 }
 
 .route-stop-reason {
@@ -1318,7 +1332,7 @@ th.sortable:hover {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-text);
   font: inherit;
   cursor: pointer;
   text-align: left;
@@ -1496,7 +1510,7 @@ th.sortable:hover {
 
 .grade-select:hover:not(:disabled) {
   border-color: var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .grade-select:focus-visible {
@@ -1530,7 +1544,7 @@ th.sortable:hover {
 .btn.account-deactivate:hover:not(:disabled) {
   background: rgba(220, 38, 38, 0.08);
   border-color: rgba(220, 38, 38, 0.4);
-  color: #dc2626;
+  color: var(--tone-bad);
 }
 
 /* Visually hidden but still keyboard/screen-reader accessible -- the
@@ -1565,19 +1579,19 @@ th.sortable:hover {
 
 .badge-prospect-high_potential {
   background: rgba(34, 197, 94, 0.12);
-  color: #16a34a;
+  color: var(--tone-good);
   border-color: rgba(34, 197, 94, 0.3);
 }
 
 .badge-prospect-some_potential {
   background: rgba(245, 158, 11, 0.12);
-  color: #b45309;
+  color: var(--tone-warn);
   border-color: rgba(245, 158, 11, 0.3);
 }
 
 .badge-prospect-low_signal {
   background: rgba(148, 163, 184, 0.15);
-  color: #64748b;
+  color: var(--tone-slate);
   border-color: rgba(148, 163, 184, 0.3);
 }
 
@@ -1671,7 +1685,7 @@ code {
   font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--accent);
+  color: var(--accent-text);
   margin: 4px 0 6px;
 }
 
@@ -1689,9 +1703,15 @@ button.map-legend-item:hover {
   border-color: var(--accent);
 }
 
+/* Toggled off: struck through and the dot dimmed, but the label keeps
+   readable contrast (S-N5.1) -- it's still a button you can turn back on. */
 button.map-legend-item[aria-pressed='false'] {
-  opacity: 0.45;
+  color: var(--text-muted);
   text-decoration: line-through;
+}
+
+button.map-legend-item[aria-pressed='false'] .map-legend-dot {
+  opacity: 0.45;
 }
 
 .map-legend-dot {
@@ -1732,7 +1752,7 @@ button.map-legend-item[aria-pressed='false'] {
 }
 
 .prospect-links a {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Daily routes (Routes tab): each rep's week is a set of day trips. */
@@ -1772,7 +1792,7 @@ button.map-legend-item[aria-pressed='false'] {
   border-radius: 999px;
   background: var(--accent-bg);
   border: 1px solid var(--accent-border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 600;
 }
@@ -1798,7 +1818,7 @@ button.map-legend-item[aria-pressed='false'] {
 }
 
 .route-day-map-link {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .route-day-send-status {
