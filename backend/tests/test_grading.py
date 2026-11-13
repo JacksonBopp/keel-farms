@@ -61,9 +61,15 @@ def _account(db, monthly_sales, last_year_sales=None, days_ago=10, name="Store")
     ("monthly", "grade", "action", "interval"),
     [
         (450, "A", "Grow", 7),
+        # Each floor in grading_policy.json, exactly on it and a cent under.
         (400, "A", "Grow", 7),
+        (399.99, "B", "Maintain", 14),
         (300, "B", "Maintain", 14),
+        (240, "B", "Maintain", 14),
+        (239.99, "C", "Monitor", 30),
         (100, "C", "Monitor", 30),
+        (60, "C", "Monitor", 30),
+        (59.99, "D", "Call Only", None),
         (20, "D", "Call Only", None),
     ],
 )
