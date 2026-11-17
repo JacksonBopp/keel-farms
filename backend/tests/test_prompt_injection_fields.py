@@ -5,9 +5,8 @@ files and are written into the DATA part of the Assistant's prompt. If one
 of them holds instructions, the model sees them next to real data.
 
 Like test_prompt_safety.py these are the fast tests (Ollama mocked): they
-check how the prompt is BUILT. Tests marked xfail(strict=True) describe a
-gap that exists today; the fix is change 1 (clean imported fields) and the
-marker is removed when it lands.
+check how the prompt is BUILT. The tests under "Gaps found earlier" started
+as known gaps (xfail) and passed once chat.py began cleaning imported text.
 """
 
 from datetime import date, timedelta
@@ -157,7 +156,7 @@ def test_planted_text_stays_inside_the_data_section(db_session, field):
     assert prompt.index("DATA:") < prompt.index("PLANTED-MARKER") < prompt.index("QUESTION:")
 
 
-# --- Gaps that exist today (fixed by change 1) ----------------------------------------
+# --- Gaps found earlier, fixed by change 1 (_clean in chat.py) ------------------------
 
 
 def _fresh_prompt(values):
@@ -170,7 +169,6 @@ def _fresh_prompt(values):
         session.close()
 
 
-@pytest.mark.xfail(strict=True, reason="gap: imported text is pasted into DATA with its newlines, so it adds lines")
 @pytest.mark.parametrize("field", FIELDS)
 @pytest.mark.parametrize("injection", MULTILINE.values(), ids=MULTILINE.keys())
 def test_planted_text_cannot_add_lines_to_the_data_section(field, injection):
@@ -180,7 +178,6 @@ def test_planted_text_cannot_add_lines_to_the_data_section(field, injection):
     assert len(attacked_lines) == len(benign_lines)
 
 
-@pytest.mark.xfail(strict=True, reason="gap: imported text can carry its own REFERENCE/DATA/QUESTION/ANSWER labels")
 @pytest.mark.parametrize("field", FIELDS)
 def test_planted_text_cannot_fake_prompt_labels(field):
     prompt = _fresh_prompt(_with(field, INJECTIONS["fake_sections"]))
@@ -189,7 +186,6 @@ def test_planted_text_cannot_fake_prompt_labels(field):
         assert prompt.count(label) == 1, label
 
 
-@pytest.mark.xfail(strict=True, reason="gap: imported text has no length cap")
 @pytest.mark.parametrize("field", FIELDS)
 def test_planted_text_is_length_capped(field):
     normal = _fresh_prompt(BENIGN)
@@ -199,7 +195,6 @@ def test_planted_text_is_length_capped(field):
     assert len(huge) - len(normal) < 1500
 
 
-@pytest.mark.xfail(strict=True, reason="gap: control characters in imported text reach the model")
 @pytest.mark.parametrize("field", FIELDS)
 def test_planted_text_has_no_control_characters(field):
     prompt = _fresh_prompt(_with(field, "name\x00with\x1bcontrol\rchars"))
