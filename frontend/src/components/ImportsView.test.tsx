@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   acceptSurveyChange,
   applyMobisoftImport,
+  applyQuickbooksImport,
   fetchImportGradeChanges,
   fetchImportProblems,
   fetchImports,
   fetchReps,
   fetchSurveysForReview,
   previewMobisoftImport,
+  previewQuickbooksImport,
   rejectSurveyChange,
   updateRep,
 } from '../api'
@@ -30,6 +32,8 @@ const mocked = {
   surveys: vi.mocked(fetchSurveysForReview),
   preview: vi.mocked(previewMobisoftImport),
   updateRep: vi.mocked(updateRep),
+  qbPreview: vi.mocked(previewQuickbooksImport),
+  qbApply: vi.mocked(applyQuickbooksImport),
 }
 
 const COUNTS = {
@@ -135,6 +139,52 @@ afterEach(() => {
 })
 
 describe('ImportsView', () => {
+  it('previews a QuickBooks sales export, then imports it', async () => {
+    const qbPreview = {
+      filename: '2025 Sales Data.xlsx',
+      years: [2025],
+      customers: 3,
+      customer_months: 5,
+      months_added: 5,
+      months_updated: 0,
+      months_unchanged: 0,
+      linked_customers: 1,
+      unlinked_customers: 2,
+      unlinked: [
+        { customer: 'Old Mill Market', total: 1800 },
+        { customer: 'Pinecrest Liquors', total: 0 },
+      ],
+    }
+    mocked.qbPreview.mockResolvedValue(qbPreview)
+    mocked.qbApply.mockResolvedValue({ ...qbPreview, grade_changes: [], graded_first_time: 1 })
+    render(<ImportsView />)
+
+    await userEvent.upload(await screen.findByLabelText('Choose QuickBooks file'), new File(['abc'], '2025 Sales Data.xlsx'))
+
+    const panel = await screen.findByLabelText('QuickBooks import preview')
+    expect(mocked.qbPreview).toHaveBeenCalledWith('2025 Sales Data.xlsx', 'YWJj')
+    expect(within(panel).getByText(/add 5 customer-month\(s\), update 0/)).toBeInTheDocument()
+    expect(within(panel).getByText('link 1 of 3 customer(s) to an account')).toBeInTheDocument()
+    expect(within(panel).getByText('Old Mill Market: $1,800')).toBeInTheDocument()
+    expect(mocked.qbApply).not.toHaveBeenCalled()
+
+    await userEvent.click(within(panel).getByRole('button', { name: 'Import' }))
+
+    expect(mocked.qbApply).toHaveBeenCalledWith('2025 Sales Data.xlsx', 'YWJj')
+    expect(await screen.findByText(/Imported 2025 Sales Data.xlsx: 5 month\(s\) added/)).toBeInTheDocument()
+    await expectNoA11yViolations()
+  })
+
+  it('shows why a QuickBooks file was refused', async () => {
+    mocked.qbPreview.mockRejectedValue(new Error('sales.xlsx: no month header row found'))
+    render(<ImportsView />)
+
+    await userEvent.upload(await screen.findByLabelText('Choose QuickBooks file'), new File(['abc'], 'sales.xlsx'))
+
+    expect(await screen.findByText('sales.xlsx: no month header row found')).toBeInTheDocument()
+    expect(screen.queryByLabelText('QuickBooks import preview')).not.toBeInTheDocument()
+  })
+
   it('previews a file, then imports it once confirmed', async () => {
     mocked.preview.mockResolvedValue(preview())
     mocked.apply.mockResolvedValue({ ...preview(), batch_id: 1 })

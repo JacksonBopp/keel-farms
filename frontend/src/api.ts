@@ -15,6 +15,8 @@ import type {
   ImportBatchRecord,
   ImportGradeChanges,
   ImportPreview,
+  QuickbooksApplyResult,
+  QuickbooksPreview,
   ImportProblemDetail,
   LocationLookup,
   OnTheWayProspect,
@@ -548,6 +550,23 @@ export async function previewMobisoftImport(filename: string, contentBase64: str
 
 export async function applyMobisoftImport(filename: string, contentBase64: string): Promise<ImportApplyResult> {
   return mobisoftUpload('apply', filename, contentBase64)
+}
+
+async function quickbooksUpload<T>(action: 'preview' | 'apply', filename: string, contentBase64: string): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}/api/imports/quickbooks/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, content_base64: contentBase64 }),
+  })
+  return jsonOrError(res, action === 'preview' ? 'Could not check the file' : 'Import failed')
+}
+
+export async function previewQuickbooksImport(filename: string, contentBase64: string): Promise<QuickbooksPreview> {
+  return quickbooksUpload('preview', filename, contentBase64)
+}
+
+export async function applyQuickbooksImport(filename: string, contentBase64: string): Promise<QuickbooksApplyResult> {
+  return quickbooksUpload('apply', filename, contentBase64)
 }
 
 export async function fetchImports(): Promise<ImportBatchRecord[]> {
