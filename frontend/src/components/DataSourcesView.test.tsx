@@ -152,6 +152,18 @@ describe('DataSourcesView', () => {
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
   })
 
+  it('shows error messages in a colour readable in both themes (WCAG 1.4.3)', async () => {
+    onTestFinished(addAppStyles())
+    mockedFetch.mockResolvedValue([
+      source({ last_refresh_status: 'error', last_refresh_message: 'Could not reach the feed.' }),
+    ])
+    render(<DataSourcesView />)
+    const error = await screen.findByText(/could not reach the feed/i)
+    for (const theme of ['light', 'dark'] as const) {
+      expect(textContrast(error, theme), theme).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
   it('announces a successful refresh as a status, not an error, readable in both themes', async () => {
     onTestFinished(addAppStyles())
     const done = 'Added 2 new prospect(s), skipped 0 already-seen record(s).'

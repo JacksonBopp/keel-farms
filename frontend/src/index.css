@@ -1300,8 +1300,10 @@ th.sortable:hover {
   margin-top: 4px;
 }
 
+/* Errors use the theme's own error tone: #a66a3f was 4.3:1 light and
+   4.0:1 dark, under WCAG 1.4.3's 4.5:1 for text. */
 .data-source-error {
-  color: #a66a3f;
+  color: var(--tone-bad);
 }
 
 /* A refresh that worked: a status, not an error, in a colour that keeps
