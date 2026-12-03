@@ -18,7 +18,14 @@ import httpx
 from sqlalchemy import select
 
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
-from app.db.import_mobisoft import GEOCODE_CACHE_CSV, GeocodeCache, address_queries
+from app.db import import_mobisoft
+from app.db.import_mobisoft import (
+    GEOCODE_CACHE_CSV,
+    GeocodeCache,
+    address_queries,
+    build_pinata_address_book,
+    parse_store_key,
+)
 from app.db.models import Account, LocationSource
 from app.services.account_management import AccountNotFoundError, _serialize
 from app.services.distance import haversine_miles
@@ -41,9 +48,17 @@ def _distance(latitude: float, longitude: float) -> dict:
     return {"miles_from_keel_farms": round(miles, 1), "outside_service_area": miles > SERVICE_RADIUS_MILES}
 
 
-def _why_no_location(account: Account) -> str:
+def _why_no_location(account: Account, pinata_book: dict[tuple[str, int], str]) -> str:
     if account.street_address:
         return "Its address couldn't be placed on the map -- check it, or drop the pin by hand."
+    # The importer also tries the store's Piñata address, which it doesn't
+    # keep on the account: one there means the geocoders couldn't place it.
+    pinata_address = pinata_book.get(parse_store_key(account.name))
+    if pinata_address:
+        return (
+            f"Its address from Piñata ({pinata_address}) couldn't be placed on the map -- "
+            "check it, or drop the pin by hand."
+        )
     if account.quickbooks_name:
         return "QuickBooks has no street address for it."
     return "No address on file: it isn't matched to a QuickBooks customer."
@@ -54,6 +69,7 @@ def accounts_needing_location(db) -> list[dict]:
     accounts = db.execute(
         select(Account).where(Account.is_active, Account.latitude.is_(None)).order_by(Account.name)
     ).scalars()
+    pinata_book = build_pinata_address_book(import_mobisoft.PINATA_CSV)
     return [
         {
             "account_id": a.id,
@@ -62,7 +78,7 @@ def accounts_needing_location(db) -> list[dict]:
             "street_address": a.street_address,
             "zip_code": a.zip_code,
             "rep_name": a.rep.name,
-            "reason": _why_no_location(a),
+            "reason": _why_no_location(a, pinata_book),
         }
         for a in accounts
     ]

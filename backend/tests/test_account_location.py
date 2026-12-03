@@ -110,6 +110,35 @@ def test_accounts_with_no_pin_are_listed_with_why(db_session):
     }
 
 
+def test_an_address_the_geocoder_could_not_place_is_not_called_no_address(tmp_path, monkeypatch, db_session):
+    # TC-1.8.1: the importer tried a Piñata address for an account matched to
+    # no QuickBooks customer, and no geocoder placed it. The account is
+    # listed as before, but its reason must not say it has no address.
+    address = "9999 Imaginary Nowhere Rd, Atlantis Shoals, FL 39999, USA"
+    pinata = tmp_path / "pinata.csv"
+    pinata.write_text(
+        "LOCATION_NAME,ADDRESS\n"
+        f'Publix #9901,"{address}"\n'
+        'Publix #9903,"7 Elm St, Dover, FL 33527, USA"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(import_mobisoft, "PINATA_CSV", pinata)
+    rep = _rep(db_session)
+    _unplaced(db_session, rep, "Publix #9901")
+    _unplaced(db_session, rep, "Publix #9902")
+    _unplaced(db_session, rep, "Publix #9903", quickbooks_name="Publix #9903")
+
+    listed = {a["account_name"]: a["reason"] for a in accounts_needing_location(db_session)}
+
+    assert listed == {
+        "Publix #9901": f"Its address from Piñata ({address}) couldn't be placed on the map -- check it, "
+        "or drop the pin by hand.",
+        "Publix #9902": "No address on file: it isn't matched to a QuickBooks customer.",
+        "Publix #9903": "Its address from Piñata (7 Elm St, Dover, FL 33527, USA) couldn't be placed on the map "
+        "-- check it, or drop the pin by hand.",
+    }
+
+
 def test_looking_up_an_address_uses_the_importer_geocoders_and_saves_nothing(tmp_path, db_session):
     query = address_queries("12 Oak St", "Dover", "FL", "33527")[0]
     cache = _cache(tmp_path, [[query, "27.99", "-82.22"]])
