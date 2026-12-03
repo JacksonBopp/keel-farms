@@ -14,6 +14,8 @@ IMPORT_ROUTES = [
     ("post", "/api/imports/mobisoft/apply"),
     ("post", "/api/imports/mobisoft/surveys/1/accept"),
     ("post", "/api/imports/mobisoft/surveys/1/reject"),
+    ("post", "/api/imports/quickbooks/preview"),
+    ("post", "/api/imports/quickbooks/apply"),
     ("post", "/api/route-import/preview"),
     ("post", "/api/route-import/apply"),
     ("post", "/api/data-sources"),

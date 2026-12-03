@@ -766,6 +766,23 @@ export type ImportReviewItem = { account_name: string; reason: string; detail: s
 
 export type ImportApplyResult = ImportPreview & { batch_id: number; review_items?: ImportReviewItem[] }
 
+// A QuickBooks Sales by Customer Summary upload (backend quickbooks_upload.py).
+export type QuickbooksPreview = {
+  filename: string
+  years: number[]
+  customers: number
+  customer_months: number
+  months_added: number
+  months_updated: number
+  months_unchanged: number
+  linked_customers: number
+  unlinked_customers: number
+  // The biggest customers with no account in the app, at most 20.
+  unlinked: { customer: string; total: number }[]
+}
+
+export type QuickbooksApplyResult = QuickbooksPreview & ImportGradeChanges
+
 export type SurveyReviewItem = {
   survey_id: string
   status: 'changed' | 'rejected' | 'missing'

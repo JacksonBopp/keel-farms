@@ -52,7 +52,7 @@ After that, use the app:
 | How often | What | Where |
 |---|---|---|
 | Weekly | Mobisoft visit export | Imports tab: upload, check the preview, Import |
-| Monthly | QuickBooks Sales by Customer Summary | `python -m app.db.import_quickbooks` |
+| Monthly | QuickBooks Sales by Customer Summary (Excel, one year per file) | Imports tab: upload, check the preview, Import |
 | When it changes | The sponsor's route sheet | Data Sources tab |
 
 ## 3. The weekly routine

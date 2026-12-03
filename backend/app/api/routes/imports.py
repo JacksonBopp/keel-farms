@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.access import require_data_imports
 from app.db.base import get_db
+from app.db.import_quickbooks import QuickBooksFileError
 from app.db.mobisoft_reader import MobisoftFileError
 from app.db.survey_changes import NoChangeToDecideError, SurveyNotFoundError
 from app.services.grade_history import import_grade_changes
@@ -23,6 +24,7 @@ from app.services.mobisoft_upload import (
     reject_survey,
     surveys_for_review,
 )
+from app.services.quickbooks_upload import apply_quickbooks_upload, preview_quickbooks_upload
 
 router = APIRouter()
 
@@ -65,6 +67,30 @@ def apply_mobisoft(body: MobisoftUpload, db: Session = Depends(get_db)) -> dict:
     """Import the export, all or nothing. 409 if this exact file was
     already imported or another import is running."""
     return _run(apply_upload, db, body)
+
+
+def _run_quickbooks(action, db: Session, body: MobisoftUpload) -> dict:
+    content = _decode(body)
+    try:
+        return action(db, body.filename, content)
+    except QuickBooksFileError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ImportBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/imports/quickbooks/preview", dependencies=[Depends(require_data_imports)])
+def preview_quickbooks(body: MobisoftUpload, db: Session = Depends(get_db)) -> dict:
+    """What importing this QuickBooks Sales by Customer Summary would
+    change. Saves nothing."""
+    return _run_quickbooks(preview_quickbooks_upload, db, body)
+
+
+@router.post("/imports/quickbooks/apply", dependencies=[Depends(require_data_imports)])
+def apply_quickbooks(body: MobisoftUpload, db: Session = Depends(get_db)) -> dict:
+    """Import the export, all or nothing, and record the grade changes it
+    causes. 409 if another import is running."""
+    return _run_quickbooks(apply_quickbooks_upload, db, body)
 
 
 @router.get("/imports")

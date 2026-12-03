@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import {
   acceptSurveyChange,
   applyMobisoftImport,
+  applyQuickbooksImport,
   fetchImportGradeChanges,
   fetchImportProblems,
   fetchImports,
   fetchReps,
   fetchSurveysForReview,
   previewMobisoftImport,
+  previewQuickbooksImport,
   rejectSurveyChange,
   updateRep,
 } from '../api'
@@ -18,6 +20,7 @@ import type {
   ImportProblem,
   ImportProblemDetail,
   ImportReviewItem,
+  QuickbooksPreview,
   RepInfo,
   SurveyReviewItem,
 } from '../types'
@@ -233,6 +236,129 @@ function UploadPanel({ onImported }: { onImported: () => void }) {
           )}
           <div className="data-source-actions">
             <Button variant="primary" onClick={handleApply} disabled={busy || Boolean(preview.already_imported_at)}>
+              Import
+            </Button>
+            <Button variant="secondary" onClick={() => setPending(null)} disabled={busy}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+const money = (value: number) => `$${value.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+
+// The monthly QuickBooks Sales by Customer Summary: last year's sales per
+// customer, which decide whether a fallen-off account is Drop or Call Only.
+function QuickbooksUploadPanel({ onImported }: { onImported: () => void }) {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [pending, setPending] = useState<{ filename: string; contentBase64: string; preview: QuickbooksPreview } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [appliedChanges, setAppliedChanges] = useState<ImportGradeChanges | null>(null)
+
+  async function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    setAppliedChanges(null)
+    setPending(null)
+    try {
+      const contentBase64 = await readAsBase64(file)
+      const preview = await previewQuickbooksImport(file.name, contentBase64)
+      setPending({ filename: file.name, contentBase64, preview })
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  async function handleApply() {
+    if (!pending) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await applyQuickbooksImport(pending.filename, pending.contentBase64)
+      setPending(null)
+      setMessage(
+        `Imported ${result.filename}: ${result.months_added} month(s) added, ${result.months_updated} updated, ` +
+          `${result.months_unchanged} unchanged.`,
+      )
+      setAppliedChanges(result)
+      onImported()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const preview = pending?.preview
+  return (
+    <section className="route-card data-source-card">
+      <div className="route-stop-header">
+        <span className="route-stop-name">Upload a QuickBooks sales export</span>
+      </div>
+      <p className="dashboard-hint">
+        Choose the Sales by Customer Summary exported as Excel (.xlsx), one year per file. Uploading a year again
+        updates its months in place.
+      </p>
+      <div className="data-source-actions">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".xlsx"
+          onChange={handleFileChosen}
+          disabled={busy}
+          id="quickbooks-upload"
+          className="data-source-file-input"
+        />
+        <label htmlFor="quickbooks-upload" className="btn btn-primary" aria-disabled={busy}>
+          {busy && !pending ? 'Checking file...' : 'Choose QuickBooks file'}
+        </label>
+      </div>
+      {error && <div className="dashboard-hint data-source-error">{error}</div>}
+      {message && <div className="dashboard-hint">{message}</div>}
+      {appliedChanges && <GradeChangeList changes={appliedChanges} label="Grade changes from this import" />}
+
+      {preview && (
+        <div className="dashboard-hint" aria-label="QuickBooks import preview">
+          <strong>
+            {preview.filename} ({preview.years.join(', ')}) would:
+          </strong>
+          <ul>
+            <li>
+              add {preview.months_added} customer-month(s), update {preview.months_updated}, and leave{' '}
+              {preview.months_unchanged} as they are
+            </li>
+            <li>
+              link {preview.linked_customers} of {preview.customers} customer(s) to an account
+            </li>
+          </ul>
+          {preview.unlinked_customers > 0 && (
+            <details>
+              <summary>
+                {preview.unlinked_customers} customer(s) have no account in the app (stored, but they don't affect a
+                grade)
+              </summary>
+              <ul>
+                {preview.unlinked.map((u) => (
+                  <li key={u.customer}>
+                    {u.customer}: {money(u.total)}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <div className="data-source-actions">
+            <Button variant="primary" onClick={handleApply} disabled={busy}>
               Import
             </Button>
             <Button variant="secondary" onClick={() => setPending(null)} disabled={busy}>
@@ -490,6 +616,7 @@ export function ImportsView() {
   return (
     <div className="dashboard">
       <UploadPanel onImported={load} />
+      <QuickbooksUploadPanel onImported={load} />
       {error && <div className="dashboard-hint data-source-error">Could not load imports: {error}</div>}
 
       {repsToName.length > 0 && (
