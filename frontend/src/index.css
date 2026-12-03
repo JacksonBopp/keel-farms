@@ -1304,6 +1304,12 @@ th.sortable:hover {
   color: #a66a3f;
 }
 
+/* A refresh that worked: a status, not an error, in a colour that keeps
+   4.5:1 in both themes. */
+.data-source-success {
+  color: var(--tone-good);
+}
+
   .data-source-message {
     white-space: pre-wrap;
   }

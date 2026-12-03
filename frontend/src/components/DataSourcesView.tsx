@@ -62,6 +62,7 @@ function SourceRow({
   const [expandedReview, setExpandedReview] = useState<'new' | 'updated' | 'review' | 'grades' | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const refreshMessage = splitRefreshMessage(source.last_refresh_message)
+  const refreshSucceeded = source.last_refresh_status === 'success'
   const [pendingRoute, setPendingRoute] = useState<{
     filename: string
     content: string
@@ -187,7 +188,11 @@ function SourceRow({
       <div className="route-stop-city">{KIND_LABELS[source.kind]}</div>
       <div className="route-stop-reason">
         Last refreshed: {formatTimestamp(source.last_refreshed_at)}
-        {refreshMessage.summary && (
+        {/* Always on the page, so a refresh's result is read out when it lands. */}
+        <span role="status" className="data-source-success data-source-message">
+          {refreshSucceeded && refreshMessage.summary && ` -- ${refreshMessage.summary}`}
+        </span>
+        {!refreshSucceeded && refreshMessage.summary && (
           <span className="data-source-error data-source-message"> -- {refreshMessage.summary}</span>
         )}
         {refreshMessage.warnings.length > 0 && (
