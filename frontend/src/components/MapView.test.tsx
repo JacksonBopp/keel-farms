@@ -83,10 +83,10 @@ describe('MapView', () => {
     // marker-drawing effect has run.
     await waitFor(() => expect(leafletMock.circleMarkerCalls.length).toBeGreaterThanOrEqual(4))
 
-    const reviewMarker = leafletMock.circleMarkerCalls.find((c) => c.opts.color === '#dc2626')
-    const maintainMarker = leafletMock.circleMarkerCalls.find((c) => c.opts.color === '#2563eb')
+    const reviewMarker = leafletMock.circleMarkerCalls.find((c) => c.opts.fillColor === '#dc2626')
+    const maintainMarker = leafletMock.circleMarkerCalls.find((c) => c.opts.fillColor === '#2563eb')
     const prospectMarker = leafletMock.circleMarkerCalls.find((c) => c.opts.color === '#16a34a' && c.opts.dashArray)
-    expect(reviewMarker).toBeDefined()
+    expect(reviewMarker?.opts).toMatchObject({ color: '#fff', weight: 2, fillOpacity: 1 })
     expect(maintainMarker).toBeDefined()
     expect(prospectMarker).toBeDefined()
     await expectNoA11yViolations()
@@ -125,11 +125,11 @@ describe('MapView', () => {
     // Home base + the below-target account; the review account is hidden.
     await waitFor(() => expect(leafletMock.circleMarkerCalls.length).toBe(2))
     expect(needsReview).toHaveAttribute('aria-pressed', 'false')
-    expect(leafletMock.circleMarkerCalls.some((c) => c.opts.color === '#dc2626')).toBe(false)
+    expect(leafletMock.circleMarkerCalls.some((c) => c.opts.fillColor === '#dc2626')).toBe(false)
 
     leafletMock.reset()
     await userEvent.click(needsReview)
-    await waitFor(() => expect(leafletMock.circleMarkerCalls.some((c) => c.opts.color === '#dc2626')).toBe(true))
+    await waitFor(() => expect(leafletMock.circleMarkerCalls.some((c) => c.opts.fillColor === '#dc2626')).toBe(true))
   })
 
   it('starts with low-signal prospects hidden', async () => {

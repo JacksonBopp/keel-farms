@@ -48,7 +48,7 @@
 
   font: 15px/145% var(--sans);
   letter-spacing: 0.1px;
-  color-scheme: light dark;
+  color-scheme: light;
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
@@ -57,35 +57,34 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #cbb89f;
-    --text-h: #f5ecd9;
-    --bg: #1e1912;
-    --border: #3a2f22;
-    --code-bg: #2a2318;
-    --accent: #f2c14e;
-    --accent-bg: rgba(242, 193, 78, 0.16);
-    --accent-border: rgba(242, 193, 78, 0.5);
-    --text-muted: #b3a289;
-    --accent-text: #f2c14e;
-    --tone-good: #4ade80;
-    --tone-info: #93c5fd;
-    --tone-warn: #fbbf24;
-    --tone-bad: #fca5a5;
-    --tone-neutral: #c4bdb4;
-    --tone-slate: #a5b4c8;
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-    --shadow-sm: rgba(0, 0, 0, 0.3) 0 1px 2px;
-    --shadow-md: rgba(0, 0, 0, 0.4) 0 8px 24px -6px;
-    --focus-ring: 0 0 0 3px rgba(242, 193, 78, 0.35);
-  }
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --text: #cbb89f;
+  --text-h: #f5ecd9;
+  --bg: #1e1912;
+  --border: #3a2f22;
+  --code-bg: #2a2318;
+  --accent: #f2c14e;
+  --accent-bg: rgba(242, 193, 78, 0.16);
+  --accent-border: rgba(242, 193, 78, 0.5);
+  --text-muted: #b3a289;
+  --accent-text: #f2c14e;
+  --tone-good: #4ade80;
+  --tone-info: #93c5fd;
+  --tone-warn: #fbbf24;
+  --tone-bad: #fca5a5;
+  --tone-neutral: #c4bdb4;
+  --tone-slate: #a5b4c8;
+  --social-bg: rgba(47, 48, 58, 0.5);
+  --shadow:
+    rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
+  --shadow-sm: rgba(0, 0, 0, 0.3) 0 1px 2px;
+  --shadow-md: rgba(0, 0, 0, 0.4) 0 8px 24px -6px;
+  --focus-ring: 0 0 0 3px rgba(242, 193, 78, 0.35);
+}
 
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+:root[data-theme='dark'] #social .button-icon {
+  filter: invert(1) brightness(2);
 }
 
 /* Zero custom focus styling existed before this pass -- every
@@ -340,6 +339,13 @@
   height: 36px;
   width: auto;
   display: block;
+}
+
+.app-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 .status-pill {

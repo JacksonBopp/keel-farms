@@ -1,4 +1,5 @@
 import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchAccountRecommendations, fetchDashboardPeriod, fetchHealth, fetchOverdueAccounts, fetchPolicy } from './api'
 import type { Policy } from './types'
@@ -111,5 +112,48 @@ describe('App backend health check', () => {
 
     expect(screen.getByRole('button', { name: 'Accounts' })).toBeInTheDocument()
     expect(mockedFetchHealth).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('App theme toggle', () => {
+  afterEach(() => {
+    window.localStorage.removeItem('keel-farms-theme')
+    delete document.documentElement.dataset.theme
+    vi.unstubAllGlobals()
+  })
+
+  it('follows system changes until toggled and restores the selected theme on remount', async () => {
+    const systemScheme = Object.assign(new EventTarget(), { matches: true })
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue(systemScheme))
+    vi.resetModules()
+    const { default: App } = await import('./App')
+    const user = userEvent.setup()
+    const { unmount } = render(<App />)
+
+    const status = await screen.findByText('Backend: online')
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    expect(screen.getByRole('button', { name: 'Switch to light mode' })).toBe(status.nextElementSibling)
+
+    function changeSystemScheme(matches: boolean) {
+      systemScheme.matches = matches
+      act(() => {
+        systemScheme.dispatchEvent(Object.assign(new Event('change'), { matches }))
+      })
+    }
+
+    changeSystemScheme(false)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+
+    await user.click(screen.getByRole('button', { name: 'Switch to dark mode' }))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    changeSystemScheme(true)
+    changeSystemScheme(false)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+
+    unmount()
+    render(<App />)
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
+    await user.click(screen.getByRole('button', { name: 'Switch to light mode' }))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
   })
 })
