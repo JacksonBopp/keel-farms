@@ -1305,7 +1305,7 @@ function SendDayToRep({
 
   return (
     <div className="route-day-send">
-      <Button variant="secondary" className="btn-compact" onClick={copy} aria-label={`Copy ${dayLabel} for ${repName}`}>
+      <Button variant="secondary" className="btn-compact" onClick={copy} aria-label={`Copy for rep: ${repName}, ${dayLabel}`}>
         Copy for rep
       </Button>
       {onPrint && (
