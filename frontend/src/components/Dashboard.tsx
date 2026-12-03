@@ -469,7 +469,7 @@ export function Dashboard() {
           </div>
           <div className="card">
             <span className="card-value">{summary.review}</span>
-            <span className="card-label">Accounts mostly zero-sale</span>
+            <span className="card-label">{ACTION_LABELS.review} (status)</span>
           </div>
         </div>
       )}

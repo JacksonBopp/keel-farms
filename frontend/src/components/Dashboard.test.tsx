@@ -162,6 +162,23 @@ describe('Dashboard', () => {
       expect(card(/^Accounts visited$/)).toBe('1')
       expect(card(/^On routes \(grades A-C\)$/)).toBe('0')
     })
+
+    it('labels the review count by the status it counts, matching the status filter (AC-5.4.1)', async () => {
+      mockedFetch.mockResolvedValue([
+        // Needs Review because its last two stops sold zero -- only 2 of 10 overall.
+        row({ account_id: 1, account_name: 'Last two zero', recommendation: 'review', visits_in_window: 10, zero_sale_rate: 0.2, zero_sale_stops: 2 }),
+        // Every stop sold zero: On-Demand Only, not Needs Review.
+        row({ account_id: 2, account_name: 'All zero', recommendation: 'on_demand', visits_in_window: 3, zero_sale_rate: 1, zero_sale_stops: 3 }),
+        row({ account_id: 3, account_name: 'On target', recommendation: 'maintain' }),
+      ])
+      render(<Dashboard />)
+      await screen.findByText('Last two zero')
+
+      expect(card(/^Needs Review \(status\)$/)).toBe('1')
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by recommendation' }), 'review')
+      expect(card(/^Accounts visited$/)).toBe('1')
+      expect(card(/^Needs Review \(status\)$/)).toBe('1')
+    })
   })
 
   describe('overdue accounts (S-2.4)', () => {
