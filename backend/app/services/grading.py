@@ -207,11 +207,14 @@ def _band(letter: str) -> str:
     return f"${floors[letter]:,.0f}-{floors[upper] - 1:,.0f}/month"
 
 
-def _monthly_sales(account: Account, as_of: date, days: int = GRADE_LOOKBACK_DAYS) -> float:
-    """Average monthly sales over the `days` days ending on as_of."""
+def _monthly_sales(
+    account: Account, as_of: date, days: int = GRADE_LOOKBACK_DAYS, per_days: int | None = None
+) -> float:
+    """Average monthly sales over the `days` days ending on as_of, spread over
+    `per_days` days when given (a new account's age; see _measured_grade)."""
     since = as_of - timedelta(days=days)
     window_sales = sum(v.sale_amount for v in account.visits if since < v.visit_date <= as_of)
-    return round(window_sales / (days / DAYS_PER_MONTH), 2)
+    return round(window_sales / ((per_days or days) / DAYS_PER_MONTH), 2)
 
 
 def _new_account_grade(account: Account, first: date, age: int, as_of: date, last_year_sales: float | None) -> AccountGrade:
@@ -261,10 +264,13 @@ def _measured_grade(account: Account, as_of: date, last_year_sales: float | None
         return _new_account_grade(account, first, age, as_of, last_year_sales)
 
     # A genuinely new account younger than the window is measured over its
-    # real age, so the months before it existed don't count as months of no
-    # sales. A returning customer was around all along: full window.
-    days = GRADE_LOOKBACK_DAYS if returning else min(GRADE_LOOKBACK_DAYS, age + 1)
-    monthly = _monthly_sales(account, as_of, days)
+    # real age (S-2.1: 90 days for a first visit 90 days ago), so the months
+    # before it existed don't count as months of no sales. Its sales window
+    # still reaches back to the first visit's day, so that sale counts. A
+    # returning customer was around all along: full window.
+    days = GRADE_LOOKBACK_DAYS if returning else min(GRADE_LOOKBACK_DAYS, age)
+    window = days if days == GRADE_LOOKBACK_DAYS else age + 1
+    monthly = _monthly_sales(account, as_of, window, per_days=days)
     letter = next((grade for grade, floor in GRADE_THRESHOLDS if monthly >= floor), "D")
     last_year_note = f" Last year: ${last_year_sales:,.0f}." if last_year_sales else ""
     period = "the last 5 months" if days == GRADE_LOOKBACK_DAYS else f"its {days} days since the first visit"

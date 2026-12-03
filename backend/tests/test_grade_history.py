@@ -57,7 +57,8 @@ def _account(db, monthly_sales, name="Store", last_visit_days_ago=10):
     account = Account(name=name, account_type=AccountType.LIQUOR_STORE, city="Plant City", rep=rep)
     db.add_all([rep, account])
     db.flush()
-    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=149), sale_amount=0.0))
+    # First visited over 150 days ago (established, SRS DS-2): full window.
+    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=151), sale_amount=0.0))
     db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=last_visit_days_ago),
                  sale_amount=round(monthly_sales * MONTHS_IN_WINDOW, 2)))
     db.commit()
