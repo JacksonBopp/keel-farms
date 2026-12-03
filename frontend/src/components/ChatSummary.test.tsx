@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fetchChatSummary, fetchReps } from '../api'
@@ -43,6 +43,29 @@ describe('ChatSummary', () => {
       planningDays: 7,
       lookbackDays: 90,
     })
+  })
+
+  it('announces each new answer from a polite live region that is there before it (WCAG 4.1.3)', async () => {
+    mockedFetchReps.mockResolvedValue([])
+    mockedFetchSummary.mockResolvedValue({ question: '', answer: 'First answer.' })
+    render(<ChatSummary />)
+
+    // Screen readers only read changes to a live region already on the page.
+    const region = screen.getByRole('status')
+    expect(region).toHaveAttribute('aria-live', 'polite')
+    expect(region).toBeEmptyDOMElement()
+
+    await userEvent.click(screen.getByRole('button', { name: /ask/i }))
+    expect(await within(region).findByText('First answer.')).toBeInTheDocument()
+
+    mockedFetchSummary.mockResolvedValue({ question: '', answer: 'Second answer.' })
+    await userEvent.click(screen.getByRole('button', { name: /ask/i }))
+    expect(await within(region).findByText('Second answer.')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toBe(region)
+    expect(region).not.toHaveTextContent('First answer.')
+    // Only the answer is read out, not the form around it.
+    expect(within(region).queryByRole('button')).not.toBeInTheDocument()
+    await expectNoA11yViolations()
   })
 
   it('scopes the request to the selected rep instead of sending "all"', async () => {
