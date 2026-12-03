@@ -90,3 +90,17 @@ def test_the_command_line_writes_and_restores(demo, monkeypatch, tmp_path, capsy
 
     out = capsys.readouterr().out
     assert "Backed up to" in out and "Restored" in out
+
+
+def test_failed_backup_does_not_publish_or_prune(demo, tmp_path, monkeypatch):
+    folder = tmp_path / "backups"
+    first = backup.backup(folder)
+    with monkeypatch.context() as scoped:
+        def fail_write(*_args, **_kwargs):
+            raise OSError("disk write failed")
+
+        scoped.setattr(backup.json, "dump", fail_write)
+        with pytest.raises(OSError, match="disk write failed"):
+            backup.backup(folder, keep=1)
+
+    assert list(folder.iterdir()) == [first]

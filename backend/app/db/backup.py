@@ -24,6 +24,7 @@ import time as clock
 from datetime import date, datetime, time, timezone
 from enum import Enum
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from alembic.migration import MigrationContext
 from sqlalchemy import Date, DateTime, Time, delete, func, select, text
@@ -107,12 +108,23 @@ def backup(directory: Path | None = None, keep: int = KEEP) -> Path:
     """Write a backup file (to BACKUP_DIR by default) and delete all but
     the newest `keep`."""
     directory = directory or BACKUP_DIR
-    directory.mkdir(parents=True, exist_ok=True)
+    if keep < 1:
+        raise ValueError("Keep at least one backup")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with engine.connect() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         data = dump(connection)
-    path = directory / f"keel-farms-{datetime.now(tz=timezone.utc):%Y%m%d-%H%M%S}.json.gz"
-    with gzip.open(path, "wt", encoding="utf-8") as f:
-        json.dump(data, f)
+    path = directory / f"keel-farms-{datetime.now(tz=timezone.utc):%Y%m%d-%H%M%S-%f}.json.gz"
+    # Keep incomplete writes out of retention and publish in the same directory.
+    with NamedTemporaryFile(dir=directory, delete=False) as temporary:
+        pending = Path(temporary.name)
+    try:
+        with gzip.open(pending, "wt", encoding="utf-8") as f:
+            json.dump(data, f)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
     for old in sorted(directory.glob("keel-farms-*.json.gz"))[:-keep]:
         old.unlink()
     return path
