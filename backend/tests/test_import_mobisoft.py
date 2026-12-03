@@ -1147,3 +1147,21 @@ def test_business_search_result_must_be_tied_to_this_exact_store():
     # A single place in our ZIP is accepted; one elsewhere is not.
     assert pick([other_branch], "1 Nowhere Rd", "33525") is other_branch
     assert pick([other_branch], "1 Nowhere Rd", "34240") is None
+
+
+@pytest.mark.parametrize("name", ["Anchors Tap'; DROP TABLE accounts; --", "Joe's Bar' OR '1'='1"])
+def test_an_injection_string_in_a_customer_name_imports_as_that_name(import_env, name):
+    # SQL injection through an export file: the name is stored as text.
+    _write_mobisoft_csv(
+        import_env["tmp_path"] / "mobisoft.csv",
+        [{"CustName": name, "ActiveAgent": "0001", "DocDate": "01152026", "InvocieAmount": "100.00", "Incentive": ""}],
+    )
+
+    import_mobisoft.import_data()
+
+    db = import_env["session_local"]()
+    try:
+        assert [a.name for a in db.query(Account)] == [name]
+        assert db.query(Visit).count() == 1
+    finally:
+        db.close()
