@@ -820,11 +820,11 @@ export function WeekPlanView() {
           )}
 
           <div className="rep-pills">
-            <button className={repFilter === 'all' ? 'pill-active' : ''} onClick={() => setRepFilter('all')}>
+            <button className={repFilter === 'all' ? 'pill-active' : ''} aria-pressed={repFilter === 'all'} onClick={() => setRepFilter('all')}>
               All Reps
             </button>
             {allRepNames.map((rep) => (
-              <button key={rep} className={repFilter === rep ? 'pill-active' : ''} onClick={() => setRepFilter(rep)}>
+              <button key={rep} className={repFilter === rep ? 'pill-active' : ''} aria-pressed={repFilter === rep} onClick={() => setRepFilter(rep)}>
                 {rep}
               </button>
             ))}
@@ -832,11 +832,11 @@ export function WeekPlanView() {
 
           {dayOptions.length > 0 && (
             <div className="rep-pills day-pills" role="group" aria-label="Day">
-              <button className={activeDay === 'all' ? 'pill-active' : ''} onClick={() => setDayFilter('all')}>
+              <button className={activeDay === 'all' ? 'pill-active' : ''} aria-pressed={activeDay === 'all'} onClick={() => setDayFilter('all')}>
                 All days
               </button>
               {dayOptions.map((iso) => (
-                <button key={iso} className={activeDay === iso ? 'pill-active' : ''} onClick={() => setDayFilter(iso)}>
+                <button key={iso} className={activeDay === iso ? 'pill-active' : ''} aria-pressed={activeDay === iso} onClick={() => setDayFilter(iso)}>
                   {formatDay(iso)}
                   {iso === todayIso && ' (today)'}
                 </button>

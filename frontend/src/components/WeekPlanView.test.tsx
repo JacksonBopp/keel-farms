@@ -373,10 +373,18 @@ describe('WeekPlanView', () => {
       render(<WeekPlanView />)
       await screen.findByText('Suggested Alpha')
 
+      expect(screen.getByRole('button', { name: 'All Reps' })).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('button', { name: 'Rep B' })).toHaveAttribute('aria-pressed', 'false')
       await userEvent.click(screen.getByRole('button', { name: 'Rep B' }))
 
       expect(screen.queryByText('Suggested Alpha')).not.toBeInTheDocument()
       expect(screen.getByText('Suggested Beta')).toBeInTheDocument()
+      // WCAG 4.1.2: the picked pill says so, not just its colour.
+      expect(screen.getByRole('button', { name: 'Rep B' })).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('button', { name: 'All Reps' })).toHaveAttribute('aria-pressed', 'false')
+      for (const pill of within(screen.getByRole('group', { name: 'Day' })).getAllByRole('button')) {
+        expect(pill).toHaveAttribute('aria-pressed')
+      }
     })
   })
 
