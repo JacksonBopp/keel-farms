@@ -151,6 +151,12 @@ cd ../frontend && npm ci && npm run build
 Then restart the backend. `alembic upgrade head` changes the tables in place
 and keeps the data. **Take a backup first.**
 
+Before restarting, check that `backend/.env` contains `LOCAL_ONLY=true` and
+lists both `http://localhost:5173` and `http://127.0.0.1:5173` in
+`CORS_ORIGINS`. An `.env` copied before December 2026 has neither, and the
+API then does not refuse requests from other computers. Restart it with the
+loopback command from section 1.
+
 A database made before migrations existed (Nov 2026) needs
 `python -m alembic stamp 0001` once, then `upgrade head`.
 
