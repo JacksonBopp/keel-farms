@@ -44,6 +44,35 @@ def test_a_backup_restores_every_row_into_a_clean_database(demo, monkeypatch, tm
     assert elapsed < 4 * 60 * 60  # AC-N3.3.1; in practice a second or two
 
 
+def test_an_empty_json_column_stays_sql_null_through_a_restore(demo, monkeypatch, tmp_path):
+    # A dump reads SQL NULL and JSON null alike as None, so comparing dumps
+    # can't see the difference; count the SQL NULLs directly.
+    from sqlalchemy import JSON, func, select
+
+    from app.db.base import Base
+
+    def sql_nulls(engine):
+        with engine.connect() as connection:
+            return {
+                f"{table.name}.{column.name}": connection.execute(
+                    select(func.count()).select_from(table).where(column.is_(None))
+                ).scalar()
+                for table in Base.metadata.sorted_tables
+                for column in table.columns
+                if isinstance(column.type, JSON) and column.nullable
+            }
+
+    path = backup.backup(tmp_path / "backups")
+    before = sql_nulls(demo)
+    assert before["reps.standard_weekdays"] > 0 and before["accounts.blocked_weekdays"] > 0
+
+    clean = _sqlite(tmp_path / "restored.db")
+    monkeypatch.setattr(backup, "engine", clean)
+    backup.restore(path)
+
+    assert sql_nulls(clean) == before
+
+
 def test_restoring_replaces_what_is_there(demo, tmp_path):
     path = backup.backup(tmp_path / "backups")
     seed.seed()  # the same database, reseeded after the backup

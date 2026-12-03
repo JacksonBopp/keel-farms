@@ -108,7 +108,7 @@ class Rep(Base):
     # work (0 = Monday), their hours, and the most stops in a day. None =
     # not set: the days and the stop count are then estimated from the
     # rep's check-ins (rep_schedule.py), and the hours are routing_policy.json's.
-    standard_weekdays: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    standard_weekdays: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     standard_start: Mapped[time | None] = mapped_column(Time, nullable=True)
     standard_end: Mapped[time | None] = mapped_column(Time, nullable=True)
     max_stops_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -185,7 +185,7 @@ class Account(Base):
     location_source: Mapped[LocationSource | None] = mapped_column(
         SAEnum(LocationSource, native_enum=False, length=10), nullable=True
     )
-    blocked_weekdays: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    blocked_weekdays: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     receiving_start: Mapped[time | None] = mapped_column(Time, nullable=True)
     receiving_end: Mapped[time | None] = mapped_column(Time, nullable=True)
     street_address: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -519,7 +519,7 @@ class ImportRowProblem(Base):
     severity: Mapped[str] = mapped_column(String, nullable=False)
     message: Mapped[str] = mapped_column(String, nullable=False)
     # Export column name -> cell text.
-    raw_cells: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    raw_cells: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
     batch: Mapped["ImportBatch"] = relationship(back_populates="problems")
 
@@ -564,8 +564,8 @@ class SourceRow(Base):
     field_values: Mapped[dict] = mapped_column(JSON, nullable=False)
     # One {column: cell text} per file row of the record.
     raw_cells: Mapped[list] = mapped_column(JSON, nullable=False)
-    pending_field_values: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    pending_raw_cells: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    pending_field_values: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    pending_raw_cells: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     first_batch_id: Mapped[int] = mapped_column(ForeignKey("import_batches.id"), nullable=False)
     # The latest import whose file contained this row.
     last_seen_batch_id: Mapped[int] = mapped_column(ForeignKey("import_batches.id"), nullable=False)
