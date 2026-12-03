@@ -141,7 +141,8 @@ def backup(directory: Path | None = None, keep: int = KEEP) -> Path:
     finally:
         pending.unlink(missing_ok=True)
     for old in sorted(directory.glob("keel-farms-*.json.gz"))[:-keep]:
-        old.unlink()
+        # Another run may have pruned the same file a moment ago.
+        old.unlink(missing_ok=True)
     return path
 
 

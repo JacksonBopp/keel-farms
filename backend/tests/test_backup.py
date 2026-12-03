@@ -211,3 +211,18 @@ def test_a_partial_that_cannot_be_deleted_does_not_stop_the_backup(demo, tmp_pat
     newest = backup.backup(folder, keep=1)
 
     assert sorted(p.name for p in folder.iterdir()) == sorted([newest.name, locked.name])
+
+
+def test_an_old_backup_another_run_already_pruned_does_not_fail_this_one(demo, tmp_path, monkeypatch):
+    # Two overlapping runs can both pick the same oldest file to prune; the
+    # second finds it gone. Its own backup is already published, so it must
+    # not fail on that.
+    folder = tmp_path / "backups"
+    first = backup.backup(folder)
+    gone = folder / "keel-farms-20200101-000000-000000.json.gz"  # listed, then deleted by the other run
+    real_sorted = sorted
+    monkeypatch.setattr(backup, "sorted", lambda paths: [gone, *real_sorted(paths)], raising=False)
+
+    path = backup.backup(folder, keep=2)
+
+    assert path.exists() and first.exists()
