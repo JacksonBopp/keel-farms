@@ -356,8 +356,15 @@ def import_prospects() -> None:
 
         review: list[tuple[str, str, str, str]] = []
         candidates: list[tuple[License, AccountType]] = []
-        counts = {"low_fit": 0, "customer": 0, "far_zip": 0}
+        counts = {"low_fit": 0, "customer": 0, "far_zip": 0, "duplicate": 0}
+        # A prospect is unique by license number (DR-8): a license the file
+        # repeats is kept once, not stored twice.
+        seen_numbers: set[str] = set()
         for lic in licenses:
+            if lic.number in seen_numbers:
+                counts["duplicate"] += 1
+                continue
+            seen_numbers.add(lic.number)
             centroid = centroids.get(lic.zip_code)
             if centroid is None or haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, *centroid) > (
                 SERVICE_RADIUS_MILES + ZIP_PREFILTER_SLACK_MILES
@@ -375,7 +382,8 @@ def import_prospects() -> None:
             candidates.append((lic, account_type))
         print(
             f"{len(candidates)} candidates near Keel Farms "
-            f"({counts['low_fit']} convenience/gas/pharmacy left out, {counts['customer']} already customers)"
+            f"({counts['low_fit']} convenience/gas/pharmacy left out, {counts['customer']} already customers, "
+            f"{counts['duplicate']} repeated license numbers)"
         )
 
         cache = BatchGeocodeCache(GEOCODE_CACHE_CSV)

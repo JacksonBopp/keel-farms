@@ -146,3 +146,60 @@ def test_beyond_the_service_radius_it_is_left_out_even_next_to_an_a_or_b_account
     prospect = _north_of_home(SERVICE_RADIUS_MILES + 1)
     assert within_reach(prospect, [_east_of(prospect, 0.5)]) is False
 
+
+
+def test_a_license_number_the_file_repeats_is_stored_once(tmp_path, monkeypatch):
+    """AC-1.9.1 / DR-8: a prospect is unique by license number, so a license
+    file that repeats one stores it once instead of failing the whole run."""
+    import csv
+
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db import import_prospects as importer
+    from app.db.base import Base
+    from app.db.models import Prospect
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(importer, "SessionLocal", sessionmaker(bind=engine))
+
+    near = _north_of_home(10)
+    rows = [
+        ("BEV0000001", "3PS", "HAPPY HOUR LIQUOR", "10 North Rd", "33801"),
+        ("BEV0000002", "2COP", "CORNER PUB", "20 East Rd", "33802"),
+        ("BEV0000002", "2COP", "CORNER PUB", "20 East Rd", "33802"),
+    ]
+    license_csv = tmp_path / "bd4006lic.csv"
+    with open(license_csv, "w", encoding="latin-1", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(
+            ["License Number", "Series", "Modifier", "DBA", "Owner Name", "Location Address 1",
+             "Location Address 2", "Location City", "Location ZIP", "Primary Status"]
+        )
+        for number, series, dba, street, zip_code in rows:
+            writer.writerow([number, series, "", dba, "OWNER LLC", street, "", "PLANT CITY", zip_code, "20"])
+    zcta = tmp_path / "zcta.txt"
+    zcta.write_text(
+        "GEOID\tINTPTLAT\tINTPTLONG\n" + "".join(f"{z}\t{near[0]}\t{near[1]}\n" for *_, z in rows),
+        encoding="utf-8",
+    )
+    # Every address already geocoded, so nothing goes out to the Census geocoder.
+    cache = tmp_path / "geocoded.csv"
+    with open(cache, "w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["key", "lat", "lon"])
+        for number, _, _, street, zip_code in rows:
+            writer.writerow([f"{number}|{street}|{zip_code}", *near])
+    monkeypatch.setattr(importer, "LICENSE_CSV", license_csv)
+    monkeypatch.setattr(importer, "ZCTA_TXT", zcta)
+    monkeypatch.setattr(importer, "GEOCODE_CACHE_CSV", cache)
+    monkeypatch.setattr(importer, "REVIEW_CSV_OUT", tmp_path / "review.csv")
+    monkeypatch.setattr(importer, "QUICKBOOKS_CUSTOMERS_XLS", tmp_path / "no-quickbooks.xls")
+
+    importer.import_prospects()
+
+    session = sessionmaker(bind=engine)()
+    stored = sorted(session.execute(select(Prospect.license_number)).scalars())
+    session.close()
+    assert stored == ["BEV0000001", "BEV0000002"]

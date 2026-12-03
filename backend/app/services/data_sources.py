@@ -14,8 +14,8 @@ Two kinds today:
 
 - FLORIDA_ABT: the state's public "Retail Alcoholic Beverage Licenses"
   extract (see FLORIDA_ABT_URL below) -- confirmed real, free, updated
-  daily, ~50k rows statewide. Filtered to counties within the sponsor's
-  ~50mi radius and to license series relevant to Keel Farms' market
+  daily, ~50k rows statewide. Filtered to counties near the sponsor
+  and to license series relevant to Keel Farms' market
   before geocoding anything, since geocoding every statewide row would
   be enormously wasteful. Series codes and county numbers are Florida's
   own official codes (see the constants below for sourcing), not a
@@ -41,13 +41,12 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db import import_route_snapshot
 from app.db.base import Base
-from app.db.models import AccountType, DataSource, DataSourceKind, Prospect
-from app.services.distance import haversine_miles
+from app.db.import_prospects import within_reach
+from app.db.models import Account, AccountType, DataSource, DataSourceKind, Prospect
 from app.services.geocoding import geocode_address
-from app.services.policy import ROUTING_POLICY
+from app.services.grading import grade_all_accounts
 
 FLORIDA_ABT_URL = "https://www2.myfloridalicense.com/sto/file_download/extracts/bd4006lic.csv"
 FLORIDA_ABT_TIMEOUT_SECONDS = 30.0
@@ -57,8 +56,9 @@ FLORIDA_ABT_TIMEOUT_SECONDS = 30.0
 # county within (or overlapping) the sponsor's ~50mi radius of Plant City,
 # used as a coarse pre-filter so the importer doesn't geocode all ~50k
 # statewide rows -- only ones in a plausible county even get considered.
-# The real cut (prospect_radius_miles in routing_policy.json, 50mi) still
-# happens by haversine distance after geocoding.
+# The real cut (import_prospects.within_reach: prospect_radius_miles, or out
+# to service_radius_miles near an A/B account, all in routing_policy.json)
+# still happens by haversine distance after geocoding.
 FLORIDA_ABT_NEARBY_COUNTY_CODES = {
     "39",  # Hillsborough (Plant City, Tampa)
     "63",  # Polk (Lakeland, Winter Haven)
@@ -237,6 +237,15 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
     created = 0
     skipped = 0
 
+    # Same reach as the command-line importer (S-1.9): A/B accounts extend it
+    # past prospect_radius_miles for prospects a rep already drives past.
+    grades = grade_all_accounts(db, datetime.now(tz=timezone.utc).date())
+    strong_points = [
+        (a.latitude, a.longitude)
+        for a in db.execute(select(Account)).scalars().all()
+        if a.latitude is not None and a.longitude is not None and grades[a.id].grade in {"A", "B"}
+    ]
+
     for row in reader:
         if created >= MAX_NEW_RECORDS_PER_REFRESH:
             break
@@ -266,7 +275,7 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
             continue
         lat, lon = coords
 
-        if haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, lat, lon) > ROUTING_POLICY.prospect_radius_miles:
+        if not within_reach((lat, lon), strong_points):
             continue
 
         db.add(

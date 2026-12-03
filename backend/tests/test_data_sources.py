@@ -151,6 +151,62 @@ class TestFloridaAbtImporter:
 
         assert stats["created"] == 0
 
+    def test_keeps_a_record_past_the_prospect_radius_that_sits_near_an_a_account(self, db_session, florida_source):
+        """AC-1.9.1: the configured reach is 50mi, or out to the 80mi service
+        radius within 5mi of an A/B account -- the same within_reach rule as
+        the command-line importer, not a flat 50mi cut."""
+        from datetime import datetime, timedelta, timezone
+
+        from app.db.models import Rep, Visit
+        from app.services.distance import haversine_miles
+        from app.services.grading import grade_all_accounts
+
+        miles_per_degree_lat = haversine_miles(0, 0, 1, 0)
+        near_account = (HOME_BASE_LAT + 60 / miles_per_degree_lat, HOME_BASE_LON)
+        no_account_nearby = (HOME_BASE_LAT - 60 / miles_per_degree_lat, HOME_BASE_LON)
+        assert haversine_miles(HOME_BASE_LAT, HOME_BASE_LON, *near_account) > 50
+
+        today = datetime.now(tz=timezone.utc).date()
+        rep = Rep(name="Test Rep")
+        account = Account(
+            name="Strong Store",
+            account_type=AccountType.LIQUOR_STORE,
+            city="Far Town",
+            rep=rep,
+            latitude=near_account[0],
+            longitude=near_account[1] + 0.01,
+        )
+        db_session.add_all([rep, account])
+        for weeks in range(10):
+            db_session.add(
+                Visit(account=account, rep=rep, visit_date=today - timedelta(days=5 + 14 * weeks), sale_amount=500.0)
+            )
+        db_session.commit()
+        assert grade_all_accounts(db_session, today)[account.id].grade == "A"
+
+        csv_text = _florida_abt_csv_text(
+            [
+                _florida_abt_csv_row(**{"License Number": "BEV3900001", "Location Address 1": "1 Near Rd"}),
+                _florida_abt_csv_row(**{"License Number": "BEV3900002", "Location Address 1": "2 Lone Rd"}),
+            ]
+        )
+        coords = {"1 Near Rd": near_account, "2 Lone Rd": no_account_nearby}
+
+        with (
+            patch("app.services.data_sources.httpx.Client") as mock_client_cls,
+            patch(
+                "app.services.data_sources.geocode_address",
+                side_effect=lambda address, city, client=None: coords[address],
+            ),
+        ):
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.get.return_value = _mock_florida_download(csv_text)
+
+            stats = refresh_data_source(db_session, florida_source)
+
+        assert stats["created"] == 1
+        assert [p.external_ref for p in db_session.query(Prospect).all()] == ["BEV3900001"]
+
     def test_does_not_recreate_a_record_already_imported(self, db_session, florida_source):
         csv_text = _florida_abt_csv_text([_florida_abt_csv_row()])
 
