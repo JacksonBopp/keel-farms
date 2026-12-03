@@ -240,12 +240,16 @@ def grade_account(
     # A manager's pinned grade (Accounts tab) overrides the computed one
     # entirely, even for a brand-new account with no visits yet -- the
     # measured monthly figure is still shown for context, just not used
-    # to pick the letter.
+    # to pick the letter. Its reason states that figure and the pinned
+    # letter's band, as every grade's does (S-6.1).
     if account.override_grade:
         letter = account.override_grade
         action, frequency, interval = GRADE_PLAYBOOK.get(letter, ("Call Only", "Call Only", None))
         monthly = _monthly_sales(account, as_of)
-        reason = f"Grade {letter}: pinned by a manager, overriding the computed grade."
+        reason = (
+            f"Grade {letter}: pinned by a manager, overriding the computed grade -- "
+            f"${monthly:,.0f}/month over the last 5 months ({letter} is {_band(letter)})."
+        )
         return AccountGrade(letter, action, frequency, interval, monthly, reason)
     return _after_previous(account, _measured_grade(account, as_of, last_year_sales), previous, as_of)
 
@@ -322,8 +326,9 @@ def _after_previous(account: Account, measured: AccountGrade, previous: GradeSta
     deadline = watch_start + timedelta(days=POLICY.watch_days)
     reason = (
         f"Grade {held}, watching: ${measured.monthly_sales:,.0f}/month is {shortfall:.0%} under {held}'s "
-        f"${floor:,.0f} cutoff. Kept at {held} for now -- it drops to {measured.grade} if still under after "
-        f"the next visit, or on {deadline:%b} {deadline.day} if there's no visit by then."
+        f"${floor:,.0f} cutoff ({held} is {_band(held)}). Kept at {held} for now -- it drops to "
+        f"{measured.grade} if still under after the next visit, or on {deadline:%b} {deadline.day} "
+        "if there's no visit by then."
     )
     return AccountGrade(held, action, frequency, interval, measured.monthly_sales, reason, WATCHING)
 

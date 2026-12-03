@@ -206,6 +206,21 @@ def test_a_managers_pinned_grade_wins_over_tbd(db_session):
     assert grade_all_accounts(db_session, TODAY)[account.id].grade == "B"
 
 
+@pytest.mark.parametrize(("pinned", "band"), [("A", "A is $400+/month"), ("D", "D is under $60/month")])
+def test_a_pinned_grades_reason_states_monthly_sales_and_its_band(db_session, pinned, band):
+    """AC-6.1.3: a pinned grade's reason still states the account's average
+    monthly sales and the band of the grade it shows."""
+    account = _account(db_session, monthly_sales=120)
+    account.override_grade = pinned
+    db_session.commit()
+
+    reason = grade_all_accounts(db_session, TODAY)[account.id].reason
+
+    assert reason.startswith(f"Grade {pinned}: pinned by a manager, overriding the computed grade")
+    assert "$120/month over the last 5 months" in reason
+    assert band in reason
+
+
 def test_a_new_account_that_ordered_is_routed_every_two_weeks(db_session):
     _new_account(db_session, 150.0, days_ago=14)
 

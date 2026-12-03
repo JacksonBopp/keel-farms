@@ -108,6 +108,8 @@ def test_a_small_drop_keeps_the_grade_and_is_watched(db, monthly):
 
     assert (result.grade, result.flag, result.interval_days) == ("A", WATCHING, 7)
     assert "under A's $400 cutoff" in result.reason
+    # AC-6.1.3: the band of the grade it keeps, not only its floor.
+    assert "A is $400+/month" in result.reason
     assert "drops to B if still under after the next visit, or on Oct 3" in result.reason
 
 
