@@ -226,6 +226,38 @@ class TestFloridaAbtImporter:
         assert second_stats["created"] == 0
         assert db_session.query(Prospect).count() == 1
 
+    def test_does_not_store_again_a_license_the_command_line_importer_stored(self, db_session, florida_source):
+        """AC-1.9.1 / DR-8: a prospect is unique by license number, whichever
+        import path stored it first."""
+        db_session.add(
+            Prospect(
+                name="Test Restaurant",
+                account_type=AccountType.RESTAURANT,
+                city="Plant City",
+                latitude=HOME_BASE_LAT,
+                longitude=HOME_BASE_LON,
+                license_number="BEV3900001",
+            )
+        )
+        db_session.commit()
+        csv_text = _florida_abt_csv_text([_florida_abt_csv_row()])
+
+        with (
+            patch("app.services.data_sources.httpx.Client") as mock_client_cls,
+            patch(
+                "app.services.data_sources.geocode_address",
+                return_value=(HOME_BASE_LAT, HOME_BASE_LON),
+            ),
+        ):
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.get.return_value = _mock_florida_download(csv_text)
+
+            stats = refresh_data_source(db_session, florida_source)
+
+        assert stats["created"] == 0
+        assert stats["skipped"] == 1
+        assert db_session.query(Prospect).count() == 1
+
     def test_records_success_status_on_the_source(self, db_session, florida_source):
         csv_text = _florida_abt_csv_text([_florida_abt_csv_row()])
 

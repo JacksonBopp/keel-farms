@@ -212,6 +212,19 @@ def _existing_external_refs(db: Session, source_id: int) -> set[str]:
     return {r for r in rows if r is not None}
 
 
+def _stored_license_numbers(db: Session) -> set[str]:
+    """Every license number already stored as a prospect, by either import
+    path (DR-8): license_number for the command-line importer
+    (app/db/import_prospects.py), external_ref for any Florida-ABT source."""
+    numbers = db.execute(select(Prospect.license_number).where(Prospect.license_number.is_not(None))).scalars()
+    refs = db.execute(
+        select(Prospect.external_ref)
+        .join(DataSource, Prospect.source_id == DataSource.id)
+        .where(DataSource.kind == DataSourceKind.FLORIDA_ABT, Prospect.external_ref.is_not(None))
+    ).scalars()
+    return set(numbers) | set(refs)
+
+
 def _import_florida_abt(db: Session, source: DataSource, client: httpx.Client | None = None) -> dict:
     # One client for both the CSV download and every geocode_address call
     # below, same "reuse a shared client" pattern as distance.py/
@@ -233,7 +246,9 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
     text = response.content.decode("latin-1")
 
     reader = csv.DictReader(io.StringIO(text))
-    seen_refs = _existing_external_refs(db, source.id)
+    # A license the command-line importer already stored counts as seen
+    # too, so the same business isn't stored twice.
+    seen_refs = _existing_external_refs(db, source.id) | _stored_license_numbers(db)
     created = 0
     skipped = 0
 
