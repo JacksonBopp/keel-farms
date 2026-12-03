@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { fetchWeekSetup } from '../api'
+import { addAppStyles } from '../test/appStyles'
 import { expectNoA11yViolations } from '../test/axe'
 import { dayStops, sheetDay, sheetPlan, sheetStop } from '../test/routeSheetFixtures'
 import type { RepWeekSetup, WeekPlan } from '../types'
@@ -68,6 +69,25 @@ describe('RouteSheets', () => {
     expect(screen.getByText('Back at Keel Farms')).toBeInTheDocument()
     const qr = document.querySelector('.sheet-qr svg') as SVGElement
     expect(qr.dataset.qr).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&/)
+  })
+
+  it('leaves room for a two-digit arrival hour before the stop name (TC-4.3.2)', () => {
+    onTestFinished(addAppStyles())
+    open({ reps: ['Avery'], day: '2026-11-16' })
+
+    // jsdom lays nothing out, so the arrival's width comes from Chrome: the
+    // widest two-digit hour ("10:19 AM") at the sheet's size is 76.9px in
+    // Atkinson Hyperlegible and 87.3px in Verdana, the font stack's fallback,
+    // which the TC-4.3.2 PDF printed in (and where it ran into the name).
+    // The column is the same width on screen and on paper.
+    const WIDEST_ARRIVAL_PX = 87.3
+    const row = screen.getByText('Anchors Tap').closest('tr') as HTMLElement
+    const time = within(row).getByText('8:25').closest('td') as HTMLElement
+    const stop = time.nextElementSibling as HTMLElement
+    const column = parseFloat(getComputedStyle(document.querySelector('col.sheet-col-time')!).width)
+    const timeStarts = parseFloat(getComputedStyle(time).paddingLeft)
+    const nameStarts = column + parseFloat(getComputedStyle(stop).paddingLeft)
+    expect(nameStarts - (timeStarts + WIDEST_ARRIVAL_PX)).toBeGreaterThanOrEqual(8)
   })
 
   it('narrows to the reps and day picked', async () => {

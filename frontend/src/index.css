@@ -2504,8 +2504,10 @@ table.sheet-stops {
 .sheet-col-num {
   width: 46px;
 }
+/* Room for a two-digit hour ("10:19 AM") in the fallback Verdana too,
+   which is wider than Atkinson Hyperlegible (TC-4.3.2). */
 .sheet-col-time {
-  width: 88px;
+  width: 100px;
 }
 .sheet-col-done {
   width: 46px;
