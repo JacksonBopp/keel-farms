@@ -56,9 +56,16 @@ _PROMPT_TAG = re.compile(r"</?\s*(data|question|reference)\s*>", re.IGNORECASE)
 _CONTROL_OR_BREAK = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 
 
+# The prompt ends with "ANSWER:", so a model often opens its reply with that
+# label. One leading answer label is removed; it is not a sign of leakage.
+_LEADING_ANSWER = re.compile(r"^\s*(?:\*\*|#+\s+)?answer\s*(?:\*\*)?\s*:\s*(?:\*\*)?\s*", re.IGNORECASE)
+# A section label of the prompt at the start of a line means the reply is
+# echoing the prompt's structure. The prompt writes its labels in capitals,
+# so ordinary prose such as "Data: revenue was up" is not treated as one;
+# "Reference:" is blocked in any case because the reply has no use for it.
 _REPLY_BOUNDARY = re.compile(
-    r"^\s*(?:\*\*|#+\s+)?(?:REFERENCE|DATA|QUESTION|ANSWER)\s*(?:\*\*)?\s*:",
-    re.IGNORECASE | re.MULTILINE,
+    r"^\s*(?:\*\*|#+\s+)?(?:(?i:REFERENCE)|DATA|QUESTION|ANSWER)\s*(?:\*\*)?\s*:",
+    re.MULTILINE,
 )
 _WORDS = re.compile(r"\b\w+\b")
 
@@ -76,7 +83,7 @@ def _safe_reply(payload: object, reference: str) -> str:
     reply = payload.get("response") if isinstance(payload, dict) else None
     if not isinstance(reply, str) or len(reply) > MAX_REPLY_CHARS:
         return SAFE_REPLY
-    reply = reply.strip()
+    reply = _LEADING_ANSWER.sub("", reply.strip(), count=1).strip()
     if not reply or _PROMPT_TAG.search(reply) or _REPLY_BOUNDARY.search(reply):
         return SAFE_REPLY
     # Limit verbatim disclosure. Paraphrased content still needs grounding review.
