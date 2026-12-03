@@ -98,6 +98,39 @@ class TestFloridaAbtImporter:
         assert prospects[0].external_ref == "BEV3900001"
         assert prospects[0].source_id == florida_source.id
 
+    def test_stores_the_license_attributes_the_command_line_importer_stores(self, db_session, florida_source):
+        """AC-1.9.1: a stored prospect keeps its attributes from the license
+        file, the same ones app/db/import_prospects.py stores."""
+        csv_text = _florida_abt_csv_text(
+            [
+                _florida_abt_csv_row(
+                    **{
+                        "Location Address 1": "123 MAIN ST",
+                        "Location Address 2": "STE 4",
+                        "Location ZIP": "33565-1234",
+                    }
+                )
+            ]
+        )
+
+        with (
+            patch("app.services.data_sources.httpx.Client") as mock_client_cls,
+            patch(
+                "app.services.data_sources.geocode_address",
+                return_value=(HOME_BASE_LAT, HOME_BASE_LON),
+            ),
+        ):
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.get.return_value = _mock_florida_download(csv_text)
+
+            refresh_data_source(db_session, florida_source)
+
+        prospect = db_session.query(Prospect).one()
+        assert prospect.license_number == "BEV3900001"
+        assert prospect.license_series == "4COP"
+        assert prospect.street_address == "123 Main St, Ste 4"
+        assert prospect.zip_code == "33565"
+
     def test_skips_records_outside_the_nearby_counties(self, db_session, florida_source):
         csv_text = _florida_abt_csv_text([_florida_abt_csv_row(**{"Location County": "23"})])  # Dade (Miami)
 

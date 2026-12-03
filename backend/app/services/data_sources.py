@@ -274,7 +274,8 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
             continue
         if row.get("Primary Status", "").strip() != FLORIDA_ABT_ACTIVE_STATUS_CODE:
             continue
-        account_type = FLORIDA_ABT_SERIES_TO_ACCOUNT_TYPE.get(row.get("Series", "").strip())
+        series = row.get("Series", "").strip()
+        account_type = FLORIDA_ABT_SERIES_TO_ACCOUNT_TYPE.get(series)
         if account_type is None:
             continue
 
@@ -293,6 +294,10 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
         if not within_reach((lat, lon), strong_points):
             continue
 
+        # The same license attributes the command-line importer stores.
+        street = ", ".join(
+            part.strip() for part in (address, row.get("Location Address 2", "")) if part.strip()
+        )
         db.add(
             Prospect(
                 name=name,
@@ -300,6 +305,10 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
                 city=city,
                 latitude=lat,
                 longitude=lon,
+                street_address=street.title(),
+                zip_code=row.get("Location ZIP", "").strip()[:5] or None,
+                license_number=license_number,
+                license_series=series,
                 source_id=source.id,
                 external_ref=license_number,
             )
