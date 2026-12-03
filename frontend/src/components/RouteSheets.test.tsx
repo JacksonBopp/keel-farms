@@ -151,6 +151,23 @@ describe('RouteSheets', () => {
     expect(document.title).toBe('KeelRoute')
   })
 
+  it('keeps Tab and Shift+Tab inside the dialog', async () => {
+    const user = userEvent.setup()
+    render(<button type="button">Behind the dialog</button>)
+    const { dialog } = open()
+    const inside = () => dialog.contains(document.activeElement)
+
+    // From the title (where focus starts), Shift+Tab wraps to the last control.
+    await user.tab({ shift: true })
+    expect(inside()).toBe(true)
+    // A full cycle forwards never reaches the page behind.
+    for (let i = 0; i < 40; i++) {
+      await user.tab()
+      expect(inside()).toBe(true)
+    }
+    expect(screen.getByRole('button', { name: 'Behind the dialog' })).not.toHaveFocus()
+  })
+
   it('closes with Close or the Escape key', async () => {
     const user = userEvent.setup()
     const { onClose } = open()
