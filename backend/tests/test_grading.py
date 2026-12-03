@@ -82,6 +82,24 @@ def test_grade_bands_follow_the_sponsor_playbook(db_session, monthly, grade, act
     assert (result.grade, result.action, result.interval_days) == (grade, action, interval)
 
 
+@pytest.mark.parametrize(
+    ("monthly", "grade", "cadence", "interval"),
+    [
+        (450, "A", "Weekly", 7),
+        (300, "B", "Bi-Weekly", 14),
+        (100, "C", "Monthly", 30),
+        (30, "D", "On-Demand", None),
+    ],
+)
+def test_each_grade_has_its_cadence(db_session, monthly, grade, cadence, interval):
+    """AC-2.3.1: A Weekly, B Bi-weekly, C Monthly, D On-Demand (no interval)."""
+    account = _account(db_session, monthly)
+
+    result = grade_all_accounts(db_session, TODAY)[account.id]
+
+    assert (result.grade, result.service_frequency, result.interval_days) == (grade, cadence, interval)
+
+
 def test_a_fallen_off_account_is_drop_not_call_only(db_session):
     account = _account(db_session, monthly_sales=20, last_year_sales=1500)
 
@@ -89,6 +107,20 @@ def test_a_fallen_off_account_is_drop_not_call_only(db_session):
 
     assert (result.grade, result.action) == ("D", "Drop")
     assert "down from $1,500 last year" in result.reason
+    # Drop is the sponsor's action; the cadence is still On-Demand (S-2.3).
+    assert (result.service_frequency, result.interval_days) == ("On-Demand", None)
+
+
+def test_a_pinned_d_is_call_only_on_demand(db_session):
+    account = _account(db_session, monthly_sales=450)
+    account.override_grade = "D"
+    db_session.commit()
+
+    result = grade_all_accounts(db_session, TODAY)[account.id]
+
+    assert (result.grade, result.action, result.service_frequency, result.interval_days) == (
+        "D", "Call Only", "On-Demand", None,
+    )
 
 
 def test_reason_names_the_grade_band_and_last_year(db_session):

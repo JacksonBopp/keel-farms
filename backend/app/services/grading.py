@@ -4,7 +4,8 @@ The sponsor already grades accounts by hand in their "2026 Route
 Optimization" sheet -- A = Weekly / Grow, B = Bi-Weekly / Maintain, C =
 Monthly / Monitor, D = Call Only or Drop. This reproduces that judgment
 from data so it stays current as visits come in, in the vocabulary their
-managers already use.
+managers already use. Call Only and Drop are D's actions; its cadence is
+On-Demand (S-2.3), with no interval.
 
 Calibration (against the 283 accounts in their sheet that match a
 Mobisoft account): grading on average monthly sales over the last 150
@@ -120,6 +121,9 @@ _ACTIONS = {"A": "Grow", "B": "Maintain", "C": "Monitor"}
 GRADE_PLAYBOOK: dict[str, tuple[str, str, int | None]] = {
     letter: (_ACTIONS[letter], frequency_label(days), days) for letter, days in POLICY.grade_intervals
 }
+# D's cadence (S-2.3): no interval and never due. Its action is Call Only
+# or Drop.
+ON_DEMAND = "On-Demand"
 # The letters a grade can be measured as (and a manager can pin) -- TBD isn't one.
 GRADE_ORDER = ["A", "B", "C", "D"]
 
@@ -136,7 +140,7 @@ GRADED_IMPORT_SOURCE = "mobisoft_surveys"
 class AccountGrade:
     grade: str  # A | B | C | D | TBD (a new account -- see the module docstring)
     action: str  # Grow | Maintain | Monitor | Call Only | Drop | New account
-    service_frequency: str  # Weekly | Bi-Weekly | Monthly | Call Only | Drop | Visit now
+    service_frequency: str  # Weekly | Bi-Weekly | Monthly | On-Demand | Visit now | Every N days
     interval_days: int | None  # None = no standing route stop
     monthly_sales: float
     reason: str
@@ -244,7 +248,7 @@ def grade_account(
     # letter's band, as every grade's does (S-6.1).
     if account.override_grade:
         letter = account.override_grade
-        action, frequency, interval = GRADE_PLAYBOOK.get(letter, ("Call Only", "Call Only", None))
+        action, frequency, interval = GRADE_PLAYBOOK.get(letter, ("Call Only", ON_DEMAND, None))
         monthly = _monthly_sales(account, as_of)
         reason = (
             f"Grade {letter}: pinned by a manager, overriding the computed grade -- "
@@ -290,9 +294,9 @@ def _measured_grade(account: Account, as_of: date, last_year_sales: float | None
             f"Grade D: {measured}, down from ${last_year_sales:,.0f} last year -- "
             "drop from the route; worth a call to find out what changed."
         )
-        return AccountGrade("D", "Drop", "Drop", None, monthly, reason)
+        return AccountGrade("D", "Drop", ON_DEMAND, None, monthly, reason)
     reason = f"Grade D: {measured} -- not worth a standing stop; check in by phone.{last_year_note}"
-    return AccountGrade("D", "Call Only", "Call Only", None, monthly, reason)
+    return AccountGrade("D", "Call Only", ON_DEMAND, None, monthly, reason)
 
 
 def _after_previous(account: Account, measured: AccountGrade, previous: GradeState | None, as_of: date) -> AccountGrade:
