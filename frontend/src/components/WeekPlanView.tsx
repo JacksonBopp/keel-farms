@@ -1165,7 +1165,16 @@ function UnscheduledList({
   onCover: (account: UnscheduledAccount) => void
   onDeactivate: (account: UnscheduledAccount) => void
 }) {
-  const groups = UNSCHEDULED_ORDER.map((reason) => entries.filter((u) => u.reason === reason)).filter((g) => g.length > 0)
+  const groups = UNSCHEDULED_ORDER.flatMap((reason) => {
+    const byLabel = new Map<string, UnscheduledAccount[]>()
+    for (const entry of entries) {
+      if (entry.reason !== reason) continue
+      const group = byLabel.get(entry.reason_label) ?? []
+      group.push(entry)
+      byLabel.set(entry.reason_label, group)
+    }
+    return [...byLabel.values()]
+  })
   // A "No location" account being placed right here (S-1.8), and what was saved.
   const [locating, setLocating] = useState<number | null>(null)
   const [placed, setPlaced] = useState<Record<number, string>>({})
@@ -1176,7 +1185,7 @@ function UnscheduledList({
       </h3>
       <p className="dashboard-hint">Due accounts that aren't on a route, and why.</p>
       {groups.map((group) => (
-        <details key={group[0].reason} className="plan-unscheduled-group" open={group[0].reason === 'over_capacity'}>
+        <details key={group[0].reason_label} className="plan-unscheduled-group" open={group[0].reason === 'over_capacity'}>
           <summary>
             {group[0].reason_label} ({group.length})
           </summary>

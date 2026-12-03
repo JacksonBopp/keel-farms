@@ -181,6 +181,7 @@ def test_no_generated_day_is_over_the_limit_with_accounts_near_the_service_edge(
     # One work day can't reach accounts in every direction: the rest are listed.
     listed = [u for u in week["unscheduled"] if u["detail"] == TOO_FAR_FOR_A_DAY]
     assert len(route["stops"]) + len(listed) == 7 and listed
+    assert {u["reason_label"] for u in listed} == {"Daily distance limit"}
 
 
 @pytest.mark.usefixtures("grade_on_as_of")

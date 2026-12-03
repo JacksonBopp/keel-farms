@@ -54,13 +54,13 @@ from app.services.recommendation import recommend_daily_assignments
 from app.services.rep_week import DAY_START, DEFAULT_DAY_END, rep_weeks
 from app.services.routing import (
     SERVICE_RADIUS_MILES,
-    UNSCHEDULED_LABELS,
     _nearest_neighbor_order,
     _road_back_miles,
     day_hours_summary,
     day_label,
     due_stops_by_account,
     plan_week,
+    unscheduled_label,
 )
 
 DAYS_IN_WEEK = 7
@@ -989,7 +989,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
             "grade": u.grade,
             "due_date": u.due_date.isoformat(),
             "reason": u.reason.value,
-            "reason_label": UNSCHEDULED_LABELS[u.reason],
+            "reason_label": unscheduled_label(u.reason, u.detail),
             "detail": u.detail
             + (
                 f" Now assigned to {rep_name_by_id.get(u.account.rep_id)} -- reset the plan to route it."
@@ -1045,7 +1045,7 @@ def serialize_plan(db: Session, plan: RoutePlan) -> dict:
                     # Came due since, but can't be routed (no pin, too far,
                     # inactive rep) -- so adding it isn't offered.
                     "cannot_route": (
-                        f"{UNSCHEDULED_LABELS[due['unscheduled_reason']]}: {due['unscheduled_detail']}"
+                        f"{unscheduled_label(due['unscheduled_reason'], due['unscheduled_detail'])}: {due['unscheduled_detail']}"
                         if "unscheduled_reason" in due
                         else None
                     ),

@@ -1295,6 +1295,19 @@ describe('WeekPlanView', () => {
       await expectNoA11yViolations()
     })
 
+    it('distinguishes distance and time from the saved capacity reason', async () => {
+      const entries = [
+        LISTED[0],
+        unscheduled({ account_id: 28, account_name: 'Long Trip', reason_label: 'Daily distance limit' }),
+        unscheduled({ account_id: 29, account_name: 'Short Day', reason_label: 'Working hours' }),
+      ]
+      await renderPlanFirst({ unscheduled: entries })
+
+      expect(within(section()).getByText('Over Capacity (1)')).toBeInTheDocument()
+      expect(within(section()).getByText('Daily distance limit (1)')).toBeInTheDocument()
+      expect(within(section()).getByText('Working hours (1)')).toBeInTheDocument()
+    })
+
     it('shows the suggestion\'s list on an unedited week', async () => {
       mockedOpenWeekPlan.mockResolvedValue(weekPlan({ unscheduled: [] }))
       mockedFetchSuggestion.mockResolvedValue(weekSuggestion({ unscheduled: [LISTED[0]] }))

@@ -334,6 +334,7 @@ TOO_FAR_FOR_A_DAY = (
     "with the rep's other stops that day."
 )
 BUMPED = "A higher-priority account took its place: the rep's week has no other room for it."
+NO_WORK_DAYS = "The rep has no work days available this week."
 
 
 def _best_place(stop: dict, days: list[tuple[WorkDay, list[dict]]], stops_per_day: int) -> tuple[float, int, int] | None:
@@ -535,7 +536,7 @@ def _build_rep_route(
     scheduled, overflow = by_priority[:capacity], by_priority[capacity:]
     # S-3.7: what doesn't fit is listed as Over Capacity, lowest priority first out.
     full = (
-        "The rep has no work days available this week."
+        NO_WORK_DAYS
         if capacity == 0
         else f"The rep's week is full ({capacity} stops); higher-priority accounts come first."
     )
@@ -794,6 +795,21 @@ UNSCHEDULED_LABELS = {
 _REASON_ORDER = {reason: i for i, reason in enumerate(UnscheduledReason)}
 
 
+def unscheduled_label(reason: UnscheduledReason, detail: str) -> str:
+    # The stored bucket drives plan actions. The persisted detail also lets
+    # existing plans retain their specific explanation without a migration.
+    if reason == UnscheduledReason.OVER_CAPACITY:
+        if detail == NO_WORK_DAYS:
+            return "No work days"
+        if detail == TOO_FAR_FOR_A_DAY or (detail.startswith("By road, ") and detail.endswith("-mile daily limit.")):
+            return "Daily distance limit"
+        if detail.startswith("Not enough hours in the rep's week:"):
+            return "Working hours"
+        if detail == BUMPED:
+            return "Displaced by priority"
+    return UNSCHEDULED_LABELS[reason]
+
+
 def _unscheduled_entry(stop: dict, rep_name: str, rep_id: int) -> dict:
     due = stop["due_date"]
     return {
@@ -808,7 +824,7 @@ def _unscheduled_entry(stop: dict, rep_name: str, rep_id: int) -> dict:
         "grade": stop["grade"],
         "due_date": due if isinstance(due, str) else due.isoformat(),
         "reason": stop["unscheduled_reason"].value,
-        "reason_label": UNSCHEDULED_LABELS[stop["unscheduled_reason"]],
+        "reason_label": unscheduled_label(stop["unscheduled_reason"], stop["unscheduled_detail"]),
         "detail": stop["unscheduled_detail"],
     }
 
