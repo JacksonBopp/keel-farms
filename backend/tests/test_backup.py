@@ -133,3 +133,39 @@ def test_failed_backup_does_not_publish_or_prune(demo, tmp_path, monkeypatch):
             backup.backup(folder, keep=1)
 
     assert list(folder.iterdir()) == [first]
+
+
+def test_a_partial_backup_is_named_apart_from_finished_ones(demo, tmp_path, monkeypatch):
+    folder = tmp_path / "backups"
+    seen = []
+    real_dump = backup.json.dump
+
+    def watch(data, f):
+        seen.extend(p.name for p in folder.iterdir())
+        real_dump(data, f)
+
+    monkeypatch.setattr(backup.json, "dump", watch)
+    backup.backup(folder)
+
+    (partial,) = seen
+    assert partial.startswith("keel-farms-") and partial.endswith(".partial")
+    assert not list(folder.glob("*.partial"))
+
+
+def test_a_partial_left_by_a_killed_backup_is_removed_and_never_kept(demo, tmp_path):
+    """A backup killed mid-write (kill -9) cannot run its cleanup, so the
+    next backup removes the partial file. Retention never counts one."""
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    leftover = folder / "keel-farms-k1ll3d.partial"
+    leftover.write_bytes(b"")
+    os.utime(leftover, (0, 0))
+    # One still being written by another run (newer than this one) is left alone.
+    writing = folder / "keel-farms-wr1t1ng.partial"
+    writing.write_bytes(b"")
+    later = time.time() + 3600
+    os.utime(writing, (later, later))
+
+    newest = backup.backup(folder, keep=1)
+
+    assert sorted(p.name for p in folder.iterdir()) == sorted([newest.name, writing.name])

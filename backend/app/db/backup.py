@@ -37,6 +37,7 @@ from app.db.base import Base, engine
 BACKUP_DIR = Path(os.environ.get("BACKUP_DIR", Path(__file__).resolve().parents[2] / "backups"))
 KEEP = 14
 FORMAT = 1
+PARTIAL = ".partial"  # a backup still being written; never matches keel-farms-*.json.gz
 
 
 def _encode(value):
@@ -107,17 +108,28 @@ def load(connection: Connection, backup: dict) -> dict[str, int]:
 def backup(directory: Path | None = None, keep: int = KEEP) -> Path:
     """Write a backup file (to BACKUP_DIR by default) and delete all but
     the newest `keep`."""
+    started = clock.time()
     directory = directory or BACKUP_DIR
     if keep < 1:
         raise ValueError("Keep at least one backup")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # A run killed mid-write (kill -9, power loss) never reaches its cleanup
+    # below; remove what earlier runs left, but not a newer run's file.
+    for stale in directory.glob(f"keel-farms-*{PARTIAL}"):
+        try:
+            if stale.stat().st_mtime < started:
+                stale.unlink()
+        except FileNotFoundError:
+            pass
     with engine.connect() as connection:
         if connection.dialect.name == "postgresql":
             connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         data = dump(connection)
     path = directory / f"keel-farms-{datetime.now(tz=timezone.utc):%Y%m%d-%H%M%S-%f}.json.gz"
     # Keep incomplete writes out of retention and publish in the same directory.
-    with NamedTemporaryFile(dir=directory, delete=False) as temporary:
+    with NamedTemporaryFile(
+        dir=directory, prefix="keel-farms-", suffix=PARTIAL, delete=False
+    ) as temporary:
         pending = Path(temporary.name)
     try:
         with gzip.open(pending, "wt", encoding="utf-8") as f:

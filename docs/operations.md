@@ -123,7 +123,10 @@ python -m app.db.backup restore backups\FILE    # loads it into the database
 ```
 
 A backup is every table plus its schema version, in one compressed file. It
-keeps the newest 14. Use an access-restricted folder for `BACKUP_DIR`, outside the
+keeps the newest 14. While it writes, the file is named `keel-farms-<random>.partial`
+and becomes `keel-farms-<time>.json.gz` only once complete. A `.partial` file is
+never a usable backup; one left by an interrupted run is deleted by the next backup.
+Use an access-restricted folder for `BACKUP_DIR`, outside the
 source directory. Gzip compresses the data. Use the office operating system's
 file permissions and approved encrypted storage for backup copies. On Windows,
 set the directory ACL to grant access only to the operator and authorized recovery
