@@ -148,28 +148,28 @@ def test_beyond_the_service_radius_it_is_left_out_even_next_to_an_a_or_b_account
 
 
 
-def test_a_license_number_the_file_repeats_is_stored_once(tmp_path, monkeypatch):
-    """AC-1.9.1 / DR-8: a prospect is unique by license number, so a license
-    file that repeats one stores it once instead of failing the whole run."""
+def _run_command_line_import(tmp_path, monkeypatch, rows, existing=()):
+    """Runs import_prospects() on a license file of `rows` (number, series,
+    DBA, street, ZIP), every address geocoded 10 miles from Keel Farms,
+    against an in-memory database already holding `existing`. Returns a
+    session on that database."""
     import csv
 
-    from sqlalchemy import create_engine, select
+    from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
     from app.db import import_prospects as importer
     from app.db.base import Base
-    from app.db.models import Prospect
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
-    monkeypatch.setattr(importer, "SessionLocal", sessionmaker(bind=engine))
+    Session = sessionmaker(bind=engine)
+    monkeypatch.setattr(importer, "SessionLocal", Session)
+    with Session() as session:
+        session.add_all(existing)
+        session.commit()
 
     near = _north_of_home(10)
-    rows = [
-        ("BEV0000001", "3PS", "HAPPY HOUR LIQUOR", "10 North Rd", "33801"),
-        ("BEV0000002", "2COP", "CORNER PUB", "20 East Rd", "33802"),
-        ("BEV0000002", "2COP", "CORNER PUB", "20 East Rd", "33802"),
-    ]
     license_csv = tmp_path / "bd4006lic.csv"
     with open(license_csv, "w", encoding="latin-1", newline="") as f:
         writer = csv.writer(f)
@@ -198,8 +198,58 @@ def test_a_license_number_the_file_repeats_is_stored_once(tmp_path, monkeypatch)
     monkeypatch.setattr(importer, "QUICKBOOKS_CUSTOMERS_XLS", tmp_path / "no-quickbooks.xls")
 
     importer.import_prospects()
+    return Session()
 
-    session = sessionmaker(bind=engine)()
+
+def test_a_license_number_the_file_repeats_is_stored_once(tmp_path, monkeypatch):
+    """AC-1.9.1 / DR-8: a prospect is unique by license number, so a license
+    file that repeats one stores it once instead of failing the whole run."""
+    from sqlalchemy import select
+
+    from app.db.models import Prospect
+
+    rows = [
+        ("BEV0000001", "3PS", "HAPPY HOUR LIQUOR", "10 North Rd", "33801"),
+        ("BEV0000002", "2COP", "CORNER PUB", "20 East Rd", "33802"),
+        ("BEV0000002", "2COP", "CORNER PUB", "20 East Rd", "33802"),
+    ]
+
+    session = _run_command_line_import(tmp_path, monkeypatch, rows)
     stored = sorted(session.execute(select(Prospect.license_number)).scalars())
     session.close()
     assert stored == ["BEV0000001", "BEV0000002"]
+
+
+def test_a_rerun_replaces_only_its_own_prospects_and_keeps_licenses_a_data_source_stored(tmp_path, monkeypatch):
+    """AC-1.9.1 / DR-8: the command-line run replaces the prospects it loaded
+    (no source), leaves the ones a dashboard data source stored, and does not
+    store again a license one of those already holds -- whether it is kept as
+    license_number or, from an older refresh, only as external_ref."""
+    from sqlalchemy import select
+
+    from app.db.models import DataSource, DataSourceKind, Prospect
+
+    near = _north_of_home(10)
+    florida = DataSource(name="Florida ABT Feed", kind=DataSourceKind.FLORIDA_ABT)
+
+    def prospect(name, **fields):
+        return Prospect(
+            name=name, account_type=AccountType.BAR, city="Plant City", latitude=near[0], longitude=near[1], **fields
+        )
+
+    existing = [
+        florida,
+        prospect("Old Import", license_number="BEV0000009"),
+        prospect("Corner Pub", source=florida, external_ref="BEV0000002", license_number="BEV0000002"),
+        prospect("Bayside Tavern", source=florida, external_ref="BEV0000003"),
+    ]
+    rows = [
+        ("BEV0000001", "3PS", "HAPPY HOUR LIQUOR", "10 North Rd", "33801"),
+        ("BEV0000002", "2COP", "CORNER PUB", "20 East Rd", "33802"),
+        ("BEV0000003", "2COP", "BAYSIDE TAVERN", "30 West Rd", "33803"),
+    ]
+
+    session = _run_command_line_import(tmp_path, monkeypatch, rows, existing)
+    stored = session.execute(select(Prospect.name, Prospect.source_id.is_not(None))).all()
+    session.close()
+    assert sorted(stored) == [("Bayside Tavern", True), ("Corner Pub", True), ("Happy Hour Liquor", False)]

@@ -25,7 +25,10 @@ Pipeline:
    set in routing_policy.json.)
 
 Re-runnable: geocoding results are cached under data/raw/prospects/, and
-the prospects table is replaced on each run.
+the prospects this importer loaded (those with no data source) are replaced
+on each run. Prospects a dashboard data source stored
+(app/services/data_sources.py) are left alone, and a license one of them
+already holds is not stored again.
 
 Run: python -m app.db.import_prospects
 """
@@ -44,7 +47,7 @@ from sqlalchemy import delete, select
 from app.core.constants import HOME_BASE_LAT, HOME_BASE_LON
 from app.db.base import SessionLocal
 from app.db.import_mobisoft import QUICKBOOKS_CUSTOMERS_XLS, load_quickbooks_customers
-from app.db.models import Account, AccountType, Prospect
+from app.db.models import Account, AccountType, DataSource, DataSourceKind, Prospect
 from app.services.account_matching import chain_of, chain_store, match_key, store_key
 from app.services.distance import haversine_miles
 from app.services.grading import grade_all_accounts
@@ -160,6 +163,22 @@ def within_reach(coords: tuple[float, float], strong_accounts: list[tuple[float,
     return miles <= SERVICE_RADIUS_MILES and any(
         haversine_miles(*coords, lat, lon) <= NEAR_ROUTE_MILES for lat, lon in strong_accounts
     )
+
+
+def licenses_held_by_data_sources(db) -> set[str]:
+    """License numbers of prospects a dashboard data source stored -- left in
+    place by this importer, so not stored again (DR-8). A Florida-ABT refresh
+    keeps the license number as license_number and external_ref; older
+    refreshes kept only external_ref."""
+    numbers = db.execute(
+        select(Prospect.license_number).where(Prospect.source_id.is_not(None), Prospect.license_number.is_not(None))
+    ).scalars()
+    refs = db.execute(
+        select(Prospect.external_ref)
+        .join(DataSource, Prospect.source_id == DataSource.id)
+        .where(DataSource.kind == DataSourceKind.FLORIDA_ABT, Prospect.external_ref.is_not(None))
+    ).scalars()
+    return set(numbers) | set(refs)
 
 
 def same_spot_account(name: str, coords: tuple[float, float], placed_independents: list[tuple]) -> str | None:
@@ -358,8 +377,9 @@ def import_prospects() -> None:
         candidates: list[tuple[License, AccountType]] = []
         counts = {"low_fit": 0, "customer": 0, "far_zip": 0, "duplicate": 0}
         # A prospect is unique by license number (DR-8): a license the file
-        # repeats is kept once, not stored twice.
-        seen_numbers: set[str] = set()
+        # repeats, or a data source already stored, is kept once, not stored
+        # twice.
+        seen_numbers = licenses_held_by_data_sources(db)
         for lic in licenses:
             if lic.number in seen_numbers:
                 counts["duplicate"] += 1
@@ -383,7 +403,7 @@ def import_prospects() -> None:
         print(
             f"{len(candidates)} candidates near Keel Farms "
             f"({counts['low_fit']} convenience/gas/pharmacy left out, {counts['customer']} already customers, "
-            f"{counts['duplicate']} repeated license numbers)"
+            f"{counts['duplicate']} repeated or already-stored license numbers)"
         )
 
         cache = BatchGeocodeCache(GEOCODE_CACHE_CSV)
@@ -426,7 +446,9 @@ def import_prospects() -> None:
                 )
             )
 
-        db.execute(delete(Prospect))
+        # Replace only what this importer loaded (and the synthetic seed,
+        # which has no source either); data-source prospects stay.
+        db.execute(delete(Prospect).where(Prospect.source_id.is_(None)))
         db.add_all(prospects)
         db.commit()
     finally:
