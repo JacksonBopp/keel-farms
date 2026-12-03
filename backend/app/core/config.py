@@ -6,7 +6,8 @@ class Settings(BaseSettings):
 
     environment: str = "development"
     database_url: str = "postgresql+psycopg://keelfarms:keelfarms@localhost:5432/keelfarms"
-    cors_origins: list[str] = ["http://localhost:5173"]
+    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    local_only: bool = False
 
     quickbooks_client_id: str | None = None
     quickbooks_client_secret: str | None = None
@@ -29,8 +30,8 @@ class Settings(BaseSettings):
     # Whether this server accepts data from files and outside sources
     # (Mobisoft uploads, route-sheet imports, data-source uploads). Unset:
     # only when the database is local -- so the public demo, whose database
-    # is hosted, can't be fed real records by anyone with its URL. A real
-    # deployment behind a login sets ALLOW_DATA_IMPORTS=true.
+    # is hosted, can't be fed real records by anyone with its URL. Keep
+    # imports disabled on the publicly hosted synthetic demonstration.
     allow_data_imports: bool | None = None
 
 

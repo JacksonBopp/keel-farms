@@ -39,6 +39,7 @@ trying to stretch this setup further.
    - Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
    - Plan: Free
 4. Add environment variables on the web service:
+   - `ALLOW_DATA_IMPORTS=false` keeps uploads disabled on the public demo.
    - `DATABASE_URL` -- the connection string from step 2, but with
      `postgresql+psycopg://` instead of `postgresql://` at the start
      (SQLAlchemy needs the driver name; Render's string doesn't include
