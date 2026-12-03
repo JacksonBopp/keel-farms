@@ -43,7 +43,9 @@
   --radius-lg: 16px;
   --shadow-sm: rgba(43, 32, 24, 0.08) 0 1px 2px;
   --shadow-md: rgba(43, 32, 24, 0.12) 0 8px 24px -6px;
-  --focus-ring: 0 0 0 3px rgba(201, 138, 31, 0.35);
+  /* A page-coloured gap, then a solid ring that keeps 3:1 against the
+     page and any button colour (WCAG 1.4.11). */
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px #8a5a0b;
   --sidebar-width: 232px;
 
   font: 15px/145% var(--sans);
@@ -80,7 +82,7 @@
     rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
   --shadow-sm: rgba(0, 0, 0, 0.3) 0 1px 2px;
   --shadow-md: rgba(0, 0, 0, 0.4) 0 8px 24px -6px;
-  --focus-ring: 0 0 0 3px rgba(242, 193, 78, 0.35);
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px #f2c14e;
 }
 
 :root[data-theme='dark'] #social .button-icon {
@@ -92,7 +94,7 @@
    relying on (or losing) the browser default. :focus-visible only, so
    a mouse click doesn't show a ring, matching modern browser defaults. */
 :focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
   border-radius: var(--radius-sm);
 }
@@ -1462,7 +1464,7 @@ th.sortable:hover {
 
 .reps-table input:focus-visible,
 .reps-table select:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
@@ -1520,7 +1522,7 @@ th.sortable:hover {
 }
 
 .grade-select:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }
 
@@ -2259,7 +2261,7 @@ body.route-sheets-open {
 .route-sheets-chip:focus-visible,
 .route-sheets-seg button:focus-visible,
 .route-sheets-check input:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }
 .route-sheets-check {
