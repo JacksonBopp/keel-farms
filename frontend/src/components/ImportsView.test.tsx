@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   acceptSurveyChange,
   applyMobisoftImport,
@@ -18,6 +18,7 @@ import {
 import type { GradeHistoryEntry, ImportBatchRecord, ImportPreview, RepInfo, SurveyReviewItem } from '../types'
 import { ImportsView } from './ImportsView'
 import { expectNoA11yViolations } from '../test/axe'
+import { addAppStyles } from '../test/appStyles'
 
 vi.mock('../api')
 
@@ -183,6 +184,30 @@ describe('ImportsView', () => {
 
     expect(await screen.findByText('sales.xlsx: no month header row found')).toBeInTheDocument()
     expect(screen.queryByLabelText('QuickBooks import preview')).not.toBeInTheDocument()
+  })
+
+  it('rings the button a file input is drawn as when Tab reaches the input (WCAG 2.4.7)', async () => {
+    onTestFinished(addAppStyles())
+    const user = userEvent.setup()
+    render(<ImportsView />)
+    const input = await screen.findByLabelText('Choose file')
+    const shown = screen.getByText('Choose file', { selector: 'label' })
+
+    // The input itself is clipped to 1px, so its own ring can't be seen.
+    // (No look at the label before this: jsdom caches computed styles and
+    // doesn't clear them when focus moves.)
+    for (let i = 0; i < 40 && document.activeElement !== input; i++) await user.tab()
+    expect(input).toHaveFocus()
+    expect(getComputedStyle(shown).boxShadow).toBe('var(--focus-ring)')
+
+    // The ring rides on the label coming straight after its input. jsdom's
+    // :focus-visible guess didn't match a second Tab-focused input here, so
+    // the QuickBooks one is checked by that instead.
+    const inputs = document.querySelectorAll('input.data-source-file-input')
+    expect(inputs).toHaveLength(2)
+    for (const fileInput of inputs) {
+      expect(fileInput.nextElementSibling).toBe(document.querySelector(`label[for="${fileInput.id}"]`))
+    }
   })
 
   it('previews a file, then imports it once confirmed', async () => {

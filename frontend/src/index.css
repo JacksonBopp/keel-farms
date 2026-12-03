@@ -1571,6 +1571,13 @@ th.sortable:hover {
   border: 0;
 }
 
+/* Tab focuses the clipped input, so its own ring can't be seen: ring the
+   label shown as its button instead (WCAG 2.4.7). */
+.data-source-file-input:focus-visible + label {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+
 .chat-summary .filters input {
   min-width: 320px;
 }

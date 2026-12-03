@@ -174,6 +174,23 @@ describe('DataSourcesView', () => {
     }
   })
 
+  it('rings the Choose file button when Tab reaches its file input (WCAG 2.4.7)', async () => {
+    onTestFinished(addAppStyles())
+    const user = userEvent.setup()
+    mockedFetch.mockResolvedValue([source({ kind: 'csv_upload', has_uploaded_file: true })])
+    render(<DataSourcesView />)
+
+    const input = await screen.findByLabelText('Replace file')
+    const shown = screen.getByText('Replace file', { selector: 'label' })
+
+    // The input itself is clipped to 1px, so its own ring can't be seen.
+    // (No look at the label before this: jsdom caches computed styles and
+    // doesn't clear them when focus moves.)
+    for (let i = 0; i < 40 && document.activeElement !== input; i++) await user.tab()
+    expect(input).toHaveFocus()
+    expect(getComputedStyle(shown).boxShadow).toBe('var(--focus-ring)')
+  })
+
   it('puts persisted warnings in a collapsed dropdown', async () => {
     mockedFetch.mockResolvedValue([
       source({
