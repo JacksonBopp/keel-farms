@@ -1347,9 +1347,11 @@ th.sortable:hover {
   padding-left: 18px;
 }
 
-/* Faded, except the Actions cell so "Reactivate" stays fully legible. */
+/* Dimmed, except the Actions cell so "Reactivate" stays fully legible.
+   A lighter text colour rather than opacity, so the text still keeps 4.5:1
+   on the page in both themes (WCAG 1.4.3). */
 .account-row-inactive td:not(.account-actions-cell) {
-  opacity: 0.55;
+  color: color-mix(in srgb, var(--text) 88%, var(--bg));
 }
 
 /* Delivery hours (S-3.11): the Manage Accounts form, and each planned

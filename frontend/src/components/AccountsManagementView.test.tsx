@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   createAccount,
   fetchAccountRecords,
@@ -20,6 +20,7 @@ import { leafletMock } from '../test/leafletMock'
 import type { AccountNeedingLocation, AccountNeedingRep, AccountRecord, GradeHistoryEntry, RepInfo, SavedLocation } from '../types'
 import { AccountsManagementView } from './AccountsManagementView'
 import { expectNoA11yViolations } from '../test/axe'
+import { addAppStyles, textContrast } from '../test/appStyles'
 
 vi.mock('leaflet', async () => ({ default: (await import('../test/leafletMock')).L }))
 vi.mock('../api')
@@ -120,6 +121,24 @@ describe('AccountsManagementView', () => {
     expect(screen.getAllByText('Active')).toHaveLength(1)
     expect(screen.getAllByText('Inactive')).toHaveLength(1)
     await expectNoA11yViolations()
+  })
+
+  it('dims an inactive account but keeps its row readable at 4.5:1 in both themes (WCAG 1.4.3)', async () => {
+    onTestFinished(addAppStyles())
+    mockedFetchAccounts.mockResolvedValue([account({ name: 'Alpha Vineyard' }), account({ id: 2, name: 'Closed Store', is_active: false })])
+    mockedFetchReps.mockResolvedValue(reps)
+    render(<AccountsManagementView />)
+
+    const active = await screen.findByText('Alpha Vineyard')
+    const inactive = screen.getByText('Closed Store')
+    const row = inactive.closest('tr')!
+    expect(row).toHaveClass('account-row-inactive')
+    for (const theme of ['light', 'dark'] as const) {
+      expect(textContrast(inactive, theme)).toBeLessThan(textContrast(active, theme))
+      for (const el of row.querySelectorAll('td:not(.account-actions-cell), td select')) {
+        expect(textContrast(el, theme), `${theme}: ${el.textContent}`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
   })
 
   it("shows the sponsor sheet's grade with its date, next to the computed grade", async () => {
