@@ -142,6 +142,26 @@ describe('Dashboard', () => {
       await userEvent.type(screen.getByPlaceholderText('Search account or city...'), 'Lakeland')
       expect(figures()).toEqual(['6', '$20', '83%', '1'])
     })
+
+    it('counts only grades A, B and C as on routes, not new (TBD) or ungraded accounts (AC-5.4.1)', async () => {
+      mockedFetch.mockResolvedValue([
+        row({ account_id: 1, account_name: 'Grade A', grade: 'A' }),
+        row({ account_id: 2, account_name: 'Grade B', grade: 'B' }),
+        row({ account_id: 3, account_name: 'Grade C', grade: 'C' }),
+        row({ account_id: 4, account_name: 'Grade D', grade: 'D' }),
+        row({ account_id: 5, account_name: 'New TBD', grade: 'TBD' }),
+        row({ account_id: 6, account_name: 'Ungraded', grade: null }),
+      ])
+      render(<Dashboard />)
+      await screen.findByText('Grade A')
+
+      expect(card(/^On routes \(grades A-C\)$/)).toBe('3')
+      expect(card(/^Call Only \/ Drop \(grade D\)$/)).toBe('1')
+
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by grade' }), 'TBD')
+      expect(card(/^Accounts visited$/)).toBe('1')
+      expect(card(/^On routes \(grades A-C\)$/)).toBe('0')
+    })
   })
 
   describe('overdue accounts (S-2.4)', () => {

@@ -374,7 +374,9 @@ export function Dashboard() {
       zeroSaleRate: stops ? zeroStops / stops : null,
       newPods: filtered.reduce((sum, r) => sum + (r.new_pod_visits ?? 0), 0),
       review: filtered.filter((r) => r.recommendation === 'review').length,
-      onRoutes: filtered.filter((r) => r.grade && r.grade !== 'D').length,
+      // Grades A-C have a standing stop; D has none and a new (TBD) account
+      // isn't graded yet, so neither is on routes by grade.
+      onRoutes: filtered.filter((r) => r.grade === 'A' || r.grade === 'B' || r.grade === 'C').length,
       offRoutes: filtered.filter((r) => r.grade === 'D').length,
     }
   }, [filtered])
