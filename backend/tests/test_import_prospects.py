@@ -148,11 +148,13 @@ def test_beyond_the_service_radius_it_is_left_out_even_next_to_an_a_or_b_account
 
 
 
-def _run_command_line_import(tmp_path, monkeypatch, rows, existing=()):
+def _run_command_line_import(tmp_path, monkeypatch, rows, existing=(), miles=None, inactive=()):
     """Runs import_prospects() on a license file of `rows` (number, series,
-    DBA, street, ZIP), every address geocoded 10 miles from Keel Farms,
-    against an in-memory database already holding `existing`. Returns a
-    session on that database."""
+    DBA, street, ZIP), against an in-memory database already holding
+    `existing`. Each address, and its ZIP's centroid, is geocoded 10 miles
+    from Keel Farms unless `miles` (by license number) says otherwise;
+    licenses in `inactive` are not active. Returns a session on that
+    database."""
     import csv
 
     from sqlalchemy import create_engine
@@ -169,7 +171,8 @@ def _run_command_line_import(tmp_path, monkeypatch, rows, existing=()):
         session.add_all(existing)
         session.commit()
 
-    near = _north_of_home(10)
+    miles = miles or {}
+    points = {number: _north_of_home(miles.get(number, 10)) for number, *_ in rows}
     license_csv = tmp_path / "bd4006lic.csv"
     with open(license_csv, "w", encoding="latin-1", newline="") as f:
         writer = csv.writer(f)
@@ -178,10 +181,12 @@ def _run_command_line_import(tmp_path, monkeypatch, rows, existing=()):
              "Location Address 2", "Location City", "Location ZIP", "Primary Status"]
         )
         for number, series, dba, street, zip_code in rows:
-            writer.writerow([number, series, "", dba, "OWNER LLC", street, "", "PLANT CITY", zip_code, "20"])
+            status = "99" if number in inactive else "20"
+            writer.writerow([number, series, "", dba, "OWNER LLC", street, "", "PLANT CITY", zip_code, status])
     zcta = tmp_path / "zcta.txt"
     zcta.write_text(
-        "GEOID\tINTPTLAT\tINTPTLONG\n" + "".join(f"{z}\t{near[0]}\t{near[1]}\n" for *_, z in rows),
+        "GEOID\tINTPTLAT\tINTPTLONG\n"
+        + "".join(f"{z}\t{points[number][0]}\t{points[number][1]}\n" for number, *_, z in rows),
         encoding="utf-8",
     )
     # Every address already geocoded, so nothing goes out to the Census geocoder.
@@ -190,7 +195,7 @@ def _run_command_line_import(tmp_path, monkeypatch, rows, existing=()):
         writer = csv.writer(f)
         writer.writerow(["key", "lat", "lon"])
         for number, _, _, street, zip_code in rows:
-            writer.writerow([f"{number}|{street}|{zip_code}", *near])
+            writer.writerow([f"{number}|{street}|{zip_code}", *points[number]])
     monkeypatch.setattr(importer, "LICENSE_CSV", license_csv)
     monkeypatch.setattr(importer, "ZCTA_TXT", zcta)
     monkeypatch.setattr(importer, "GEOCODE_CACHE_CSV", cache)
@@ -253,3 +258,28 @@ def test_a_rerun_replaces_only_its_own_prospects_and_keeps_licenses_a_data_sourc
     stored = session.execute(select(Prospect.name, Prospect.source_id.is_not(None))).all()
     session.close()
     assert sorted(stored) == [("Bayside Tavern", True), ("Corner Pub", True), ("Happy Hour Liquor", False)]
+
+
+def test_reports_how_many_license_rows_it_left_out_and_why(tmp_path, monkeypatch, capsys):
+    """TC-1.9.1 inspects the rejection totals: inactive rows, rows outside the
+    prospect reach (by ZIP before geocoding, or by address after), and
+    repeated license numbers are each counted in the run's summary."""
+    rows = [
+        ("BEV0000001", "3PS", "HAPPY HOUR LIQUOR", "10 North Rd", "33801"),
+        ("BEV0000001", "3PS", "HAPPY HOUR LIQUOR", "10 North Rd", "33801"),
+        ("BEV0000002", "2COP", "CORNER PUB", "20 East Rd", "33802"),
+        ("BEV0000003", "2COP", "FAR ZIP PUB", "30 North Rd", "32003"),
+        ("BEV0000004", "2COP", "LONE PUB", "40 North Rd", "33804"),
+        ("BEV0000005", "2APS", "SHELL FOOD MART", "50 North Rd", "33805"),
+    ]
+
+    session = _run_command_line_import(
+        tmp_path, monkeypatch, rows, miles={"BEV0000003": 200, "BEV0000004": 70}, inactive={"BEV0000002"}
+    )
+    session.close()
+
+    out = capsys.readouterr().out
+    assert "5 active retail licenses of relevant types statewide (1 inactive or other license types left out)" in out
+    assert "(1 in ZIP codes beyond the service radius, 1 convenience/gas/pharmacy left out" in out
+    assert "1 repeated or already-stored license numbers)" in out
+    assert "Loaded 1 prospects (1 outside the radius" in out

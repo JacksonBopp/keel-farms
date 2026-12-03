@@ -144,6 +144,12 @@ def refresh_data_source(
                 source.last_refresh_message = (
                     f"Added {stats['created']} new prospect(s), skipped {stats['skipped']} already-seen record(s)."
                 )
+                if "out_of_reach" in stats:
+                    source.last_refresh_message += (
+                        f" Left out {stats['out_of_reach']} outside the prospect reach, "
+                        f"{stats['ineligible']} inactive or ineligible, "
+                        f"{stats['unplaced']} the geocoder couldn't place."
+                    )
             details = stats.get("warnings") or stats.get("errors")
             if details:
                 source.last_refresh_message += "\nWarnings:\n- " + "\n- ".join(details)
@@ -251,6 +257,11 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
     seen_refs = _existing_external_refs(db, source.id) | _stored_license_numbers(db)
     created = 0
     skipped = 0
+    # Rejection totals (TC-1.9.1): `skipped` counts licenses already stored
+    # or repeated in the file; these count the rest of the rows left out.
+    out_of_reach = 0
+    ineligible = 0
+    unplaced = 0
 
     # Same reach as the command-line importer (S-1.9): A/B accounts extend it
     # past prospect_radius_miles for prospects a rep already drives past.
@@ -266,32 +277,40 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
             break
 
         license_number = row.get("License Number", "").strip()
-        if not license_number or license_number in seen_refs:
+        if not license_number:
+            ineligible += 1
+            continue
+        if license_number in seen_refs:
             skipped += 1
             continue
 
         if row.get("Location County", "").strip() not in FLORIDA_ABT_NEARBY_COUNTY_CODES:
+            out_of_reach += 1
             continue
         if row.get("Primary Status", "").strip() != FLORIDA_ABT_ACTIVE_STATUS_CODE:
+            ineligible += 1
             continue
         series = row.get("Series", "").strip()
         account_type = FLORIDA_ABT_SERIES_TO_ACCOUNT_TYPE.get(series)
         if account_type is None:
+            ineligible += 1
             continue
 
         name = (row.get("DBA") or row.get("Owner Name") or "").strip()
         address = row.get("Location Address 1", "").strip()
         city = row.get("Location City", "").strip()
         if not name or not address or not city:
+            ineligible += 1
             continue
 
         coords = geocode_address(address, city, client=client)
         if coords is None:
-            skipped += 1
+            unplaced += 1
             continue
         lat, lon = coords
 
         if not within_reach((lat, lon), strong_points):
+            out_of_reach += 1
             continue
 
         # The same license attributes the command-line importer stores.
@@ -317,7 +336,14 @@ def _run_florida_abt_import(db: Session, source: DataSource, client: httpx.Clien
         created += 1
 
     db.flush()
-    return {"created": created, "skipped": skipped, "errors": []}
+    return {
+        "created": created,
+        "skipped": skipped,
+        "out_of_reach": out_of_reach,
+        "ineligible": ineligible,
+        "unplaced": unplaced,
+        "errors": [],
+    }
 
 
 def _import_csv_upload(db: Session, source: DataSource) -> dict:

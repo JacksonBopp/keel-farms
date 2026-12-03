@@ -219,18 +219,23 @@ def classify(lic: License) -> AccountType | None:
     return AccountType.BAR  # quota (4COP) license with no food-service modifier
 
 
-def load_licenses(path: Path) -> list[License]:
+def load_licenses(path: Path) -> tuple[list[License], int]:
+    """The active licenses of relevant types, and how many rows were left
+    out (inactive, another license type, or no name or street)."""
     licenses = []
+    left_out = 0
     with open(path, encoding="latin-1", newline="") as f:
         for row in csv.DictReader(f):
             series = row["Series"].strip()
             if row["Primary Status"].strip() != ACTIVE_STATUS or series[:1] not in {"2", "3", "4"}:
+                left_out += 1
                 continue
             street = ", ".join(
                 part.strip() for part in (row["Location Address 1"], row["Location Address 2"]) if part.strip()
             )
             name = row["DBA"].strip() or row["Owner Name"].strip()
             if not name or not street:
+                left_out += 1
                 continue
             licenses.append(
                 License(
@@ -243,7 +248,7 @@ def load_licenses(path: Path) -> list[License]:
                     zip_code=row["Location ZIP"].strip()[:5],
                 )
             )
-    return licenses
+    return licenses, left_out
 
 
 def load_zip_centroids(path: Path) -> dict[str, tuple[float, float]]:
@@ -356,9 +361,12 @@ def census_batch(licenses: list[License], client: httpx.Client) -> dict[str, tup
 
 
 def import_prospects() -> None:
-    licenses = load_licenses(LICENSE_CSV)
+    licenses, left_out = load_licenses(LICENSE_CSV)
     centroids = load_zip_centroids(ZCTA_TXT)
-    print(f"{len(licenses)} active retail licenses of relevant types statewide")
+    print(
+        f"{len(licenses)} active retail licenses of relevant types statewide "
+        f"({left_out} inactive or other license types left out)"
+    )
 
     db = SessionLocal()
     try:
@@ -402,7 +410,8 @@ def import_prospects() -> None:
             candidates.append((lic, account_type))
         print(
             f"{len(candidates)} candidates near Keel Farms "
-            f"({counts['low_fit']} convenience/gas/pharmacy left out, {counts['customer']} already customers, "
+            f"({counts['far_zip']} in ZIP codes beyond the service radius, "
+            f"{counts['low_fit']} convenience/gas/pharmacy left out, {counts['customer']} already customers, "
             f"{counts['duplicate']} repeated or already-stored license numbers)"
         )
 

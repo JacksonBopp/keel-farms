@@ -291,6 +291,50 @@ class TestFloridaAbtImporter:
         assert stats["skipped"] == 1
         assert db_session.query(Prospect).count() == 1
 
+    def test_reports_how_many_rows_it_left_out_and_why(self, db_session, florida_source):
+        """TC-1.9.1 inspects the rejection totals: repeated licenses, rows
+        outside the prospect reach, and inactive or ineligible rows are each
+        counted, and the counts reach the message the Data Sources screen
+        shows."""
+        far_away = (HOME_BASE_LAT + 5.0, HOME_BASE_LON)
+        csv_text = _florida_abt_csv_text(
+            [
+                _florida_abt_csv_row(**{"License Number": "BEV3900001"}),
+                _florida_abt_csv_row(**{"License Number": "BEV3900001"}),  # repeated
+                _florida_abt_csv_row(**{"License Number": "BEV3900002", "Location County": "23"}),  # Dade
+                _florida_abt_csv_row(**{"License Number": "BEV3900003", "Location Address 1": "3 Far Rd"}),
+                _florida_abt_csv_row(**{"License Number": "BEV3900004", "Primary Status": "99"}),
+                _florida_abt_csv_row(**{"License Number": "BEV3900005", "Series": "SBX"}),
+                _florida_abt_csv_row(**{"License Number": "BEV3900006", "Location Address 1": "6 Lost Rd"}),
+            ]
+        )
+        coords = {"123 Main St": (HOME_BASE_LAT, HOME_BASE_LON), "3 Far Rd": far_away, "6 Lost Rd": None}
+
+        with (
+            patch("app.services.data_sources.httpx.Client") as mock_client_cls,
+            patch(
+                "app.services.data_sources.geocode_address",
+                side_effect=lambda address, city, client=None: coords[address],
+            ),
+        ):
+            mock_client = mock_client_cls.return_value.__enter__.return_value
+            mock_client.get.return_value = _mock_florida_download(csv_text)
+
+            stats = refresh_data_source(db_session, florida_source)
+
+        assert {key: stats[key] for key in ("created", "skipped", "out_of_reach", "ineligible", "unplaced")} == {
+            "created": 1,
+            "skipped": 1,
+            "out_of_reach": 2,
+            "ineligible": 2,
+            "unplaced": 1,
+        }
+        assert florida_source.last_refresh_message == (
+            "Added 1 new prospect(s), skipped 1 already-seen record(s). "
+            "Left out 2 outside the prospect reach, 2 inactive or ineligible, "
+            "1 the geocoder couldn't place."
+        )
+
     def test_records_success_status_on_the_source(self, db_session, florida_source):
         csv_text = _florida_abt_csv_text([_florida_abt_csv_row()])
 
