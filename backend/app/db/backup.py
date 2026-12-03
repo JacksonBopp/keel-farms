@@ -38,6 +38,7 @@ BACKUP_DIR = Path(os.environ.get("BACKUP_DIR", Path(__file__).resolve().parents[
 KEEP = 14
 FORMAT = 1
 PARTIAL = ".partial"  # a backup still being written; never matches keel-farms-*.json.gz
+STALE = 60 * 60  # seconds; an older partial is a dead run's, not one still writing
 
 
 def _encode(value):
@@ -114,12 +115,14 @@ def backup(directory: Path | None = None, keep: int = KEEP) -> Path:
         raise ValueError("Keep at least one backup")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     # A run killed mid-write (kill -9, power loss) never reaches its cleanup
-    # below; remove what earlier runs left, but not a newer run's file.
+    # below; remove what such runs left, but not a file a run that is still
+    # going (a manual backup during the scheduled one) is writing. A file
+    # that cannot be deleted now (locked on Windows) waits for the next run.
     for stale in directory.glob(f"keel-farms-*{PARTIAL}"):
         try:
-            if stale.stat().st_mtime < started:
+            if stale.stat().st_mtime < started - STALE:
                 stale.unlink()
-        except FileNotFoundError:
+        except OSError:
             pass
     with engine.connect() as connection:
         if connection.dialect.name == "postgresql":

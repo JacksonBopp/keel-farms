@@ -160,12 +160,54 @@ def test_a_partial_left_by_a_killed_backup_is_removed_and_never_kept(demo, tmp_p
     leftover = folder / "keel-farms-k1ll3d.partial"
     leftover.write_bytes(b"")
     os.utime(leftover, (0, 0))
-    # One still being written by another run (newer than this one) is left alone.
+    # One a minute old may still be being written by another run: left alone.
     writing = folder / "keel-farms-wr1t1ng.partial"
     writing.write_bytes(b"")
-    later = time.time() + 3600
-    os.utime(writing, (later, later))
+    recent = time.time() - 60
+    os.utime(writing, (recent, recent))
 
     newest = backup.backup(folder, keep=1)
 
     assert sorted(p.name for p in folder.iterdir()) == sorted([newest.name, writing.name])
+
+
+def test_a_backup_started_during_another_does_not_break_it(demo, tmp_path, monkeypatch):
+    """A manual backup during the scheduled one: the second run must not
+    delete the first run's partial file, and both backups are published."""
+    folder = tmp_path / "backups"
+    real_dump = backup.json.dump
+    second = []
+
+    def overlap(data, f):
+        monkeypatch.setattr(backup.json, "dump", real_dump)
+        (partial,) = folder.glob("*.partial")
+        earlier = time.time() - 60  # the first run began a minute ago
+        os.utime(partial, (earlier, earlier))
+        second.append(backup.backup(folder))
+        real_dump(data, f)
+
+    monkeypatch.setattr(backup.json, "dump", overlap)
+    first = backup.backup(folder)
+
+    assert sorted(folder.iterdir()) == sorted([first, *second])
+
+
+def test_a_partial_that_cannot_be_deleted_does_not_stop_the_backup(demo, tmp_path, monkeypatch):
+    """Windows refuses to delete a file another process (antivirus, the
+    indexer) holds open. Tidying up must not cost the daily backup."""
+    folder = tmp_path / "backups"
+    folder.mkdir()
+    locked = folder / "keel-farms-l0ck3d.partial"
+    locked.write_bytes(b"")
+    os.utime(locked, (0, 0))
+    real_unlink = backup.Path.unlink
+
+    def unlink(path, *args, **kwargs):
+        if path == locked:
+            raise PermissionError(13, "The process cannot access the file", str(path))
+        return real_unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup.Path, "unlink", unlink)
+    newest = backup.backup(folder, keep=1)
+
+    assert sorted(p.name for p in folder.iterdir()) == sorted([newest.name, locked.name])
