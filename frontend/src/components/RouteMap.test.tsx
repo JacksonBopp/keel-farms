@@ -76,6 +76,7 @@ describe('RouteMap', () => {
     render(<RouteMap routes={makeRoutes()} />)
     const colorsUsed = leafletMock.polylineCalls.map((c) => c.opts.color)
     expect(colorsUsed).toEqual([REP_COLORS[0], REP_COLORS[1]])
+    expect(leafletMock.polylineCalls[0].opts).toMatchObject({ weight: 4, opacity: 0.95 })
   })
 
   it('draws one circle marker per stop plus the home base marker', () => {

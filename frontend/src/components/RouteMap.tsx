@@ -76,15 +76,15 @@ export function RouteMap({ routes }: { routes: RoutesByRep }) {
       // straight lines stop-to-stop when it's not available (OSRM down,
       // or no route found) so the map still shows *something* useful.
       const roadPoints = routes[repName].route_geometry
-      L.polyline(roadPoints ?? stopPoints, { color, weight: 2, opacity: 0.7 }).addTo(layerGroup)
+      L.polyline(roadPoints ?? stopPoints, { color, weight: 4, opacity: 0.95 }).addTo(layerGroup)
 
       for (const stop of stops) {
         L.circleMarker([stop.latitude, stop.longitude], {
-          radius: 6,
-          color,
+          radius: 7,
+          color: '#fff',
           fillColor: color,
-          fillOpacity: 0.9,
-          weight: 1,
+          fillOpacity: 1,
+          weight: 2,
         })
           .bindPopup(
             `<strong>#${stop.stop_order} ${escapeHtml(stop.account_name)}</strong><br/>` +

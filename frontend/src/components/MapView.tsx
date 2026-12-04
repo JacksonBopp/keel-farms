@@ -121,11 +121,11 @@ export function MapView() {
         if (account.latitude == null || account.longitude == null) continue
         if (hiddenStatuses.has(account.recommendation)) continue
         L.circleMarker([account.latitude, account.longitude], {
-          radius: 6,
-          color: STATUS_COLORS[account.recommendation],
+          radius: 7,
+          color: '#fff',
           fillColor: STATUS_COLORS[account.recommendation],
-          fillOpacity: 0.85,
-          weight: 1,
+          fillOpacity: 1,
+          weight: 2,
         })
           .bindPopup(
             `<strong>${escapeHtml(account.account_name)}</strong><br/>` +
@@ -141,11 +141,11 @@ export function MapView() {
       for (const prospect of prospects) {
         if (hiddenTiers.has(prospect.tier)) continue
         L.circleMarker([prospect.latitude, prospect.longitude], {
-          radius: 5,
+          radius: 6,
           color: TIER_COLORS[prospect.tier],
           fillColor: TIER_COLORS[prospect.tier],
-          fillOpacity: 0.35,
-          weight: 1,
+          fillOpacity: 0.55,
+          weight: 2,
           dashArray: '2,2',
         })
           .bindPopup(

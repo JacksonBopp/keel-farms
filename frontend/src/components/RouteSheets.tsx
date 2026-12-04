@@ -45,6 +45,10 @@ type Props = {
 /** Print preview for an approved week's route sheets: pick reps and days,
  * see the exact pages, then print them or save them as a PDF from the
  * browser's print window. Covers the app while open; only the sheets print. */
+// What Tab can reach inside the dialog.
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 export function RouteSheets({ plan, initialReps, initialDay, onClose }: Props) {
   const allReps = sheetReps(plan)
   const allDays = sheetDays(plan, allReps)
@@ -61,6 +65,7 @@ export function RouteSheets({ plan, initialReps, initialDay, onClose }: Props) {
   // Px taken off a day's pages after one came out taller than estimated.
   const [squeeze, setSqueeze] = useState<Record<string, number>>({})
   const titleRef = useRef<HTMLHeadingElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const deskRef = useRef<HTMLDivElement>(null)
 
   const repDays = sheetDays(plan, reps)
@@ -84,14 +89,29 @@ export function RouteSheets({ plan, initialReps, initialDay, onClose }: Props) {
     }
   }, [plan.week_start])
 
-  // Open as a dialog: focus moves in, Esc closes, the page behind doesn't
-  // scroll, and focus goes back where it was on close.
+  // Open as a dialog: focus moves in, Esc closes, Tab stays inside (the page
+  // behind is covered, so focus there would be invisible), the page behind
+  // doesn't scroll, and focus goes back where it was on close.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     titleRef.current?.focus()
     document.body.classList.add('route-sheets-open')
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
+      if (e.key !== 'Tab' || !dialogRef.current) return
+      const items = [...dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement as HTMLElement | null
+      const inList = active != null && items.includes(active)
+      if (e.shiftKey && (active === first || !inList)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && (active === last || !inList)) {
+        e.preventDefault()
+        first.focus()
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => {
@@ -164,7 +184,7 @@ export function RouteSheets({ plan, initialReps, initialDay, onClose }: Props) {
   const setupByRep = new Map(setup.map((r) => [r.rep_name, r]))
 
   return createPortal(
-    <div className="route-sheets" role="dialog" aria-modal="true" aria-labelledby="route-sheets-title">
+    <div ref={dialogRef} className="route-sheets" role="dialog" aria-modal="true" aria-labelledby="route-sheets-title">
       <div className="route-sheets-bar">
         <div className="route-sheets-top">
           <div className="route-sheets-title">

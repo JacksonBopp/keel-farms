@@ -5,6 +5,17 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Keel Farms Dashboard</title>
+    <script>
+      // Set the theme before the first paint so a dark-mode visitor does not
+      // see the light page flash while the app loads. App.tsx keeps it in sync.
+      try {
+        var theme = localStorage.getItem('keel-farms-theme')
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+        }
+        document.documentElement.dataset.theme = theme
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

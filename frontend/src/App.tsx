@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { fetchHealth } from './api'
 import { AccountsManagementView } from './components/AccountsManagementView'
 import { ActivationsView } from './components/ActivationsView'
@@ -10,6 +10,7 @@ import { ProspectsView } from './components/ProspectsView'
 import { RepPerformanceView } from './components/RepPerformanceView'
 import { RepsView } from './components/RepsView'
 import { ImportsView } from './components/ImportsView'
+import { Button } from './components/ui/Button'
 import { Icon, type IconName } from './components/ui/Icon'
 import { WeekPlanView } from './components/WeekPlanView'
 
@@ -99,10 +100,57 @@ const NAV_GROUPS: { label: string; tabs: { key: Tab; icon: IconName }[] }[] = [
 const HEALTH_CHECK_MAX_ATTEMPTS = DEMO_MODE ? 15 : 1
 const HEALTH_CHECK_INTERVAL_MS = 4000
 
+type Theme = 'light' | 'dark'
+
+const THEME_STORAGE_KEY = 'keel-farms-theme'
+const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)'
+
+function getSavedTheme(): Theme | null {
+  try {
+    const value = window.localStorage.getItem(THEME_STORAGE_KEY)
+    return value === 'light' || value === 'dark' ? value : null
+  } catch {
+    return null
+  }
+}
+
+function getSystemTheme(): Theme {
+  return window.matchMedia?.(DARK_SCHEME_QUERY).matches ? 'dark' : 'light'
+}
+
 function App() {
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking')
   const [tab, setTab] = useState<Tab>('accounts')
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [themePreference, setThemePreference] = useState(getSavedTheme)
+  const [systemTheme, setSystemTheme] = useState(getSystemTheme)
+  const theme = themePreference ?? systemTheme
+  const nextTheme = theme === 'dark' ? 'light' : 'dark'
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
+
+  useEffect(() => {
+    const scheme = window.matchMedia?.(DARK_SCHEME_QUERY)
+    if (!scheme) return
+
+    function updateSystemTheme(event: MediaQueryListEvent) {
+      setSystemTheme(event.matches ? 'dark' : 'light')
+    }
+
+    scheme.addEventListener('change', updateSystemTheme)
+    return () => scheme.removeEventListener('change', updateSystemTheme)
+  }, [])
+
+  function toggleTheme() {
+    setThemePreference(nextTheme)
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme)
+    } catch {
+      // The toggle still works for this visit if browser storage is blocked.
+    }
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -185,7 +233,12 @@ function App() {
               <span className="beta-badge">BETA</span>
             </div>
           </div>
-          <span className={`status-pill status-${apiStatus}`}>Backend: {apiStatus}</span>
+          <div className="app-header-actions">
+            <span className={`status-pill status-${apiStatus}`}>Backend: {apiStatus}</span>
+            <Button type="button" onClick={toggleTheme} aria-label={`Switch to ${nextTheme} mode`}>
+              {nextTheme === 'light' ? 'Light mode' : 'Dark mode'}
+            </Button>
+          </div>
         </header>
 
         <main className="app-main">
