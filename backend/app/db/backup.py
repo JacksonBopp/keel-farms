@@ -24,6 +24,7 @@ import time as clock
 from datetime import date, datetime, time, timezone
 from enum import Enum
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from alembic.migration import MigrationContext
 from sqlalchemy import Date, DateTime, Time, delete, func, select, text
@@ -36,6 +37,8 @@ from app.db.base import Base, engine
 BACKUP_DIR = Path(os.environ.get("BACKUP_DIR", Path(__file__).resolve().parents[2] / "backups"))
 KEEP = 14
 FORMAT = 1
+PARTIAL = ".partial"  # a backup still being written; never matches keel-farms-*.json.gz
+STALE = 60 * 60  # seconds; an older partial is a dead run's, not one still writing
 
 
 def _encode(value):
@@ -106,15 +109,40 @@ def load(connection: Connection, backup: dict) -> dict[str, int]:
 def backup(directory: Path | None = None, keep: int = KEEP) -> Path:
     """Write a backup file (to BACKUP_DIR by default) and delete all but
     the newest `keep`."""
+    started = clock.time()
     directory = directory or BACKUP_DIR
-    directory.mkdir(parents=True, exist_ok=True)
+    if keep < 1:
+        raise ValueError("Keep at least one backup")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # A run killed mid-write (kill -9, power loss) never reaches its cleanup
+    # below; remove what such runs left, but not a file a run that is still
+    # going (a manual backup during the scheduled one) is writing. A file
+    # that cannot be deleted now (locked on Windows) waits for the next run.
+    for stale in directory.glob(f"keel-farms-*{PARTIAL}"):
+        try:
+            if stale.stat().st_mtime < started - STALE:
+                stale.unlink()
+        except OSError:
+            pass
     with engine.connect() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         data = dump(connection)
-    path = directory / f"keel-farms-{datetime.now(tz=timezone.utc):%Y%m%d-%H%M%S}.json.gz"
-    with gzip.open(path, "wt", encoding="utf-8") as f:
-        json.dump(data, f)
+    path = directory / f"keel-farms-{datetime.now(tz=timezone.utc):%Y%m%d-%H%M%S-%f}.json.gz"
+    # Keep incomplete writes out of retention and publish in the same directory.
+    with NamedTemporaryFile(
+        dir=directory, prefix="keel-farms-", suffix=PARTIAL, delete=False
+    ) as temporary:
+        pending = Path(temporary.name)
+    try:
+        with gzip.open(pending, "wt", encoding="utf-8") as f:
+            json.dump(data, f)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
     for old in sorted(directory.glob("keel-farms-*.json.gz"))[:-keep]:
-        old.unlink()
+        # Another run may have pruned the same file a moment ago.
+        old.unlink(missing_ok=True)
     return path
 
 

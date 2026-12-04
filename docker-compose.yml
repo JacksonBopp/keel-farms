@@ -5,6 +5,7 @@ services:
       POSTGRES_USER: keelfarms
       POSTGRES_PASSWORD: keelfarms
       POSTGRES_DB: keelfarms
+    restart: unless-stopped
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -12,6 +13,7 @@ services:
 
   ollama:
     image: ollama/ollama:latest
+    restart: unless-stopped
     ports:
       - "127.0.0.1:11434:11434"
     volumes:
@@ -24,6 +26,7 @@ services:
   # for the rest of the app to work.
   osrm:
     image: osrm/osrm-backend:latest
+    restart: unless-stopped
     ports:
       - "127.0.0.1:5001:5000"
     volumes:

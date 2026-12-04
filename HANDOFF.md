@@ -1,4 +1,7 @@
-# Handoff
+# Historical handoff for PR #65
+
+This records the state when PR #65 landed. For the current installation and
+recovery procedure, see [Operations](docs/operations.md).
 
 Updated 2026-10-24.
 
@@ -29,7 +32,7 @@ Land Reefat's Mobisoft import stack on `main` after the Week 8 design review, so
 - `git worktree remove` fails on `node_modules` paths ("Filename too long"); delete with PowerShell `Remove-Item -LiteralPath "\\?\<path>"`.
 - Vercel blocks preview builds for commits authored outside the account (Reefat's PRs show a red "Vercel" check); production deploys from `main` are fine.
 
-## Next steps
+## Follow-up items recorded at the time
 
 1. Rameesha: pull `main` and branch off it. Suggested: S-4.11 locked-stop edit protection, or add the QuickBooks sales export and customer list to the new Imports tab.
 2. Dependabot: #66 (React 19.3.1) and #67 (SQLAlchemy 2.1, FastAPI 0.143, pydantic 2.14) were tested on the new `main` and merged (`main` = `b458a18`, CI green). #68 would have downgraded vite below the security fix; `@dependabot recreate` was requested, so review the rebuilt PR.

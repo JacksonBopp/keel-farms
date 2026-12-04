@@ -21,44 +21,50 @@ To install it with real data, run it week to week and back it up, see
 
 ## Getting started
 
+Install Python 3.13, Node 24 and Docker with Compose. The commands below
+set up a local synthetic demonstration. For a sponsor database, follow
+[the operating guide](docs/operations.md).
+
 ### Backend
 
-```
-cd backend
+From the repository root run `docker compose up -d db`. Then enter
+`backend` and create the environment.
+
+```sh
 python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-copy .env.example .env
-docker compose up -d          # starts local Postgres (run from repo root)
-python -m app.db.seed         # generates synthetic sample data
-uvicorn app.main:app --reload
 ```
 
-API runs at http://localhost:8000, docs at http://localhost:8000/docs.
+On macOS or Linux, run `source .venv/bin/activate` and
+`cp .env.example .env`. On Windows PowerShell, run
+`.venv\Scripts\Activate.ps1` and `Copy-Item .env.example .env`. Use an
+existing `.env` only after verifying it points to a disposable demo database.
 
-`app.db.seed` generates realistic **synthetic** sample data shaped like the
-real business (170 accounts with made-up street addresses in towns around
-Plant City FL, 3 reps, seasonal patterns; 4 accounts have no map pin, as
-happens with real imports, so the location fixer has something to show) --
-it is not real Keel Farms data. See
-[docs/requirements.md](docs/requirements.md#discovery-findings-kickoff-meeting-2026-09-03)
-for why we're developing against synthetic data.
+```sh
+python -m pip install -r requirements.txt
+python -m alembic upgrade head
+python -m app.db.seed
+python -m uvicorn app.main:app --host 127.0.0.1 --no-proxy-headers --port 8000
+```
 
-If you pull changes that touch `app/db/models.py`, bring your database up to
-date with `python -m alembic upgrade head` (see [Database](#database)), or
-re-run `python -m app.db.seed`, which drops and recreates every table with
-synthetic data.
+The seed command drops and recreates the connected tables with 170 synthetic
+accounts, 3 reps and their sample history. Run it only on the demo database.
+Use `python -m alembic upgrade head` to upgrade a real database after taking
+a backup.
+
+The API is at http://127.0.0.1:8000 and its docs are at
+http://127.0.0.1:8000/docs.
 
 ### Frontend
 
-```
-cd frontend
-npm install
-copy .env.example .env
-npm run dev
+In a second terminal, enter `frontend`. Copy `.env.example` to `.env`
+using the command for your platform above.
+
+```sh
+npm ci
+npm run dev -- --host 127.0.0.1 --strictPort
 ```
 
-Dashboard runs at http://localhost:5173.
+Open http://127.0.0.1:5173. To check the production build run `npm run build`.
 
 ### Database
 

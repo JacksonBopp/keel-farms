@@ -6,40 +6,57 @@ data only), see [deploy-demo.md](deploy-demo.md).
 
 **The one rule:** real customer and sales data stays on a machine the team or
 the sponsor controls. It never goes in the repository or on the public demo
-(SRS S-N1.1). The app has no sign-in yet (S-N1.4 to S-N1.7 are future work),
-so run it on that machine or a private network only, never on the internet.
+(SRS S-N1.1). Keel Farms confirmed that its deployment runs locally on the
+designated office computer without application sign-in. Bind the dashboard,
+API, and supporting services to loopback (SRS S-N1.4).
 
 ## 1. Install
 
-You need Python 3.12, Node 24 (see `frontend/.node-version`) and PostgreSQL 16
-(installed, or `docker compose up -d` from the repository root).
+See [Getting started](../README.md#getting-started) for the macOS/Linux and Windows environment activation and copy commands.
+
+You need Python 3.13, Node 24 (see `frontend/.node-version`) and PostgreSQL 16
+(installed, or `docker compose up -d db` from the repository root).
 
 ```
 cd backend
 python -m venv .venv
 .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env            # then set DATABASE_URL to your database
+copy .env.example .env            # set the approved DATABASE_URL and LOCAL_ONLY=true
 python -m alembic upgrade head    # creates every table at the latest schema
-uvicorn app.main:app --port 8000
+python -m uvicorn app.main:app --host 127.0.0.1 --no-proxy-headers --port 8000
 ```
 
 ```
 cd frontend
-npm install
+npm ci
 copy .env.example .env            # VITE_API_BASE_URL=http://localhost:8000
-npm run build && npx vite preview --port 5173
+npm run build && npx vite preview --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Open http://localhost:5173. Imports are allowed because the database is local;
-a hosted deployment refuses them unless `ALLOW_DATA_IMPORTS=true`.
+Open http://localhost:5173. If the browser opens http://127.0.0.1:5173, the
+API also accepts that local origin with the current example configuration.
+For an existing `backend/.env`, include both local origins in `CORS_ORIGINS`
+and restart the backend to apply the change. The theme switch is beside
+**Backend** in the header. The browser remembers your choice.
+
+Local imports are enabled by default for a local database. Set
+`ALLOW_DATA_IMPORTS=false` on the public demo. Do not forward any office
+ports or add a reverse proxy. Verify the UI and API on the office computer,
+then confirm both ports are unreachable from a second machine on the LAN.
 
 **Optional services** (the app works without them):
 
 - **Road distances:** an OSRM server at `OSRM_BASE_URL`. Without it, routes
-  use straight-line miles.
+  use straight-line miles. After preparing the road data, run
+  `docker compose up -d osrm`.
 - **Assistant tab:** Ollama at `OLLAMA_BASE_URL` with `llama3.2:3b`. It runs
   locally, so no customer data goes to an outside AI service.
+
+Compose services started in Docker return after the Docker engine restarts
+unless you explicitly stopped them. Use `docker compose ps` to check their
+status. After a manual stop, run `docker compose up -d db osrm` if you use OSRM,
+or `docker compose up -d db` for PostgreSQL alone.
 
 ## 2. Load the data
 
@@ -106,31 +123,44 @@ python -m app.db.backup restore backups\FILE    # loads it into the database
 ```
 
 A backup is every table plus its schema version, in one compressed file. It
-keeps the newest 14 and needs no extra tools. Set `BACKUP_DIR` to keep them
-elsewhere on the same machine or a drive Keel Farms controls; they contain real
-data.
+keeps the newest 14. While it writes, the file is named `keel-farms-<random>.partial`
+and becomes `keel-farms-<time>.json.gz` only once complete. A `.partial` file is
+never a usable backup; one more than an hour old, left by an interrupted run, is
+deleted by the next backup. Files named `tmp` followed by random letters were left by
+interrupted runs of earlier versions; they are not backups and can be deleted.
+Use an access-restricted folder for `BACKUP_DIR`, outside the
+source directory. Gzip compresses the data. Use the office operating system's
+file permissions and approved encrypted storage for backup copies. On Windows,
+set the directory ACL to grant access only to the operator and authorized recovery
+staff.
 
 **Run it daily.** In Windows Task Scheduler, create a daily task that runs
 `backend\.venv\Scripts\python.exe -m app.db.backup` with "Start in" set to the
 `backend` folder. A daily backup means a failure loses at most a day. Anything
 newer can be re-imported from that week's exports.
 
-**To restore:** stop the backend, create an empty database (or keep the
-broken one, which the restore overwrites), point `DATABASE_URL` at it, and run
-the restore command. It brings the schema to the backup's version first. On the
-current data this takes under a second (2,927 rows in 0.4 s on PostgreSQL);
-the requirement is under 4 hours.
+**To restore:** stop the backend, create a separate empty database, and set
+`DATABASE_URL` to that destination before running the restore command. The
+command upgrades the destination to the backup's schema and replaces its rows.
+Compare counts and sample records before switching the application to it.
+Practice this workflow using synthetic data before enabling the office schedule.
 
 ## 5. Updating the code
 
 ```
 git pull
 cd backend && pip install -r requirements.txt && python -m alembic upgrade head
-cd ../frontend && npm install && npm run build
+cd ../frontend && npm ci && npm run build
 ```
 
 Then restart the backend. `alembic upgrade head` changes the tables in place
 and keeps the data. **Take a backup first.**
+
+Before restarting, check that `backend/.env` contains `LOCAL_ONLY=true` and
+lists both `http://localhost:5173` and `http://127.0.0.1:5173` in
+`CORS_ORIGINS`. An `.env` copied before December 2026 has neither, and the
+API then does not refuse requests from other computers. Restart it with the
+loopback command from section 1.
 
 A database made before migrations existed (Nov 2026) needs
 `python -m alembic stamp 0001` once, then `upgrade head`.
