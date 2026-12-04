@@ -122,7 +122,9 @@ def test_what_no_day_has_time_for_is_listed_as_over_capacity(db_session):
 
     # Room for 10 stops by count, but an hour only fits two.
     assert len(week["routes"]["Dana"]["stops"]) == 2
-    assert [(u["reason"], u["detail"]) for u in week["unscheduled"]] == [("over_capacity", NOT_ENOUGH_HOURS)] * 8
+    assert [(u["reason"], u["reason_label"], u["detail"]) for u in week["unscheduled"]] == [
+        ("over_capacity", "Working hours", NOT_ENOUGH_HOURS)
+    ] * 8
 
 
 def test_a_day_that_fits_in_straight_miles_but_not_by_road_gives_up_a_stop():

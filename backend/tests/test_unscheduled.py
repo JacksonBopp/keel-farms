@@ -243,6 +243,7 @@ def test_an_account_over_capacity_two_weeks_running_is_flagged(db_session):
     assert flagged == left_out_twice
     no_days = next(u for u in second["unscheduled"] if u["reason"] == "over_capacity")
     assert no_days["detail"] == "The rep has no work days available this week."
+    assert no_days["reason_label"] == "No work days"
 
 
 def test_an_account_that_comes_due_later_and_cannot_be_routed_says_why(db_session):
