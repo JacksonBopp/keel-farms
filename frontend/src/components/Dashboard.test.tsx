@@ -142,6 +142,43 @@ describe('Dashboard', () => {
       await userEvent.type(screen.getByPlaceholderText('Search account or city...'), 'Lakeland')
       expect(figures()).toEqual(['6', '$20', '83%', '1'])
     })
+
+    it('counts only grades A, B and C as on routes, not new (TBD) or ungraded accounts (AC-5.4.1)', async () => {
+      mockedFetch.mockResolvedValue([
+        row({ account_id: 1, account_name: 'Grade A', grade: 'A' }),
+        row({ account_id: 2, account_name: 'Grade B', grade: 'B' }),
+        row({ account_id: 3, account_name: 'Grade C', grade: 'C' }),
+        row({ account_id: 4, account_name: 'Grade D', grade: 'D' }),
+        row({ account_id: 5, account_name: 'New TBD', grade: 'TBD' }),
+        row({ account_id: 6, account_name: 'Ungraded', grade: null }),
+      ])
+      render(<Dashboard />)
+      await screen.findByText('Grade A')
+
+      expect(card(/^On routes \(grades A-C\)$/)).toBe('3')
+      expect(card(/^Call Only \/ Drop \(grade D\)$/)).toBe('1')
+
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by grade' }), 'TBD')
+      expect(card(/^Accounts visited$/)).toBe('1')
+      expect(card(/^On routes \(grades A-C\)$/)).toBe('0')
+    })
+
+    it('labels the review count by the status it counts, matching the status filter (AC-5.4.1)', async () => {
+      mockedFetch.mockResolvedValue([
+        // Needs Review because its last two stops sold zero -- only 2 of 10 overall.
+        row({ account_id: 1, account_name: 'Last two zero', recommendation: 'review', visits_in_window: 10, zero_sale_rate: 0.2, zero_sale_stops: 2 }),
+        // Every stop sold zero: On-Demand Only, not Needs Review.
+        row({ account_id: 2, account_name: 'All zero', recommendation: 'on_demand', visits_in_window: 3, zero_sale_rate: 1, zero_sale_stops: 3 }),
+        row({ account_id: 3, account_name: 'On target', recommendation: 'maintain' }),
+      ])
+      render(<Dashboard />)
+      await screen.findByText('Last two zero')
+
+      expect(card(/^Needs Review \(status\)$/)).toBe('1')
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter by recommendation' }), 'review')
+      expect(card(/^Accounts visited$/)).toBe('1')
+      expect(card(/^Needs Review \(status\)$/)).toBe('1')
+    })
   })
 
   describe('overdue accounts (S-2.4)', () => {
