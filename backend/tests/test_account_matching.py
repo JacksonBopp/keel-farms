@@ -97,5 +97,5 @@ def test_chain_store_agrees_across_spellings():
     assert chain_store("Publix Super Markets Inc #0421") == ("publix", "421")
     assert chain_store("Publix #0421") == ("publix", "421")
     assert chain_store("WAL MART SUPERCENTER #3911") == chain_store("Walmart #3911")
-    assert chain_store("Publix Super Markets Inc 0879") == ("publix", "879")
+    assert chain_store("Publix Super Markets Inc 099282") == ("publix", "99282")
     assert chain_store("Joe's Bar") is None

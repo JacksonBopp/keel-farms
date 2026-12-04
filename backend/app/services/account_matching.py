@@ -105,8 +105,8 @@ def chain_of(name: str) -> str | None:
 
 
 def chain_store(name: str) -> tuple[str, str] | None:
-    """('publix', '834') for 'Publix Super Markets Inc #0834' and 'Publix
-    #0834' alike -- the same store whichever system spelled it."""
+    """('publix', '99281') for 'Publix Super Markets Inc #099281' and 'Publix
+    #99281' alike -- the same store whichever system spelled it."""
     chain = chain_of(name)
     found = _CHAIN_NUMBER_RE.search((name or "").lower())
     if not chain or not found:

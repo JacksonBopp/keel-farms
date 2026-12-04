@@ -104,25 +104,27 @@ To start over instead:
   (`{"0001": {"name": "...", "role": "sales_upsell", "is_active": true}}`);
   otherwise each code is "Agent 0001" until you name it on the Reps screen.
 
-### Keeping real data out of the repository (S-N1.1)
+### Checking release data isolation
 
-Tests, comments and docs use invented names and addresses only. On a
-machine with the real data, check before a push or release:
+From `backend/`, point `DATABASE_URL` at the verified local sponsor reference
+database and run both checks before delivery:
 
 ```
-python -m app.db.privacy_check           # counts only
-python -m app.db.privacy_check --where   # plus file:line (never the names)
+python -m app.db.privacy_check
+python -m app.db.privacy_check --archive PATH_TO_RELEASE_ZIP --where
 ```
 
-It reads the real account names, rep names and street addresses from the
-local database and searches every tracked file; it exits 1 if it finds any.
-It can't run in CI (no real data there). Old commits still hold some real
-names until the history is rewritten -- a team decision.
+The first checks tracked files. The second scans the proposed source ZIP.
+Customer-specific findings require corroborating fields in the same record.
+Credential signatures and private export, backup, or key files are also
+checked. Output contains counts and optional redacted file locations.
+An unavailable reference database or an unreadable package is inconclusive.
+Review bundled media separately and verify that the public demo serves its
+synthetic seed. Keep verification evidence local.
 
-Imports (the Imports and Data Sources screens, and their API routes) only
-work against a local database. The hosted demo refuses them -- it only
-shows sample data -- unless a deployment sets `ALLOW_DATA_IMPORTS=true`
-(do that only behind a login).
+Keel Farms runs the real-data install on its office computer without an
+application sign-in. The hosted demonstration shows synthetic data, with
+imports disabled.
 
 ### Manual route-sheet updates
 
