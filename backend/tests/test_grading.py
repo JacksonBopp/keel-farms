@@ -46,9 +46,10 @@ def _account(db, monthly_sales, last_year_sales=None, days_ago=10, name="Store")
     )
     db.add_all([rep, account])
     db.flush()
-    # First visited ~5 months ago with no order: past the first 60 days (a new
-    # account is graded TBD) and with a full grading window.
-    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=149), sale_amount=0.0))
+    # First visited over 150 days ago with no order (an established account,
+    # SRS DS-2): past the first 60 days (a new account is graded TBD) and
+    # measured over the full grading window, not its age.
+    db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=151), sale_amount=0.0))
     db.add(Visit(account=account, rep=rep, visit_date=TODAY - timedelta(days=days_ago),
                  sale_amount=round(monthly_sales * MONTHS_IN_WINDOW, 2)))
     if last_year_sales is not None:
@@ -81,6 +82,24 @@ def test_grade_bands_follow_the_sponsor_playbook(db_session, monthly, grade, act
     assert (result.grade, result.action, result.interval_days) == (grade, action, interval)
 
 
+@pytest.mark.parametrize(
+    ("monthly", "grade", "cadence", "interval"),
+    [
+        (450, "A", "Weekly", 7),
+        (300, "B", "Bi-Weekly", 14),
+        (100, "C", "Monthly", 30),
+        (30, "D", "On-Demand", None),
+    ],
+)
+def test_each_grade_has_its_cadence(db_session, monthly, grade, cadence, interval):
+    """AC-2.3.1: A Weekly, B Bi-weekly, C Monthly, D On-Demand (no interval)."""
+    account = _account(db_session, monthly)
+
+    result = grade_all_accounts(db_session, TODAY)[account.id]
+
+    assert (result.grade, result.service_frequency, result.interval_days) == (grade, cadence, interval)
+
+
 def test_a_fallen_off_account_is_drop_not_call_only(db_session):
     account = _account(db_session, monthly_sales=20, last_year_sales=1500)
 
@@ -88,6 +107,20 @@ def test_a_fallen_off_account_is_drop_not_call_only(db_session):
 
     assert (result.grade, result.action) == ("D", "Drop")
     assert "down from $1,500 last year" in result.reason
+    # Drop is the sponsor's action; the cadence is still On-Demand (S-2.3).
+    assert (result.service_frequency, result.interval_days) == ("On-Demand", None)
+
+
+def test_a_pinned_d_is_call_only_on_demand(db_session):
+    account = _account(db_session, monthly_sales=450)
+    account.override_grade = "D"
+    db_session.commit()
+
+    result = grade_all_accounts(db_session, TODAY)[account.id]
+
+    assert (result.grade, result.action, result.service_frequency, result.interval_days) == (
+        "D", "Call Only", "On-Demand", None,
+    )
 
 
 def test_reason_names_the_grade_band_and_last_year(db_session):
@@ -156,10 +189,30 @@ def test_a_new_account_is_graded_from_its_sixtieth_day(db_session):
 
     later = grade_all_accounts(db_session, TODAY + timedelta(days=1))[account.id]
 
-    # $2,000 over its 61 days -- not spread over the 5-month window.
+    # $2,000 over its 60 days -- not spread over the 5-month window.
     assert later.grade == "A"
-    assert later.monthly_sales == round(2000 / (61 / 30.44), 2)
-    assert "its 61 days since the first visit" in later.reason
+    assert later.monthly_sales == round(2000 / (60 / 30.44), 2)
+    assert "its 60 days since the first visit" in later.reason
+
+
+def test_new_returning_and_established_accounts_are_measured_over_90_150_and_150_days(db_session):
+    # AC-2.1.3 / TC-2.1.3: a new account first visited 90 days ago is measured
+    # over its 90 days, its first-visit sale included; a returning 30-day
+    # account and an established 300-day account use the full 150 days.
+    new, rep = _new_account(db_session, 900.0, days_ago=90)
+    returning, _ = _new_account(db_session, 900.0, days_ago=30)
+    db_session.add(MonthlySales(account=returning, customer_name="New Store", year=TODAY.year - 1, month=3, amount=900.0))
+    established, _ = _new_account(db_session, 900.0, days_ago=300)
+    db_session.add(Visit(account=established, rep=rep, visit_date=TODAY - timedelta(days=10), sale_amount=900.0))
+    db_session.commit()
+
+    grades = grade_all_accounts(db_session, TODAY)
+
+    assert grades[new.id].monthly_sales == round(900 / (90 / 30.44), 2)
+    assert "its 90 days since the first visit" in grades[new.id].reason
+    for account in (returning, established):
+        assert grades[account.id].monthly_sales == round(900 / MONTHS_IN_WINDOW, 2)
+        assert "over the last 5 months" in grades[account.id].reason
 
 
 def test_a_returning_customer_is_graded_normally_not_tbd(db_session):
@@ -183,6 +236,21 @@ def test_a_managers_pinned_grade_wins_over_tbd(db_session):
     db_session.commit()
 
     assert grade_all_accounts(db_session, TODAY)[account.id].grade == "B"
+
+
+@pytest.mark.parametrize(("pinned", "band"), [("A", "A is $400+/month"), ("D", "D is under $60/month")])
+def test_a_pinned_grades_reason_states_monthly_sales_and_its_band(db_session, pinned, band):
+    """AC-6.1.3: a pinned grade's reason still states the account's average
+    monthly sales and the band of the grade it shows."""
+    account = _account(db_session, monthly_sales=120)
+    account.override_grade = pinned
+    db_session.commit()
+
+    reason = grade_all_accounts(db_session, TODAY)[account.id].reason
+
+    assert reason.startswith(f"Grade {pinned}: pinned by a manager, overriding the computed grade")
+    assert "$120/month over the last 5 months" in reason
+    assert band in reason
 
 
 def test_a_new_account_that_ordered_is_routed_every_two_weeks(db_session):

@@ -4,7 +4,8 @@ The sponsor already grades accounts by hand in their "2026 Route
 Optimization" sheet -- A = Weekly / Grow, B = Bi-Weekly / Maintain, C =
 Monthly / Monitor, D = Call Only or Drop. This reproduces that judgment
 from data so it stays current as visits come in, in the vocabulary their
-managers already use.
+managers already use. Call Only and Drop are D's actions; its cadence is
+On-Demand (S-2.3), with no interval.
 
 Calibration (against the 283 accounts in their sheet that match a
 Mobisoft account): grading on average monthly sales over the last 150
@@ -120,6 +121,9 @@ _ACTIONS = {"A": "Grow", "B": "Maintain", "C": "Monitor"}
 GRADE_PLAYBOOK: dict[str, tuple[str, str, int | None]] = {
     letter: (_ACTIONS[letter], frequency_label(days), days) for letter, days in POLICY.grade_intervals
 }
+# D's cadence (S-2.3): no interval and never due. Its action is Call Only
+# or Drop.
+ON_DEMAND = "On-Demand"
 # The letters a grade can be measured as (and a manager can pin) -- TBD isn't one.
 GRADE_ORDER = ["A", "B", "C", "D"]
 
@@ -136,7 +140,7 @@ GRADED_IMPORT_SOURCE = "mobisoft_surveys"
 class AccountGrade:
     grade: str  # A | B | C | D | TBD (a new account -- see the module docstring)
     action: str  # Grow | Maintain | Monitor | Call Only | Drop | New account
-    service_frequency: str  # Weekly | Bi-Weekly | Monthly | Call Only | Drop | Visit now
+    service_frequency: str  # Weekly | Bi-Weekly | Monthly | On-Demand | Visit now | Every N days
     interval_days: int | None  # None = no standing route stop
     monthly_sales: float
     reason: str
@@ -207,11 +211,14 @@ def _band(letter: str) -> str:
     return f"${floors[letter]:,.0f}-{floors[upper] - 1:,.0f}/month"
 
 
-def _monthly_sales(account: Account, as_of: date, days: int = GRADE_LOOKBACK_DAYS) -> float:
-    """Average monthly sales over the `days` days ending on as_of."""
+def _monthly_sales(
+    account: Account, as_of: date, days: int = GRADE_LOOKBACK_DAYS, per_days: int | None = None
+) -> float:
+    """Average monthly sales over the `days` days ending on as_of, spread over
+    `per_days` days when given (a new account's age; see _measured_grade)."""
     since = as_of - timedelta(days=days)
     window_sales = sum(v.sale_amount for v in account.visits if since < v.visit_date <= as_of)
-    return round(window_sales / (days / DAYS_PER_MONTH), 2)
+    return round(window_sales / ((per_days or days) / DAYS_PER_MONTH), 2)
 
 
 def _new_account_grade(account: Account, first: date, age: int, as_of: date, last_year_sales: float | None) -> AccountGrade:
@@ -237,12 +244,16 @@ def grade_account(
     # A manager's pinned grade (Accounts tab) overrides the computed one
     # entirely, even for a brand-new account with no visits yet -- the
     # measured monthly figure is still shown for context, just not used
-    # to pick the letter.
+    # to pick the letter. Its reason states that figure and the pinned
+    # letter's band, as every grade's does (S-6.1).
     if account.override_grade:
         letter = account.override_grade
-        action, frequency, interval = GRADE_PLAYBOOK.get(letter, ("Call Only", "Call Only", None))
+        action, frequency, interval = GRADE_PLAYBOOK.get(letter, ("Call Only", ON_DEMAND, None))
         monthly = _monthly_sales(account, as_of)
-        reason = f"Grade {letter}: pinned by a manager, overriding the computed grade."
+        reason = (
+            f"Grade {letter}: pinned by a manager, overriding the computed grade -- "
+            f"${monthly:,.0f}/month over the last 5 months ({letter} is {_band(letter)})."
+        )
         return AccountGrade(letter, action, frequency, interval, monthly, reason)
     return _after_previous(account, _measured_grade(account, as_of, last_year_sales), previous, as_of)
 
@@ -261,10 +272,13 @@ def _measured_grade(account: Account, as_of: date, last_year_sales: float | None
         return _new_account_grade(account, first, age, as_of, last_year_sales)
 
     # A genuinely new account younger than the window is measured over its
-    # real age, so the months before it existed don't count as months of no
-    # sales. A returning customer was around all along: full window.
-    days = GRADE_LOOKBACK_DAYS if returning else min(GRADE_LOOKBACK_DAYS, age + 1)
-    monthly = _monthly_sales(account, as_of, days)
+    # real age (S-2.1: 90 days for a first visit 90 days ago), so the months
+    # before it existed don't count as months of no sales. Its sales window
+    # still reaches back to the first visit's day, so that sale counts. A
+    # returning customer was around all along: full window.
+    days = GRADE_LOOKBACK_DAYS if returning else min(GRADE_LOOKBACK_DAYS, age)
+    window = days if days == GRADE_LOOKBACK_DAYS else age + 1
+    monthly = _monthly_sales(account, as_of, window, per_days=days)
     letter = next((grade for grade, floor in GRADE_THRESHOLDS if monthly >= floor), "D")
     last_year_note = f" Last year: ${last_year_sales:,.0f}." if last_year_sales else ""
     period = "the last 5 months" if days == GRADE_LOOKBACK_DAYS else f"its {days} days since the first visit"
@@ -280,9 +294,9 @@ def _measured_grade(account: Account, as_of: date, last_year_sales: float | None
             f"Grade D: {measured}, down from ${last_year_sales:,.0f} last year -- "
             "drop from the route; worth a call to find out what changed."
         )
-        return AccountGrade("D", "Drop", "Drop", None, monthly, reason)
+        return AccountGrade("D", "Drop", ON_DEMAND, None, monthly, reason)
     reason = f"Grade D: {measured} -- not worth a standing stop; check in by phone.{last_year_note}"
-    return AccountGrade("D", "Call Only", "Call Only", None, monthly, reason)
+    return AccountGrade("D", "Call Only", ON_DEMAND, None, monthly, reason)
 
 
 def _after_previous(account: Account, measured: AccountGrade, previous: GradeState | None, as_of: date) -> AccountGrade:
@@ -316,8 +330,9 @@ def _after_previous(account: Account, measured: AccountGrade, previous: GradeSta
     deadline = watch_start + timedelta(days=POLICY.watch_days)
     reason = (
         f"Grade {held}, watching: ${measured.monthly_sales:,.0f}/month is {shortfall:.0%} under {held}'s "
-        f"${floor:,.0f} cutoff. Kept at {held} for now -- it drops to {measured.grade} if still under after "
-        f"the next visit, or on {deadline:%b} {deadline.day} if there's no visit by then."
+        f"${floor:,.0f} cutoff ({held} is {_band(held)}). Kept at {held} for now -- it drops to "
+        f"{measured.grade} if still under after the next visit, or on {deadline:%b} {deadline.day} "
+        "if there's no visit by then."
     )
     return AccountGrade(held, action, frequency, interval, measured.monthly_sales, reason, WATCHING)
 
