@@ -373,10 +373,18 @@ describe('WeekPlanView', () => {
       render(<WeekPlanView />)
       await screen.findByText('Suggested Alpha')
 
+      expect(screen.getByRole('button', { name: 'All Reps' })).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('button', { name: 'Rep B' })).toHaveAttribute('aria-pressed', 'false')
       await userEvent.click(screen.getByRole('button', { name: 'Rep B' }))
 
       expect(screen.queryByText('Suggested Alpha')).not.toBeInTheDocument()
       expect(screen.getByText('Suggested Beta')).toBeInTheDocument()
+      // WCAG 4.1.2: the picked pill says so, not just its colour.
+      expect(screen.getByRole('button', { name: 'Rep B' })).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('button', { name: 'All Reps' })).toHaveAttribute('aria-pressed', 'false')
+      for (const pill of within(screen.getByRole('group', { name: 'Day' })).getAllByRole('button')) {
+        expect(pill).toHaveAttribute('aria-pressed')
+      }
     })
   })
 
@@ -930,7 +938,7 @@ describe('WeekPlanView', () => {
       expect(mapLink).toHaveAttribute('target', '_blank')
       expect(mapLink.getAttribute('href')).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&/)
 
-      await user.click(within(monday).getByRole('button', { name: 'Copy Mon Oct 5 for Rep A' }))
+      await user.click(within(monday).getByRole('button', { name: 'Copy for rep: Rep A, Mon Oct 5' }))
 
       const copied = await navigator.clipboard.readText()
       expect(copied.split('\n').slice(0, 3)).toEqual([
@@ -943,6 +951,20 @@ describe('WeekPlanView', () => {
       await expectNoA11yViolations()
     })
 
+    it("starts each send button's name with the words it shows, for voice control (WCAG 2.5.3)", async () => {
+      await renderPlanFirst({ ...APPROVED, routes: twoStops })
+
+      const monday = screen.getByRole('region', { name: 'Rep A, Mon Oct 5' })
+      const copy = within(monday).getByText('Copy for rep').closest('button')!
+      expect(copy).toHaveAccessibleName('Copy for rep: Rep A, Mon Oct 5')
+      // axe's label-content-name-mismatch rule can't decide this in jsdom
+      // (it comes back incomplete), so check it directly.
+      for (const button of within(monday).getAllByRole('button')) {
+        const shown = button.textContent!.trim()
+        expect(button).toHaveAccessibleName(expect.stringMatching(new RegExp(`^${shown.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)))
+      }
+    })
+
     it('shows the message to copy by hand when the browser blocks the clipboard', async () => {
       const user = userEvent.setup()
       const blocked = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
@@ -951,7 +973,7 @@ describe('WeekPlanView', () => {
       onTestFinished(() => blocked.mockRestore())
       await renderPlanFirst({ ...APPROVED, routes: twoStops })
 
-      await user.click(screen.getByRole('button', { name: 'Copy Mon Oct 5 for Rep A' }))
+      await user.click(screen.getByRole('button', { name: 'Copy for rep: Rep A, Mon Oct 5' }))
 
       const box = screen.getByRole('textbox', { name: 'Message for Rep A, Mon Oct 5' })
       expect((box as HTMLTextAreaElement).value).toMatch(/^Keel Farms route for Rep A, Mon Oct 5 \(2 stops\)\n/)
@@ -986,20 +1008,20 @@ describe('WeekPlanView', () => {
     it('offers nothing to send until the week is approved', async () => {
       await renderPlanFirst({ routes: twoStops })
 
-      expect(screen.queryByRole('button', { name: /^copy .* for /i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^copy for rep/i })).not.toBeInTheDocument()
       expect(screen.queryByRole('link', { name: /google maps/i })).not.toBeInTheDocument()
     })
 
     it('offers nothing to send from the suggested route or a past week', async () => {
       await renderPlanFirst({ ...APPROVED, routes: twoStops })
       await userEvent.click(screen.getByRole('button', { name: /show suggested/i }))
-      expect(screen.queryByRole('button', { name: /^copy .* for /i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^copy for rep/i })).not.toBeInTheDocument()
     })
 
     it('offers nothing to send for a week that is over', async () => {
       await renderPlanFirst({ ...APPROVED, routes: twoStops, is_past: true, is_current: false })
 
-      expect(screen.queryByRole('button', { name: /^copy .* for /i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^copy for rep/i })).not.toBeInTheDocument()
     })
   })
 
@@ -1076,7 +1098,7 @@ describe('WeekPlanView', () => {
       await renderPlanFirst({ changes: UNCHANGED, status: 'approved', editable: false, routes })
       await user.click(screen.getByRole('button', { name: 'Prospects on the way' }))
 
-      await user.click(screen.getByRole('button', { name: 'Copy Mon Oct 5 for Rep A' }))
+      await user.click(screen.getByRole('button', { name: 'Copy for rep: Rep A, Mon Oct 5' }))
 
       const copied = await navigator.clipboard.readText()
       expect(copied.split('\n').slice(-2)).toEqual([

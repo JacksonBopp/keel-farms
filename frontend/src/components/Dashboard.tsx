@@ -484,6 +484,7 @@ export function Dashboard() {
       <div className="rep-pills">
         <button
           className={repFilter === 'all' ? 'pill-active' : ''}
+          aria-pressed={repFilter === 'all'}
           onClick={() => setRepFilter('all')}
         >
           All Reps
@@ -492,6 +493,7 @@ export function Dashboard() {
           <button
             key={rep}
             className={repFilter === rep ? 'pill-active' : ''}
+            aria-pressed={repFilter === rep}
             onClick={() => setRepFilter(rep)}
           >
             {rep}

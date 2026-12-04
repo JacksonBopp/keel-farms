@@ -107,7 +107,11 @@ export function ChatSummary() {
 
       {error && <EmptyState tone="error" title={error} />}
 
-      {answer && !error && <div className="chat-answer">{answer}</div>}
+      {/* Always on the page, so a screen reader reads each new answer (and
+          only the answer) when it arrives. */}
+      <div role="status" aria-live="polite">
+        {answer && !error && <div className="chat-answer">{answer}</div>}
+      </div>
     </div>
   )
 }

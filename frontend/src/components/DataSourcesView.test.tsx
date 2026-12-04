@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   createDataSource,
   deleteDataSource,
@@ -13,6 +13,7 @@ import {
 import type { DataSource, RouteImportFormatReport } from '../types'
 import { DataSourcesView } from './DataSourcesView'
 import { expectNoA11yViolations } from '../test/axe'
+import { addAppStyles, textContrast } from '../test/appStyles'
 
 vi.mock('../api')
 
@@ -147,7 +148,59 @@ describe('DataSourcesView', () => {
       source({ last_refresh_status: 'error', last_refresh_message: 'Could not reach the feed.' }),
     ])
     render(<DataSourcesView />)
-    expect(await screen.findByText(/could not reach the feed/i)).toBeInTheDocument()
+    expect(await screen.findByText(/could not reach the feed/i)).toHaveClass('data-source-error')
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  })
+
+  it('shows error messages in a colour readable in both themes (WCAG 1.4.3)', async () => {
+    onTestFinished(addAppStyles())
+    mockedFetch.mockResolvedValue([
+      source({ last_refresh_status: 'error', last_refresh_message: 'Could not reach the feed.' }),
+    ])
+    render(<DataSourcesView />)
+    const error = await screen.findByText(/could not reach the feed/i)
+    for (const theme of ['light', 'dark'] as const) {
+      expect(textContrast(error, theme), theme).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('announces a successful refresh as a status, not an error, readable in both themes', async () => {
+    onTestFinished(addAppStyles())
+    const done = 'Added 2 new prospect(s), skipped 0 already-seen record(s).'
+    const refreshed = source({ last_refreshed_at: '2026-12-03T16:00:00Z', last_refresh_status: 'success', last_refresh_message: done })
+    mockedFetch.mockResolvedValueOnce([source({})]).mockResolvedValue([refreshed])
+    mockedRefresh.mockResolvedValue({ source: refreshed, stats: { created: 2, skipped: 0, errors: [] } })
+    render(<DataSourcesView />)
+    await screen.findByText('Florida ABT Feed')
+
+    // Present (and empty) before the refresh, so the change is read out.
+    const status = screen.getByRole('status')
+    expect(status).toBeEmptyDOMElement()
+    await userEvent.click(screen.getByRole('button', { name: /refresh now/i }))
+
+    await waitFor(() => expect(status).toHaveTextContent(done))
+    expect(status).not.toHaveClass('data-source-error')
+    expect(document.querySelector('.data-source-error')).not.toBeInTheDocument()
+    for (const theme of ['light', 'dark'] as const) {
+      expect(textContrast(status, theme), theme).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('rings the Choose file button when Tab reaches its file input (WCAG 2.4.7)', async () => {
+    onTestFinished(addAppStyles())
+    const user = userEvent.setup()
+    mockedFetch.mockResolvedValue([source({ kind: 'csv_upload', has_uploaded_file: true })])
+    render(<DataSourcesView />)
+
+    const input = await screen.findByLabelText('Replace file')
+    const shown = screen.getByText('Replace file', { selector: 'label' })
+
+    // The input itself is clipped to 1px, so its own ring can't be seen.
+    // (No look at the label before this: jsdom caches computed styles and
+    // doesn't clear them when focus moves.)
+    for (let i = 0; i < 40 && document.activeElement !== input; i++) await user.tab()
+    expect(input).toHaveFocus()
+    expect(getComputedStyle(shown).boxShadow).toBe('var(--focus-ring)')
   })
 
   it('puts persisted warnings in a collapsed dropdown', async () => {

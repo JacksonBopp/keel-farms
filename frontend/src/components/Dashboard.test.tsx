@@ -259,6 +259,22 @@ describe('Dashboard', () => {
     })
   })
 
+  it('tells assistive tech which rep pill is picked, not just by colour (WCAG 4.1.2)', async () => {
+    mockedFetch.mockResolvedValue([row({ rep_name: 'Rep A' }), row({ account_id: 2, account_name: 'Beta', rep_name: 'Rep B' })])
+    render(<Dashboard />)
+    await screen.findByText('Alpha Vineyard')
+
+    expect(screen.getByRole('button', { name: 'All Reps', pressed: true })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rep B', pressed: false })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Rep B' }))
+
+    expect(screen.getByRole('button', { name: 'Rep B', pressed: true })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'All Reps', pressed: false })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Rep A', pressed: false })).toBeInTheDocument()
+    await expectNoA11yViolations()
+  })
+
   it('shows a loading state, then renders fetched accounts', async () => {
     mockedFetch.mockResolvedValue([row({})])
     render(<Dashboard />)
