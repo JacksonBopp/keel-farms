@@ -52,3 +52,18 @@ def test_a_hosted_deployment_can_turn_imports_on_deliberately(settings, monkeypa
     monkeypatch.setattr(settings, "allow_data_imports", True)
     assert access.data_imports_allowed()
 
+
+
+def test_office_api_rejects_remote_peer_and_unapproved_host(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    monkeypatch.setattr(access.settings, "local_only", True)
+    loopback_url = "http://127.0.0.1:8000"
+    with TestClient(app, base_url=loopback_url, client=("127.0.0.1", 54321)) as client:
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/api/health", headers={"Host": "external.example"}).status_code == 403
+    with TestClient(app, base_url=loopback_url, client=("192.0.2.1", 54321)) as client:
+        assert client.get("/api/health").status_code == 403
+        assert client.post("/api/accounts", json={}).status_code == 403

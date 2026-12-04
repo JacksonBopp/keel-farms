@@ -218,7 +218,7 @@ function App() {
               <p className="dashboard-hint">
                 {DEMO_MODE
                   ? 'The demo server did not respond in time. Try refreshing the page in a minute.'
-                  : 'Start it with `uvicorn app.main:app --reload` in `backend/`.'}
+                  : 'Start it with `python -m uvicorn app.main:app --host 127.0.0.1 --no-proxy-headers --port 8000` in `backend/`.'}
               </p>
             </div>
           )}

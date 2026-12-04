@@ -21,8 +21,8 @@ the team.
   pre-commit install
   ```
 
-  If it ever flags something real, remove the secret from the file (and from
-  git history if it was already committed). Don't just approve past it.
+  If it flags a real credential, remove it from the release and notify the
+  credential owner so they can revoke or rotate it. Preserve Git history.
 
 ## Automated scanning
 
@@ -37,16 +37,13 @@ the team.
 - Don't commit real customer, sales, or financial data/exports into the repo,
   even as sample/test fixtures. Use synthetic/fake data for local development
   and tests.
-- The prototype dashboard has no authentication yet (see `backend/app/main.py`).
-  Before pointing it at real Keel Farms data, add login/access control;
-  don't deploy it open on the internet in the meantime.
-- CORS in `backend/app/core/config.py` is currently locked to
-  `http://localhost:5173`. Update it deliberately for any deployed
-  environment rather than opening it to `*`.
-
-## Open items to raise with Keel Farms during discovery
-
-- Any compliance requirements around customer or financial data.
-- Who should have access to the dashboard once real data is connected.
-- Where the prototype should be hosted (their infra vs. ours) for the
-  semester.
+- Keel Farms confirmed that the real-data app runs on a designated office
+  computer, without application sign-in or roles. Bind all services to
+  loopback, set `LOCAL_ONLY=true`, and disable Uvicorn proxy headers. Do
+  not place a LAN or internet proxy in front of the office app.
+- The browser can reach the local API from `http://localhost:5173` and
+  `http://127.0.0.1:5173` using the example configuration. CORS is a browser
+  policy. The loopback bind and API peer/Host checks enforce local access.
+- The hosted demonstration uses synthetic records exclusively. Disable
+  imports on its public API and keep the sponsor database and backups on
+  approved local storage. See [the operating guide](docs/operations.md).

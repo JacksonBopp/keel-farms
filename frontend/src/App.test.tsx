@@ -72,7 +72,7 @@ describe('App backend health check', () => {
     render(<App />)
 
     expect(await screen.findByText(/backend api is offline/i)).toBeInTheDocument()
-    expect(screen.getByText(/uvicorn app\.main:app --reload/)).toBeInTheDocument()
+    expect(screen.getByText(/uvicorn app\.main:app --host 127\.0\.0\.1 --no-proxy-headers --port 8000/)).toBeInTheDocument()
     expect(mockedFetchHealth).toHaveBeenCalledTimes(1)
   })
 

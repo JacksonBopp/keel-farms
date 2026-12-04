@@ -1,5 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.routes import (
     accounts,
@@ -15,6 +16,7 @@ from app.api.routes import (
     reps,
     routes,
 )
+from app.core.access import is_loopback_request
 from app.core.config import settings
 
 app = FastAPI(title="Keel Farms Sales & Delivery Routing Assistant")
@@ -26,6 +28,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def enforce_local_access(request: Request, call_next):
+    if settings.local_only and not is_loopback_request(request):
+        return JSONResponse(status_code=403, content={"detail": "This installation is available on the office computer only."})
+    return await call_next(request)
 
 app.include_router(health.router, prefix="/api")
 app.include_router(recommendations.router, prefix="/api")
