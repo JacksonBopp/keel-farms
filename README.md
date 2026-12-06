@@ -1,23 +1,90 @@
 # Keel Farms: AI Sales & Delivery Routing Assistant
 
-USF CIS-4910 Senior Project, sponsored by Keel Farms Inc.
+USF CIS-4910 Senior Project, Fall 2026, sponsored by Keel Farms Inc.
+Team: Rameesha Rajmohamed, Malik Mais, Jackson Bopp, Md Reefat Jalil.
 
-Prototype AI-assisted workflow tool that recommends daily sales/delivery
-routing and staff assignments, and surfaces event/activation opportunities,
-by combining internal business data (QuickBooks, Mobisoft CRM) with public
-data sources.
+Keel Farms' three field reps cover about 470 store accounts, which they
+planned by hand; about 55% of recorded visits made no sale. This tool reads
+the company's MobiSoft CRM and QuickBooks exports, grades every account by
+its sales, works out which ones are due, and plans each rep's week of routes
+in seconds (under 13 s locally even at double the real data volume, against a
+60 s target). A manager reviews and edits the plan,
+approves it, and prints a route sheet for each rep. Everything runs on one
+office computer: no account data leaves it, including for the AI Assistant.
 
-See [docs/requirements.md](docs/requirements.md) for the sponsor's project
-scope, [docs/architecture.md](docs/architecture.md) for the technical plan,
-and [SECURITY.md](SECURITY.md) for secrets/data-handling practices.
+**Live demo:** [keel-farms.vercel.app](https://keel-farms.vercel.app), with
+synthetic data only. Imports are turned off and the Assistant is hidden. The
+API sleeps when idle, so the first load can take up to a minute.
 
-To install it with real data, run it week to week and back it up, see
-[docs/operations.md](docs/operations.md).
+## What it does
+
+| Tab | What the manager does there |
+|---|---|
+| **Accounts / Manage Accounts** | See each account's A-D grade, sales per stop and when it is due; pin a grade, change a visit interval, fix a location |
+| **Imports / Data Sources** | Upload MobiSoft, QuickBooks and route-sheet exports; review anything that didn't match before it is saved |
+| **Reps** | Set each rep's working days, hours and accounts |
+| **Routes** | Generate the week's plan, then lock, move, add or remove stops, re-optimize, approve, export CSV and print route sheets |
+| **Prospects / Map** | Browse prospect stores ranked by potential and distance; see accounts and prospects on a map |
+| **Performance** | Sales per stop and zero-sale rate against the $120-per-stop target |
+| **Activations** | Suggest where to hold sampling events: clusters of strong-selling accounts close together |
+| **Assistant** | Ask plain-language questions about the figures on screen (read-only, local model) |
+
+**How routes are planned.** Each rep's week is a vehicle routing problem with
+time windows (NP-hard), so the planner uses a fast heuristic rather than an
+exact solver: a *sweep* splits the due stops into days by compass direction
+from the farm, then *nearest neighbor* orders each day by road miles. Hard
+limits: no day over 160 miles round trip, nothing beyond 80 miles, and each
+store's receiving hours and blocked days. Anything left out is listed with a
+reason. See [backend/app/services/routing.py](backend/app/services/routing.py).
+
+**What the Assistant does not do.** It can't change plans, grades or data;
+the backend computes every number and the model only describes them. Imported
+text is cleaned and fenced as data before it reaches the prompt, so
+instructions hidden in a store name are not followed. Each reply is checked
+before it is shown: one that copies the model's instructions or carries the
+prompt's own labels is replaced with a safe message. Its answers can still be
+wrong: in a live review of 20 answers, 13 were fully supported by the data.
 
 ## Stack
 
-- `backend/`: FastAPI (Python), PostgreSQL
-- `frontend/`: React + TypeScript (Vite)
+- `backend/`: FastAPI (Python 3.13), SQLAlchemy, PostgreSQL, Alembic migrations
+- `frontend/`: React + TypeScript (Vite), Leaflet maps
+- **Routing:** self-hosted [OSRM](https://project-osrm.org) for road miles,
+  falling back to straight-line distance
+- **Assistant:** [Ollama](https://ollama.com) running Llama 3.2 3B locally
+- All services run in Docker Compose, bound to `127.0.0.1` only
+
+## Documentation
+
+- [docs/requirements.md](docs/requirements.md): the sponsor's scope and discovery findings
+- [docs/architecture.md](docs/architecture.md): architecture and design decisions
+- [docs/operations.md](docs/operations.md): installing with real data, the weekly routine, backups
+- [SECURITY.md](SECURITY.md): secrets and data handling
+- The final SRS (v4.0: requirements and test plan) and Detailed Design
+  Document (v3.0) are course deliverables submitted separately.
+
+## Testing
+
+```
+cd backend && pytest -q --cov        # backend tests with coverage
+cd frontend && npm test              # frontend tests
+```
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push
+and pull request: backend tests (coverage must stay at or above 70%), ruff,
+pip-audit, frontend lint, tests, build and `npm audit`, and a detect-secrets
+scan. As of December 3, 2026 on `main`: 827 backend and 283 frontend tests
+pass (1,110 in total), and backend coverage is 92.49%.
+
+These are automated results. Formal acceptance against the SRS v4.0 test
+plan covers 88 test cases: 73 passed, 5 passed with a deviation, 3 partly
+passed, 2 failed (including Assistant grounding, 13 of 20) and 5 have not
+been run yet (including the first-time user trial and the one-month uptime
+check). Details are in the SRS.
+
+Security tests include SQL-injection strings through every free-text field
+and URL id, direct and indirect prompt injection against the Assistant, and
+checks that every Docker port is bound to this computer only.
 
 ## Getting started
 
@@ -216,6 +283,27 @@ route in Google Maps. Problems that are the manager's to fix (a day running
 past the rep's end time, over 160 mi) are listed in the preview, not
 printed. Page breaks are worked out in `frontend/src/routeSheets.ts` from
 the sheet's type sizes in `index.css`; change the two together.
+
+## Known limitations and future work
+
+- The route heuristic is fast and explainable but not optimal: with the same
+  stops fixed to each day, its stop order was a median 4.82% longer than the
+  exact best over 11 sample days. An exact or metaheuristic solver (e.g.
+  Google OR-Tools) is the first improvement to try.
+- The Assistant's answers are not always grounded in the data (13 of 20 fully
+  supported in a live review), so it only explains and never decides.
+- No field savings (miles, hours, revenue) have been measured yet.
+- The Assistant uses a small local model so that no data leaves the office
+  computer. For better answers it can be replaced with a modern paid model,
+  such as an enterprise plan from a major AI provider whose terms keep
+  business data out of model training. Any Ollama model is one setting
+  (`OLLAMA_MODEL` in `backend/.env`); a hosted API needs a small change to
+  `backend/app/services/chat.py`. The figures the Assistant is shown would
+  then leave the computer, so this is the sponsor's decision.
+- No sign-in: the tool is meant for one office computer, and every port is
+  bound to that computer only. A hosted or multi-user version needs a login first.
+- Activation suggestions use internal sales data only; foot traffic, local
+  events and weather need a confirmed data source.
 
 ## Team workflow
 
