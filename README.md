@@ -10,7 +10,15 @@ its sales, works out which ones are due, and plans each rep's week of routes
 in seconds (under 13 s locally even at double the real data volume, against a
 60 s target). A manager reviews and edits the plan,
 approves it, and prints a route sheet for each rep. Everything runs on one
-office computer: no account data leaves it, including for the AI Assistant.
+office computer: the database, the confidential sales records and the AI
+Assistant's processing stay on it, and no account data is sent to a
+third-party AI API. A few features do contact outside services: looking up a
+store's location sends its address to OpenStreetMap Nominatim and, if
+Nominatim can't place it, to the US Census geocoder (as a last resort, the
+store's name and city go to Nominatim). The maps load OpenStreetMap tiles for
+the area on screen. Opening a route or prospect link in Google Maps sends the
+stops' coordinates, or the prospect's name and address, to Google, and a
+prospect's **Phone & website** link sends its name and city to Google Search.
 
 **Live demo:** [keel-farms.vercel.app](https://keel-farms.vercel.app), with
 synthetic data only. Imports are turned off and the Assistant is hidden. The
@@ -52,7 +60,11 @@ wrong: in a live review of 20 answers, 13 were fully supported by the data.
 - **Routing:** self-hosted [OSRM](https://project-osrm.org) for road miles,
   falling back to straight-line distance
 - **Assistant:** [Ollama](https://ollama.com) running Llama 3.2 3B locally
-- All services run in Docker Compose, bound to `127.0.0.1` only
+- PostgreSQL, OSRM and Ollama run in Docker Compose, bound to `127.0.0.1`
+  only. The FastAPI backend and React frontend are started separately with
+  the commands under [Getting started](#getting-started), also on
+  `127.0.0.1`. A real-data install keeps every one of them reachable from
+  that computer only.
 
 ## Documentation
 
@@ -73,8 +85,11 @@ cd frontend && npm test              # frontend tests
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push
 and pull request: backend tests (coverage must stay at or above 70%), ruff,
 pip-audit, frontend lint, tests, build and `npm audit`, and a detect-secrets
-scan. As of December 3, 2026 on `main`: 827 backend and 283 frontend tests
-pass (1,110 in total), and backend coverage is 92.49%.
+scan. On December 6, 2026, [CI run 47692222272](https://github.com/JacksonBopp/keel-farms/actions/runs/47692222272)
+on `main` at
+[`bee5781`](https://github.com/JacksonBopp/keel-farms/commit/bee57814a5e411b829abfd6b001e1e8fe0257773)
+passed 827 backend and 284 frontend tests (1,111 in total), with backend
+line coverage of 92.49%.
 
 These are automated results. Formal acceptance against the SRS v4.0 test
 plan covers 88 test cases: 73 passed, 5 passed with a deviation, 3 partly
@@ -88,16 +103,23 @@ checks that every Docker port is bound to this computer only.
 
 ## Getting started
 
+```sh
+git clone https://github.com/JacksonBopp/keel-farms.git
+cd keel-farms
+```
+
 Install Python 3.13, Node 24 and Docker with Compose. The commands below
 set up a local synthetic demonstration. For a sponsor database, follow
 [the operating guide](docs/operations.md).
 
 ### Backend
 
-From the repository root run `docker compose up -d db`. Then enter
-`backend` and create the environment.
+From the repository root, start the database, enter `backend` and create
+the environment. Run the rest of this section from `backend/`.
 
 ```sh
+docker compose up -d db
+cd backend
 python -m venv .venv
 ```
 
@@ -123,8 +145,9 @@ http://127.0.0.1:8000/docs.
 
 ### Frontend
 
-In a second terminal, enter `frontend`. Copy `.env.example` to `.env`
-using the command for your platform above.
+In a second terminal, go from the repository root into `frontend`
+(`cd frontend`) and run the rest of this section there. Copy `.env.example`
+to `.env` using the command for your platform above.
 
 ```sh
 npm ci
@@ -136,7 +159,7 @@ Open http://127.0.0.1:5173. To check the production build run `npm run build`.
 ### Database
 
 A local Postgres instance matching the default `DATABASE_URL` above is
-provided via Docker:
+provided via Docker (run from the repository root):
 
 ```
 docker compose up -d
@@ -155,7 +178,7 @@ rebuilt:
 - **A database made before migrations existed** (built by `create_all`):
   run `python -m alembic stamp 0001` once, then `upgrade head`.
 
-To start over instead:
+To start over instead (from `backend/`):
 
 - **Synthetic data:** `python -m app.db.seed` drops and recreates the tables
   (and marks them as current, so a later upgrade only runs newer migrations).
@@ -239,7 +262,8 @@ Use `--check` to inspect a file without importing it.
 
 The dashboard's "Assistant" tab generates plain-language summaries using a
 **local** model via [Ollama](https://ollama.com) -- no account data is sent
-to a third-party AI API. It runs as its own Docker Compose service:
+to a third-party AI API. It runs as its own Docker Compose service (start it
+from the repository root):
 
 ```
 docker compose up -d                                  # starts Postgres + Ollama
@@ -260,7 +284,10 @@ you just get a less precise route order. The Routes tab then says the miles
 and stop order are straight-line (S-N3.1), and so does the CSV export; a plan
 made that way keeps saying so until it is re-optimized with OSRM running.
 
-One-time setup (a few minutes, ~1-2GB disk):
+One-time setup, from the repository root (a few minutes). The prepared
+Florida road data takes about 3.6 GB in `osrm-data/`, including the roughly
+660 MB OpenStreetMap download that the script keeps. Preparation needs more
+free disk space and memory than that while it runs, so leave headroom.
 
 ```
 ./scripts/prepare_osrm_data.sh
@@ -293,9 +320,9 @@ the sheet's type sizes in `index.css`; change the two together.
 - The Assistant's answers are not always grounded in the data (13 of 20 fully
   supported in a live review), so it only explains and never decides.
 - No field savings (miles, hours, revenue) have been measured yet.
-- The Assistant uses a small local model so that no data leaves the office
-  computer. For better answers it can be replaced with a modern paid model,
-  such as an enterprise plan from a major AI provider whose terms keep
+- The Assistant uses a small local model so that the figures it is shown
+  stay on the office computer. For better answers it can be replaced with a
+  modern paid model, such as an enterprise plan from a major AI provider whose terms keep
   business data out of model training. Any Ollama model is one setting
   (`OLLAMA_MODEL` in `backend/.env`); a hosted API needs a small change to
   `backend/app/services/chat.py`. The figures the Assistant is shown would
@@ -307,9 +334,9 @@ the sheet's type sizes in `index.css`; change the two together.
 
 ## Team workflow
 
-Branch protection requires a paid GitHub plan on private repos, so it isn't
-enabled here. Please follow this convention manually instead: don't push
-directly to `main`. Create a branch, open a PR, and get at least one
-teammate's review before merging.
+The repository is public, and branch protection is not enabled on `main`.
+Please follow this convention instead: don't push directly to `main`. Create
+a feature branch, open a PR, let CI pass, and get at least one teammate's
+review before merging.
 
 Scope items are tracked as [GitHub Issues](https://github.com/JacksonBopp/keel-farms/issues).
