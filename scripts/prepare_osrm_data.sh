@@ -2,9 +2,11 @@
 # One-time setup for real driving-distance routing (OSRM).
 #
 # Downloads a Florida OpenStreetMap extract and preprocesses it into the
-# format OSRM's routing server needs. Takes a few minutes and ~1-2GB of
-# disk space; only needs to be run once (the output is reused every time
-# `docker compose up` starts the osrm service afterward).
+# format OSRM's routing server needs. Takes a few minutes. The prepared
+# data in osrm-data/ takes about 3.6 GB (including the ~660MB download,
+# which is kept), and preprocessing needs extra temporary disk space and
+# memory on top of that. Only needs to be run once (the output is reused
+# every time `docker compose up` starts the osrm service afterward).
 #
 # Not required for the rest of the app to work -- routing.py falls back
 # to straight-line distance automatically if this hasn't been run yet.

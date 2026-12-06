@@ -13,10 +13,12 @@ approves it, and prints a route sheet for each rep. Everything runs on one
 office computer: the database, the confidential sales records and the AI
 Assistant's processing stay on it, and no account data is sent to a
 third-party AI API. A few features do contact outside services: looking up a
-store's location sends its address (and sometimes its name) to a public
-geocoding service, the maps load OpenStreetMap tiles for the area on screen,
-and opening a route or prospect link in Google Maps sends the stops'
-coordinates, or the prospect's name and address, to Google.
+store's location sends its address to OpenStreetMap Nominatim and, if
+Nominatim can't place it, to the US Census geocoder (as a last resort, the
+store's name and city go to Nominatim). The maps load OpenStreetMap tiles for
+the area on screen. Opening a route or prospect link in Google Maps sends the
+stops' coordinates, or the prospect's name and address, to Google, and a
+prospect's **Phone & website** link sends its name and city to Google Search.
 
 **Live demo:** [keel-farms.vercel.app](https://keel-farms.vercel.app), with
 synthetic data only. Imports are turned off and the Assistant is hidden. The
