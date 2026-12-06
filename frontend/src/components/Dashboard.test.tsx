@@ -62,15 +62,27 @@ describe('Dashboard', () => {
       return labelEl.parentElement?.querySelector('.card-value')?.textContent ?? ''
     }
 
-    it('reports the zero-sale rate as zero-sale stops over stops, beside the baseline (TC-5.1.1)', async () => {
+    it('reports the zero-sale rate as zero-sale stops over stops, without a baseline (TC-5.1.1)', async () => {
       vi.mocked(fetchPolicy).mockResolvedValue({ target_sale_per_stop: 120, zero_sale_baseline_rate: 0.55 } as Policy)
       mockedFetch.mockResolvedValue([row({ visits_in_window: 4, zero_sale_stops: 1, total_sales: 230 })])
       render(<Dashboard />)
       await screen.findByText('Alpha Vineyard')
+      await screen.findByText('Revenue / stop (target $120)')
 
-      expect(await screen.findByText('Zero-sale rate (baseline 55%)')).toBeInTheDocument()
+      expect(screen.getByText('Zero-sale rate', { selector: '.card-label' })).toBeInTheDocument()
+      expect(screen.queryByText(/baseline/i)).not.toBeInTheDocument()
       expect(card(/^Zero-sale rate/)).toBe('25%')
       await expectNoA11yViolations()
+    })
+
+    it('has no dwell column in the accounts table', async () => {
+      mockedFetch.mockResolvedValue([row({})])
+      render(<Dashboard />)
+      await screen.findByText('Alpha Vineyard')
+
+      const headers = screen.getAllByRole('columnheader').map((th) => th.textContent ?? '')
+      expect(headers.some((h) => /dwell/i.test(h))).toBe(false)
+      expect(screen.queryByRole('option', { name: /dwell/i })).not.toBeInTheDocument()
     })
 
     it('reports revenue per stop as total sales over stops, beside the target (TC-5.2.1)', async () => {

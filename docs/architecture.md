@@ -264,7 +264,7 @@ different privacy question than the OSRM/Ollama self-hosting decisions
 `ActivationsView.tsx`, `DataSourcesView.tsx`, `ChatSummary.tsx` -- eight
 tabs. Accounts: summary cards, filters (search, rep, recommendation
 type, time window), a sortable table with each account's recommendation,
-dwell time, recommended visit interval/next due date, and reasoning,
+recommended visit interval/next due date, and reasoning,
 plus CSV export of whatever's currently filtered/sorted. Sorting
 supports a primary + secondary ("then by") field; the Status column is a
 4-way cycle (pin any one of the four categories to the front) rather

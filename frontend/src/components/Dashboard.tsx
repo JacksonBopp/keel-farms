@@ -156,7 +156,6 @@ const SORT_OPTIONS: { key: SortKey; label: string; ascLabel: string; descLabel: 
   { key: 'avg_sale_per_stop', label: 'Avg $ / Stop', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'last_year_sales', label: 'Last Year Sales', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'zero_sale_rate', label: 'Zero-Sale Rate', ascLabel: 'Low to High', descLabel: 'High to Low' },
-  { key: 'avg_dwell_minutes', label: 'Avg Dwell Time', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'visits_in_window', label: 'Visits', ascLabel: 'Low to High', descLabel: 'High to Low' },
   { key: 'next_visit_due', label: 'Next Due', ascLabel: 'Soonest First', descLabel: 'Latest First' },
   { key: 'days_overdue', label: 'Days Overdue', ascLabel: 'Least First', descLabel: 'Most First' },
@@ -306,14 +305,12 @@ export function Dashboard() {
   // The $/stop target, from the backend's policy file (S-N6.3). The label
   // leaves the number out until it has loaded, rather than guessing it.
   const [targetSalePerStop, setTargetSalePerStop] = useState<number | null>(null)
-  const [zeroSaleBaseline, setZeroSaleBaseline] = useState<number | null>(null)
   useEffect(() => {
     let cancelled = false
     fetchPolicy()
       .then((policy) => {
         if (cancelled) return
         setTargetSalePerStop(policy.target_sale_per_stop)
-        setZeroSaleBaseline(policy.zero_sale_baseline_rate ?? null)
       })
       .catch(() => {})
     return () => {
@@ -451,9 +448,7 @@ export function Dashboard() {
           </div>
           <div className="card">
             <span className="card-value">{percent(summary.zeroSaleRate)}</span>
-            <span className="card-label">
-              Zero-sale rate{zeroSaleBaseline !== null && ` (baseline ${percent(zeroSaleBaseline)})`}
-            </span>
+            <span className="card-label">Zero-sale rate</span>
           </div>
           <div className="card">
             <span className="card-value">{summary.newPods}</span>
@@ -625,10 +620,6 @@ export function Dashboard() {
                 Zero-Sale
                 <SortArrow active={sortKey === 'zero_sale_rate'} asc={sortAsc} />
               </th>
-              <th className="sortable nowrap" onClick={() => toggleSort('avg_dwell_minutes')}>
-                Dwell (min)
-                <SortArrow active={sortKey === 'avg_dwell_minutes'} asc={sortAsc} />
-              </th>
               <th className="sortable nowrap" onClick={() => toggleSort('visits_in_window')}>
                 Visits{custom ? '' : ` (${lookbackDays}d)`}
                 <SortArrow active={sortKey === 'visits_in_window'} asc={sortAsc} />
@@ -663,7 +654,6 @@ export function Dashboard() {
                   {row.last_year_sales !== null ? `$${Math.round(row.last_year_sales).toLocaleString()}` : '--'}
                 </td>
                 <td className="nowrap">{(row.zero_sale_rate * 100).toFixed(0)}%</td>
-                <td className="nowrap">{row.avg_dwell_minutes !== null ? row.avg_dwell_minutes.toFixed(0) : '--'}</td>
                 <td className="nowrap">{row.visits_in_window}</td>
                 <td className="nowrap">
                   <Badge action={row.recommendation} />
