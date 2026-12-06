@@ -80,7 +80,7 @@ After that, use the app:
    today, so it says when visits were last imported: accounts visited
    since then stay overdue until the next import.
    The Dashboard's cards (stops, revenue per stop against the $120 target,
-   zero-sale rate against the 55% baseline, new PODs) cover the period
+   zero-sale rate, new PODs) cover the period
    picked -- the last 30-180 days of data, or custom dates -- and follow
    every filter.
 2. **Routes** tab, next week: review the suggested route, Edit to move, lock,
